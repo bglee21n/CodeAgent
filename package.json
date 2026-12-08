@@ -19,7 +19,7 @@
   "scripts": {
     "build": "tsc -b",
     "clean": "tsc -b --clean",
-    "typecheck": "tsc -p tsconfig.test.json",
+    "typecheck": "tsc -p tsconfig.test.json && tsc -b packages/protocol && tsc -p packages/vscode/tsconfig.webview.json --noEmit",
     "test": "vitest run",
     "lint": "eslint .",
     "check": "npm run lint && npm run typecheck && npm run build && npm test",

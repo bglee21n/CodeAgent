@@ -5,7 +5,7 @@
  * (TaskEvent·ApprovalRequest·TaskResult)은 코어의 타입을 그대로 쓰고, 여기서는 모양의 바깥만 확인한다.
  * 이 패키지는 실행 시 zod 만 쓴다(코어는 타입만 가져온다) — 웹뷰 번들에도 들어갈 수 있다.
  */
-import type { ApprovalRequest, GatewayQueueStatus, Mode, ReasoningLevel, TaskEvent, TaskResult } from "@codeagent/core";
+import type { ApprovalRequest, GatewayQueueStatus, Mode, ReasoningLevel, TaskEvent, TaskResult, TaskSummary } from "@codeagent/core";
 import { z } from "zod";
 
 /** 확장이 코어를 import 하지 않고도 쓰도록 코어 타입을 다시 내보낸다(타입만 — 실행 시 코드는 없다) */
@@ -22,6 +22,7 @@ export type {
   TaskEvent,
   TaskResult,
   TaskStatus,
+  TaskSummary,
 } from "@codeagent/core";
 
 /** 규약 버전. 메시지의 뜻이 바뀌면 올린다(필드 추가처럼 옛 쪽이 무시해도 되는 변경은 그대로) */
@@ -51,6 +52,12 @@ export const Methods = {
   checkpointList: "checkpoint/list",
   checkpointDiff: "checkpoint/diff",
   checkpointRestore: "checkpoint/restore",
+  /** 확장 → 코어 요청: 체크포인트에 있던 파일 내용(diff 편집기 왼쪽) */
+  checkpointFile: "checkpoint/file",
+  /** 확장 → 코어 요청: 지난 작업 목록(작업 로그) */
+  taskHistory: "task/history",
+  /** 확장 → 코어 요청: 지난 작업 하나의 이벤트 */
+  taskLog: "task/log",
   /** 코어 → 확장 요청: 비밀값(SecretStorage). 코어는 값을 디스크에 쓰지 않는다 */
   secretGet: "secret/get",
   /** 코어 → 확장 요청(M23): 저장하지 않은 편집기 변경이 있는 파일 */
@@ -277,6 +284,35 @@ export interface CheckpointRestoreResult {
   deleted: string[];
   /** 되돌리기 전 상태를 남긴 체크포인트 */
   safety: string;
+}
+
+export const CheckpointFileParamsSchema = z.object({
+  id: z.string().min(4),
+  /** 프로젝트 기준 상대 경로('/' 구분) */
+  path: z.string().min(1),
+});
+export type CheckpointFileParams = z.input<typeof CheckpointFileParamsSchema>;
+export interface CheckpointFileResult {
+  /** 체크포인트에 없던 파일(새로 만든 파일)이면 false */
+  exists: boolean;
+  binary: boolean;
+  /** 원래 인코딩에서 풀어 낸 글(줄바꿈은 LF) */
+  text: string;
+  encoding: string;
+}
+
+// ── 지난 작업 ──────────────────────────────────────────────────────────
+
+export const TaskHistoryParamsSchema = z.object({ limit: z.int().positive().max(200).optional() }).default({});
+export type TaskHistoryParams = z.input<typeof TaskHistoryParamsSchema>;
+export interface TaskHistoryResult {
+  tasks: TaskSummary[];
+}
+export const TaskLogParamsSchema = z.object({ taskId: z.string().min(1) });
+export type TaskLogParams = z.input<typeof TaskLogParamsSchema>;
+export interface TaskLogResult {
+  taskId: string;
+  events: TaskEvent[];
 }
 
 // ── 코어 → 확장: 비밀값·편집기 ─────────────────────────────────────────

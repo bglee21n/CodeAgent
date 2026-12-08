@@ -51,6 +51,11 @@
         "category": "CodeAgent"
       },
       {
+        "command": "codeagent.cancelTask",
+        "title": "작업 중지",
+        "category": "CodeAgent"
+      },
+      {
         "command": "codeagent.restartCore",
         "title": "코어 다시 시작",
         "category": "CodeAgent"

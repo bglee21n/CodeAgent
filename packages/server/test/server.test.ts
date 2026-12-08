@@ -174,6 +174,19 @@ describe.runIf(process.platform === "win32")("코어 서버 작업", () => {
     expect(start).toBeDefined();
     const diff: { diff: string } = await client.conn.sendRequest(Methods.checkpointDiff, { id: start?.id });
     expect(diff.diff).toContain("+hi");
+    const before: { exists: boolean; text: string } = await client.conn.sendRequest(Methods.checkpointFile, { id: start?.id, path: "a.txt" });
+    expect(before).toMatchObject({ exists: true, text: "hello\n" });
+    const absent: { exists: boolean } = await client.conn.sendRequest(Methods.checkpointFile, { id: start?.id, path: "없는.txt" });
+    expect(absent.exists).toBe(false);
+    expect((await errorOf(client.conn.sendRequest(Methods.checkpointFile, { id: start?.id, path: "../밖.txt" }))).code).toBe(ErrorCodes.invalidParams);
+
+    const history: { tasks: Array<{ taskId: string; goal: string; status?: string; changedFiles: string[] }> } = await client.conn.sendRequest(Methods.taskHistory, {});
+    expect(history.tasks[0]).toMatchObject({ taskId: started.taskId, goal: "hello 를 hi 로", status: "done", changedFiles: ["a.txt"] });
+    const log: { events: Array<{ type: string }> } = await client.conn.sendRequest(Methods.taskLog, { taskId: started.taskId });
+    expect(log.events[0]?.type).toBe("task_started");
+    expect(log.events.some((e) => e.type === "model_delta")).toBe(false);
+    expect((await errorOf(client.conn.sendRequest(Methods.taskLog, { taskId: "20990101-000000-zzzz" }))).code).toBe(ErrorCodes.notFound);
+
     const restored: { written: number } = await client.conn.sendRequest(Methods.checkpointRestore, { id: start?.id });
     expect(restored.written).toBe(1);
     expect(readFileSync(path.join(project, "a.txt"), "utf8")).toBe("hello\n");

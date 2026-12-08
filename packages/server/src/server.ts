@@ -11,7 +11,10 @@ import {
   SettingsError,
   VERSION,
   agentDirs,
+  decodeText,
   describeQueue,
+  listTasks,
+  readTask,
   findBundledGit,
   probeGateway,
   projectDirs,
@@ -25,6 +28,7 @@ import {
 import {
   ApprovalResponseSchema,
   CheckpointDiffParamsSchema,
+  CheckpointFileParamsSchema,
   CheckpointListParamsSchema,
   CheckpointRestoreParamsSchema,
   ConfigSetParamsSchema,
@@ -35,8 +39,13 @@ import {
   QueueStatusParamsSchema,
   SecretGetResultSchema,
   TaskCancelParamsSchema,
+  TaskHistoryParamsSchema,
+  TaskLogParamsSchema,
   TaskStartParamsSchema,
   describeIssues,
+  type CheckpointFileResult,
+  type TaskHistoryResult,
+  type TaskLogResult,
   type CheckpointDiffResult,
   type CheckpointListResult,
   type CheckpointRestoreResult,
@@ -155,6 +164,9 @@ export class CoreServer {
     handle(Methods.checkpointList, (p) => this.checkpointList(p));
     handle(Methods.checkpointDiff, (p) => this.checkpointDiff(p));
     handle(Methods.checkpointRestore, (p) => this.checkpointRestore(p));
+    handle(Methods.checkpointFile, (p) => this.checkpointFile(p));
+    handle(Methods.taskHistory, (p) => this.taskHistory(p));
+    handle(Methods.taskLog, (p) => this.taskLog(p));
     connection.onNotification(Methods.taskCancel, (p: unknown) => {
       const parsed = TaskCancelParamsSchema.safeParse(p);
       if (parsed.success && this.task?.id === parsed.data.taskId) this.task.controller.abort();
@@ -367,6 +379,35 @@ export class CoreServer {
     const id = await this.findCheckpoint(store, params.id);
     const result = await store.restore(id);
     return { id, written: result.written, deleted: result.deleted, safety: result.safety.id };
+  }
+
+  private async checkpointFile(raw: unknown): Promise<CheckpointFileResult> {
+    const params = parse(CheckpointFileParamsSchema, raw);
+    if (params.path.includes("..") || params.path.startsWith("/") || /^[a-zA-Z]:/.test(params.path)) {
+      throw new ResponseError(ErrorCodes.invalidParams, `프로젝트 안의 상대 경로가 아닙니다: ${params.path}`);
+    }
+    const store = await this.openCheckpoints();
+    const id = await this.findCheckpoint(store, params.id);
+    const bytes = await store.file(id, params.path.replaceAll("\\", "/"));
+    if (bytes === undefined) return { exists: false, binary: false, text: "", encoding: "utf-8" };
+    const decoded = decodeText(bytes);
+    return { exists: true, binary: decoded.binary, text: decoded.text, encoding: decoded.encoding };
+  }
+
+  private logsDir(): string {
+    return projectDirs(this.dirs, this.requireSession().projectRoot).logs;
+  }
+
+  private taskHistory(raw: unknown): TaskHistoryResult {
+    const params = parse(TaskHistoryParamsSchema, raw);
+    return { tasks: listTasks(this.logsDir(), params.limit ?? 30) };
+  }
+
+  private taskLog(raw: unknown): TaskLogResult {
+    const params = parse(TaskLogParamsSchema, raw);
+    const events = readTask(this.logsDir(), params.taskId);
+    if (events === undefined) throw new ResponseError(ErrorCodes.notFound, `작업 로그가 없습니다: ${params.taskId}`);
+    return { taskId: params.taskId, events };
   }
 
   private async shutdown(): Promise<null> {

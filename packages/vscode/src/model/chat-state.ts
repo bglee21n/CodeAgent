@@ -1,0 +1,392 @@
+/**
+ * 채팅 화면 상태(3단계 계획 M19). 코어의 TaskEvent 를 화면 항목으로 바꾼다 — 화면 상태는 확장 쪽에 두고 웹뷰는 그리기만 한다
+ * (웹뷰를 닫았다 열어도 잃지 않는다). 그리는 규칙은 CLI 렌더러(packages/cli/src/render.ts)와 맞춘다. VS Code API 를 쓰지 않는다.
+ */
+import type { ApprovalRequest, Grade, Mode, PolicyAction, TaskEvent, TaskFinishedParams, TaskStatus, TaskSummary } from "@codeagent/protocol";
+
+/** 도구 출력·모델 출력을 화면에 남기는 최대 글자 수(넘으면 앞을 자른다) */
+export const MAX_TEXT = 20_000;
+
+export type Entry =
+  | { kind: "goal"; id: string; text: string }
+  | { kind: "info"; id: string; text: string; tone: "muted" | "warn" | "error" }
+  | { kind: "plan"; id: string; text: string }
+  | { kind: "assistant"; id: string; text: string }
+  | { kind: "reasoning"; id: string; text: string }
+  | {
+      kind: "tool";
+      id: string;
+      tool: string;
+      target: string;
+      grade: Grade;
+      action: PolicyAction;
+      reason?: string;
+      status: "running" | "ok" | "fail" | "denied" | "deferred";
+      output: string;
+      diff?: string;
+      changedFiles?: string[];
+      note?: string;
+    }
+  | { kind: "verify"; id: string; command: string; cwd: string; ok: boolean; output: string; attempt: number }
+  | {
+      kind: "approval";
+      id: string;
+      tool: string;
+      target: string;
+      grade: Grade;
+      reason?: string;
+      preview?: string;
+      paths: string[];
+      state: "pending" | "approved" | "rejected" | "withdrawn";
+      feedback?: string;
+      /** 명령 실행 승인 때 저장하지 않은 편집기 파일 수(M23) */
+      dirtyFiles?: number;
+    }
+  | {
+      kind: "summary";
+      id: string;
+      status: TaskStatus | "error";
+      summary: string;
+      steps: number;
+      changedFiles: string[];
+      startCheckpoint?: string;
+    };
+
+export interface ChatHeader {
+  model: string;
+  mode: Mode;
+  readOnly: boolean;
+  vcs: string;
+}
+
+export interface ChatSnapshot {
+  busy: boolean;
+  taskId?: string;
+  /** 지난 작업을 보고 있으면 그 ID(읽기 전용) */
+  viewing?: string;
+  header?: ChatHeader;
+  queue?: { position: number; ahead: number };
+  entries: Entry[];
+  history?: TaskSummary[];
+}
+
+export const STATUS_LABEL: Readonly<Record<TaskStatus | "error", string>> = {
+  done: "완료",
+  verify_failed: "검증 실패",
+  max_steps: "최대 단계 도달",
+  cancelled: "중지됨",
+  failed: "실패",
+  error: "오류",
+};
+
+export function describeInput(tool: string, input: unknown): string {
+  const i = (input ?? {}) as Record<string, unknown>;
+  if (typeof i["command"] === "string") return i["command"];
+  if (typeof i["path"] === "string") return i["path"];
+  if (typeof i["pattern"] === "string") return i["pattern"];
+  if (typeof i["query"] === "string") return i["query"];
+  if (Array.isArray(i["paths"])) return i["paths"].join(", ");
+  return tool;
+}
+
+function clip(text: string): string {
+  return text.length > MAX_TEXT ? `…(앞 ${text.length - MAX_TEXT}자 생략)\n${text.slice(-MAX_TEXT)}` : text;
+}
+
+export class ChatState {
+  private entries: Entry[] = [];
+  private busy = false;
+  private taskId: string | undefined;
+  private viewing: string | undefined;
+  private header: ChatHeader | undefined;
+  private queue: { position: number; ahead: number } | undefined;
+  private history: TaskSummary[] | undefined;
+  private seq = 0;
+  /** 지금 흘려 쓰는 모델 출력 항목 */
+  private streaming: { content?: string; reasoning?: string; phase: "plan" | "act" } = { phase: "act" };
+  private readonly listeners = new Set<() => void>();
+
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private changed(): void {
+    for (const l of this.listeners) l();
+  }
+
+  private nextId(prefix: string): string {
+    return `${prefix}${++this.seq}`;
+  }
+
+  private find<K extends Entry["kind"]>(kind: K, id: string): Extract<Entry, { kind: K }> | undefined {
+    return this.entries.find((e): e is Extract<Entry, { kind: K }> => e.kind === kind && e.id === id);
+  }
+
+  private info(text: string, tone: "muted" | "warn" | "error" = "muted"): void {
+    this.entries.push({ kind: "info", id: this.nextId("i"), text, tone });
+  }
+
+  snapshot(): ChatSnapshot {
+    return {
+      busy: this.busy,
+      entries: this.entries,
+      ...(this.taskId === undefined ? {} : { taskId: this.taskId }),
+      ...(this.viewing === undefined ? {} : { viewing: this.viewing }),
+      ...(this.header === undefined ? {} : { header: this.header }),
+      ...(this.queue === undefined ? {} : { queue: this.queue }),
+      ...(this.history === undefined ? {} : { history: this.history }),
+    };
+  }
+
+  get isBusy(): boolean {
+    return this.busy;
+  }
+
+  get currentTask(): string | undefined {
+    return this.taskId;
+  }
+
+  /** 새 작업을 시작했다(응답의 taskId 전) — 지난 화면을 비운다 */
+  begin(goal: string): void {
+    this.entries = [{ kind: "goal", id: this.nextId("g"), text: goal }];
+    this.busy = true;
+    this.viewing = undefined;
+    this.queue = undefined;
+    this.streaming = { phase: "act" };
+    this.changed();
+  }
+
+  started(taskId: string): void {
+    this.taskId = taskId;
+    this.changed();
+  }
+
+  /** 시작하지 못했다(설정 오류 등) */
+  failedToStart(message: string): void {
+    this.busy = false;
+    this.info(message, "error");
+    this.changed();
+  }
+
+  apply(event: TaskEvent): void {
+    this.applyQuiet(event);
+    this.changed();
+  }
+
+  private applyQuiet(event: TaskEvent): void {
+    switch (event.type) {
+      case "task_started":
+        this.header = { model: event.model, mode: event.mode, readOnly: event.readOnly, vcs: event.vcs };
+        if (event.readOnly) this.info("신뢰하지 않은 폴더 — 읽기 전용으로 진행합니다.", "warn");
+        if (event.subprojects.length > 0) {
+          this.info(`서브 프로젝트 ${event.subprojects.length}개: ${event.subprojects.map((s) => `${s.path === "" ? "(루트)" : s.path} ${s.languages.join("·")}`).join(", ")}`);
+        }
+        return;
+      case "notice":
+        this.info(event.message, "warn");
+        return;
+      case "config_changed":
+        if (event.error !== undefined) this.info(`설정 파일을 읽지 못해 이전 설정을 씁니다: ${event.error}`, "error");
+        else this.info(`설정을 다시 읽었습니다${event.rejected.length > 0 ? ` — 무시한 워크스페이스 값: ${event.rejected.join(", ")}` : ""}`);
+        return;
+      case "checkpoint":
+      case "model_done":
+        if (event.type === "model_done") this.queue = undefined;
+        return;
+      case "plan":
+        this.entries.push({ kind: "plan", id: this.nextId("p"), text: event.text });
+        return;
+      case "model_start":
+        this.streaming = { phase: event.phase };
+        return;
+      case "model_delta": {
+        this.queue = undefined;
+        // 계획 단계의 본문은 plan 이벤트로 한 번에 그린다
+        if (event.channel === "content" && this.streaming.phase === "plan") return;
+        const kind = event.channel === "content" ? "assistant" : "reasoning";
+        const id = event.channel === "content" ? this.streaming.content : this.streaming.reasoning;
+        const entry = id === undefined ? undefined : this.find(kind, id);
+        if (entry !== undefined) entry.text = clip(entry.text + event.text);
+        else {
+          const newId = this.nextId(kind === "assistant" ? "a" : "r");
+          this.entries.push({ kind, id: newId, text: event.text });
+          if (kind === "assistant") this.streaming.content = newId;
+          else this.streaming.reasoning = newId;
+        }
+        return;
+      }
+      case "model_retry":
+        this.info(`모델 응답 재시도 ${event.attempt}회: ${event.reason}`, "warn");
+        return;
+      case "model_queue":
+        this.queue = event.position === 0 ? undefined : { position: event.position, ahead: event.ahead };
+        return;
+      case "assistant": {
+        const id = this.streaming.content;
+        const entry = id === undefined ? undefined : this.find("assistant", id);
+        if (entry !== undefined) entry.text = event.text;
+        else if (event.text.trim() !== "") this.entries.push({ kind: "assistant", id: this.nextId("a"), text: event.text });
+        this.streaming = { phase: this.streaming.phase };
+        return;
+      }
+      case "tool_call":
+        this.streaming = { phase: this.streaming.phase };
+        this.entries.push({
+          kind: "tool",
+          id: event.callId,
+          tool: event.tool,
+          target: describeInput(event.tool, event.input),
+          grade: event.grade,
+          action: event.action,
+          status: "running",
+          output: "",
+          ...(event.reason === undefined ? {} : { reason: event.reason }),
+        });
+        return;
+      case "tool_output": {
+        const entry = this.find("tool", event.callId);
+        if (entry !== undefined) entry.output = clip(entry.output + event.text);
+        return;
+      }
+      case "tool_result": {
+        const entry = this.find("tool", event.callId);
+        if (entry === undefined) return;
+        entry.status = event.ok ? "ok" : "fail";
+        entry.output = clip(event.output);
+        if (event.diff !== undefined) entry.diff = clip(event.diff);
+        if (event.changedFiles !== undefined) entry.changedFiles = event.changedFiles;
+        return;
+      }
+      case "tool_denied": {
+        const entry = this.find("tool", event.callId);
+        if (entry === undefined) return;
+        entry.status = "denied";
+        const by = event.by === "user" ? "사용자가 거절" : event.by === "policy" ? "정책으로 거부" : "취소";
+        entry.note = event.feedback === undefined ? by : `${by}: ${event.feedback}`;
+        return;
+      }
+      case "tool_deferred": {
+        const entry = this.find("tool", event.callId);
+        if (entry === undefined) return;
+        entry.status = "deferred";
+        entry.note = event.reason;
+        return;
+      }
+      case "verify":
+        this.entries.push({
+          kind: "verify",
+          id: this.nextId("v"),
+          command: event.command,
+          cwd: event.cwd,
+          ok: event.ok,
+          output: clip(event.output),
+          attempt: event.attempt,
+        });
+        return;
+      case "agents_md_loaded":
+        this.info(
+          `규칙 파일을 실었습니다: ${event.file}${event.summarized ? ` (요약 ${event.chars}/${event.originalChars}자)` : ""}${event.overLimit ? " — 상한 초과" : ""}`,
+          event.overLimit ? "warn" : "muted",
+        );
+        return;
+      case "subprojects_changed":
+        this.info(`서브 프로젝트를 다시 찾았습니다(${event.subprojects.length}개)`);
+        return;
+      case "context_compacted":
+        this.info(`문맥을 줄였습니다: ${event.beforeTokens} → ${event.afterTokens} 토큰`);
+        return;
+      case "policy": {
+        const p = event.event;
+        if (p.type === "mode_changed" && this.header !== undefined) {
+          this.header = { ...this.header, mode: p.mode };
+          this.info(`모드: ${p.mode === "auto" ? "자동" : "승인"} (다음 도구 호출부터)`);
+        } else if (p.type === "notice") this.info(p.message, "warn");
+        else if (p.type === "read_only_changed" && this.header !== undefined) this.header = { ...this.header, readOnly: p.readOnly };
+        return;
+      }
+      case "task_finished":
+        this.entries.push({
+          kind: "summary",
+          id: this.nextId("s"),
+          status: event.status,
+          summary: event.summary,
+          steps: event.steps,
+          changedFiles: event.changedFiles,
+          ...(event.startCheckpoint === undefined ? {} : { startCheckpoint: event.startCheckpoint }),
+        });
+        return;
+    }
+  }
+
+  /** task/finished: 결과가 없으면(코어 오류·비정상 종료) 오류 요약을 붙인다 */
+  finish(params: TaskFinishedParams): void {
+    if (params.taskId !== this.taskId) return;
+    this.busy = false;
+    this.queue = undefined;
+    for (const e of this.entries) if (e.kind === "approval" && e.state === "pending") e.state = "withdrawn";
+    for (const e of this.entries) if (e.kind === "tool" && e.status === "running") e.status = "fail";
+    if (params.result === undefined) {
+      this.entries.push({ kind: "summary", id: this.nextId("s"), status: "error", summary: params.error ?? "작업이 끝나지 못했습니다", steps: 0, changedFiles: [] });
+    }
+    this.history = undefined;
+    this.changed();
+  }
+
+  addApproval(request: ApprovalRequest, dirtyFiles?: number): string {
+    const id = request.id;
+    this.entries.push({
+      kind: "approval",
+      id,
+      tool: request.tool,
+      target: describeInput(request.tool, request.input),
+      grade: request.grade,
+      paths: request.paths ?? [],
+      state: "pending",
+      ...(request.reason === undefined ? {} : { reason: request.reason }),
+      ...(request.preview === undefined ? {} : { preview: clip(request.preview) }),
+      ...(dirtyFiles === undefined || dirtyFiles === 0 ? {} : { dirtyFiles }),
+    });
+    this.changed();
+    return id;
+  }
+
+  resolveApproval(id: string, state: "approved" | "rejected" | "withdrawn", feedback?: string): void {
+    const entry = this.find("approval", id);
+    if (entry === undefined || entry.state !== "pending") return;
+    entry.state = state;
+    if (feedback !== undefined && feedback !== "") entry.feedback = feedback;
+    this.changed();
+  }
+
+  pendingApproval(id: string): boolean {
+    return this.find("approval", id)?.state === "pending";
+  }
+
+  setHistory(history: TaskSummary[]): void {
+    this.history = history;
+    this.changed();
+  }
+
+  /** 지난 작업 하나를 읽기 전용으로 보여 준다(진행 중이면 무시) */
+  showPast(taskId: string, goal: string, events: TaskEvent[]): void {
+    if (this.busy) return;
+    this.entries = [{ kind: "goal", id: this.nextId("g"), text: goal }];
+    this.viewing = taskId;
+    this.taskId = undefined;
+    this.header = undefined;
+    this.streaming = { phase: "act" };
+    for (const event of events) this.applyQuiet(event);
+    this.history = undefined;
+    this.changed();
+  }
+
+  clear(): void {
+    if (this.busy) return;
+    this.entries = [];
+    this.viewing = undefined;
+    this.header = undefined;
+    this.history = undefined;
+    this.changed();
+  }
+}

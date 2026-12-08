@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "webview-preview",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["scripts/webview-preview.mjs"],
+      "port": 5199
+    }
+  ]
+}

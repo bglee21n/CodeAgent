@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<!-- 채팅 웹뷰 화면 점검용(scripts/webview-preview.mjs). VS Code 테마 변수를 흉내 낸다: ?theme=light|dark|hc&busy=0 -->
+<html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+:root { --vscode-font-family: "Segoe UI", sans-serif; --vscode-font-size: 13px; --vscode-editor-font-family: Consolas, monospace; --vscode-editor-font-size: 12px;
+--vscode-foreground: #cccccc; --vscode-sideBar-background: #181818; --vscode-descriptionForeground: #9d9d9d; --vscode-panel-border: #2b2b2b;
+--vscode-input-background: #313131; --vscode-input-foreground: #cccccc; --vscode-input-border: #3c3c3c; --vscode-focusBorder: #0078d4;
+--vscode-badge-background: #616161; --vscode-badge-foreground: #f8f8f8; --vscode-textCodeBlock-background: #2b2b2b; --vscode-errorForeground: #f85149;
+--vscode-editorWarning-foreground: #cca700; --vscode-charts-green: #89d185; --vscode-textLink-foreground: #4daafc;
+--vscode-button-background: #0078d4; --vscode-button-foreground: #fff; --vscode-button-hoverBackground: #026ec1; --vscode-button-secondaryBackground: #313131;
+--vscode-button-secondaryForeground: #cccccc; --vscode-button-secondaryHoverBackground: #3c3c3c; --vscode-dropdown-background: #313131; --vscode-dropdown-foreground: #ccc; --vscode-dropdown-border: #3c3c3c; --vscode-toolbar-hoverBackground: #5a5d5e50; }
+body.light { --vscode-foreground: #3b3b3b; --vscode-sideBar-background: #f8f8f8; --vscode-descriptionForeground: #717171; --vscode-panel-border: #e5e5e5;
+--vscode-input-background: #fff; --vscode-input-foreground: #3b3b3b; --vscode-input-border: #cecece; --vscode-textCodeBlock-background: #e8e8e8; --vscode-button-secondaryBackground: #e5e5e5; --vscode-button-secondaryForeground: #3b3b3b; --vscode-charts-green: #388a34; --vscode-editorWarning-foreground: #bf8803; --vscode-errorForeground: #e51400; --vscode-textLink-foreground: #005fb8;}
+body.hc { --vscode-foreground: #ffffff; --vscode-sideBar-background: #000000; --vscode-panel-border: #6fc3df; --vscode-contrastBorder: #6fc3df; --vscode-input-background: #000; --vscode-input-border: #6fc3df; --vscode-textCodeBlock-background: #000; --vscode-button-secondaryBackground: #000; --vscode-button-border: #6fc3df; --vscode-focusBorder: #f38518; }
+</style>
+<link rel="stylesheet" href="/chat.css"></head>
+<body><div id="app"></div>
+<script>
+window.sent = [];
+window.acquireVsCodeApi = () => ({ postMessage: (m) => window.sent.push(m), getState: () => undefined, setState: () => {} });
+const params = new URLSearchParams(location.search);
+if (params.get("theme") === "light") document.body.classList.add("light");
+if (params.get("theme") === "hc") document.body.classList.add("hc");
+</script>
+<script type="module">
+await import("/chat.js");
+const state = {
+  type: "state", folders: [{ key: "a", name: "shop-api" }, { key: "b", name: "front-web" }], folder: "a", trusted: true, core: "ready",
+  selection: { mode: "approve", model: "local-gemma" },
+  chat: { busy: true, taskId: "t1", header: { model: "local-gemma (gemma4:e4b)", mode: "approve", readOnly: false, vcs: "svn" },
+    queue: { position: 2, ahead: 1 },
+    entries: [
+      { kind: "goal", id: "g1", text: "OrderService 의 할인 계산 버그를 고치고 테스트를 돌려줘" },
+      { kind: "info", id: "i1", text: "서브 프로젝트 2개: api java, web node", tone: "muted" },
+      { kind: "plan", id: "p1", text: "1. OrderService.java 를 읽는다\n2. 할인율 계산을 고친다\n3. mvn test 로 확인한다" },
+      { kind: "tool", id: "c1", tool: "read_file", target: "src/main/java/com/shop/order/OrderService.java", grade: "read", action: "auto", status: "ok", output: "public class OrderService {\n  ...\n}" },
+      { kind: "assistant", id: "a1", text: "할인율이 정수 나눗셈으로 0 이 되는 문제를 찾았습니다. 고치겠습니다." },
+      { kind: "tool", id: "c2", tool: "edit_file", target: "src/main/java/com/shop/order/OrderService.java", grade: "write", action: "ask", status: "ok", output: "수정함", diff: "--- a/OrderService.java\n+++ b/OrderService.java\n@@ -10,3 +10,3 @@\n-    int rate = discount / 100;\n+    double rate = discount / 100.0;" },
+      { kind: "approval", id: "ap1", tool: "run_command", target: "mvn -q test -Dtest=OrderServiceTest", grade: "exec", reason: "검증 명령이 아닌 명령", paths: [], state: "pending", dirtyFiles: 2 },
+      { kind: "verify", id: "v1", command: "mvn -q test", cwd: "api", ok: false, output: "Tests run: 12, Failures: 1", attempt: 1 },
+      { kind: "summary", id: "s1", status: "verify_failed", summary: "할인 계산을 고쳤지만 테스트 1개가 실패합니다.", steps: 7, changedFiles: ["api/src/main/java/com/shop/order/OrderService.java", "api/src/test/java/com/shop/order/OrderServiceTest.java"], startCheckpoint: "abc123" }
+    ] } };
+if (params.get("busy") === "0") { state.chat.busy = false; delete state.chat.queue; state.chat.entries = state.chat.entries.filter((e) => e.kind !== "approval"); }
+if (params.get("empty") === "1") { state.chat = { busy: false, entries: [] }; }
+window.postMessage(state, "*");
+</script></body></html>

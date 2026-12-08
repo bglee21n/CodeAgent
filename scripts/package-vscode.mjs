@@ -64,7 +64,7 @@ async function bundle(input, file, format, external = []) {
 console.log("번들(rolldown)…");
 await bundle(path.join(ext, "dist", "extension.js"), path.join(outDir, "extension.cjs"), "cjs", ["vscode"]);
 await bundle(path.join(root, "packages", "server", "dist", "main.js"), path.join(outDir, "server.mjs"), "esm");
-const webviewDist = path.join(ext, "dist-webview");
+const webviewDist = path.join(ext, "dist-webview", "webview");
 if (existsSync(webviewDist)) {
   for (const file of readdirSync(webviewDist).filter((f) => f.endsWith(".js"))) {
     await bundle(path.join(webviewDist, file), path.join(outDir, "webview", file), "iife");

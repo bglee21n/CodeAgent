@@ -166,6 +166,12 @@ export class CheckpointStore {
     return this.git.text([...args, from, target]);
   }
 
+  /** 체크포인트에 있던 파일 내용(없거나 대용량으로 빠졌으면 undefined). rel 은 '/' 구분 상대 경로 */
+  async file(id: string, rel: string): Promise<Buffer | undefined> {
+    const result = await this.git.run(["cat-file", "blob", `${id}:${rel}`], { allowExit: [128] });
+    return result.stdout.length === 0 && result.stderr !== "" ? undefined : result.stdout;
+  }
+
   async restore(id: string): Promise<RestoreResult> {
     const target = await this.get(id);
     const safety = (await this.snapshot(`복원 전(${target.label.split("\n")[0] ?? ""})`)).checkpoint;
