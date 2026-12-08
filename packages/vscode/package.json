@@ -1,0 +1,73 @@
+{
+  "name": "codeagent-vscode",
+  "displayName": "CodeAgent",
+  "description": "사내 모델로 동작하는 코딩 에이전트 — 채팅으로 작업을 맡기고 diff 를 승인한다(3단계).",
+  "version": "0.1.0",
+  "publisher": "codeagent",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "vscode": "^1.102.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./out/extension.cjs",
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "신뢰하지 않은 폴더에서는 읽기 전용입니다(파일 수정·명령 실행을 하지 않고, 저장소의 .vscode/settings.json 의 codeagent 설정을 읽지 않습니다)."
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "codeagent",
+          "title": "CodeAgent",
+          "icon": "media/codeagent.svg"
+        }
+      ]
+    },
+    "views": {
+      "codeagent": [
+        {
+          "type": "webview",
+          "id": "codeagent.chat",
+          "name": "채팅"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "codeagent.openChat",
+        "title": "채팅 열기",
+        "category": "CodeAgent"
+      },
+      {
+        "command": "codeagent.restartCore",
+        "title": "코어 다시 시작",
+        "category": "CodeAgent"
+      },
+      {
+        "command": "codeagent.showLog",
+        "title": "코어 로그 보기",
+        "category": "CodeAgent"
+      }
+    ]
+  },
+  "scripts": {},
+  "dependencies": {
+    "@codeagent/protocol": "0.1.0",
+    "vscode-jsonrpc": "^10.0.2"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.102.0"
+  }
+}

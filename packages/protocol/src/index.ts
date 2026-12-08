@@ -8,6 +8,22 @@
 import type { ApprovalRequest, GatewayQueueStatus, Mode, ReasoningLevel, TaskEvent, TaskResult } from "@codeagent/core";
 import { z } from "zod";
 
+/** 확장이 코어를 import 하지 않고도 쓰도록 코어 타입을 다시 내보낸다(타입만 — 실행 시 코드는 없다) */
+export type {
+  ApprovalAnswer,
+  ApprovalRequest,
+  GatewayQueueStatus,
+  Grade,
+  Mode,
+  PolicyAction,
+  PolicyEvent,
+  ReasoningLevel,
+  Subproject,
+  TaskEvent,
+  TaskResult,
+  TaskStatus,
+} from "@codeagent/core";
+
 /** 규약 버전. 메시지의 뜻이 바뀌면 올린다(필드 추가처럼 옛 쪽이 무시해도 되는 변경은 그대로) */
 export const PROTOCOL_VERSION = 1;
 

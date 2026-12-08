@@ -3,7 +3,7 @@ import tseslint from "typescript-eslint";
 
 export default tseslint.config(
   // eval/tasks 는 평가 과제의 프로젝트 내용(일부러 버그가 있다)
-  { ignores: ["**/dist/**", "**/node_modules/**", "vendor/**", "eval/tasks/**", "eval/results/**", "release/**"] },
+  { ignores: ["**/dist/**", "**/dist-webview/**", "packages/vscode/out/**", "**/node_modules/**", "vendor/**", "eval/tasks/**", "eval/results/**", "release/**"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
@@ -23,6 +23,29 @@ export default tseslint.config(
             { group: ["@codeagent/*"], allowTypeImports: true, message: "protocol 은 다른 패키지를 타입으로만 가져온다" },
             { group: ["node:*"], message: "protocol 은 Node 모듈을 쓰지 않는다" },
           ],
+        },
+      ],
+    },
+  },
+  // 확장은 코어를 import 하지 않는다(별도 프로세스, protocol 메시지로만). core/·model/ 은 VS Code 없이 시험한다
+  {
+    files: ["packages/vscode/src/**/*.ts"],
+    ignores: ["packages/vscode/src/core/**", "packages/vscode/src/model/**", "packages/vscode/src/webview/**"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        { patterns: [{ group: ["@codeagent/core", "@codeagent/server", "@codeagent/cli"], message: "확장은 @codeagent/protocol 만 쓴다" }] },
+      ],
+    },
+  },
+  {
+    files: ["packages/vscode/src/core/**/*.ts", "packages/vscode/src/model/**/*.ts", "packages/vscode/src/webview/**/*.ts"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          paths: [{ name: "vscode", message: "이 폴더는 VS Code 없이 시험한다 — vscode API 는 바깥 층에서" }],
+          patterns: [{ group: ["@codeagent/core", "@codeagent/server", "@codeagent/cli"], message: "확장은 @codeagent/protocol 만 쓴다" }],
         },
       ],
     },

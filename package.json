@@ -10,7 +10,8 @@
     "packages/eval",
     "packages/gateway",
     "packages/protocol",
-    "packages/server"
+    "packages/server",
+    "packages/vscode"
   ],
   "engines": {
     "node": ">=22.12"
@@ -26,7 +27,9 @@
     "vendor:fetch": "node scripts/vendor.mjs fetch",
     "vendor:verify": "node scripts/vendor.mjs verify",
     "package": "node scripts/package.mjs",
-    "package:gateway": "node scripts/package-gateway.mjs"
+    "package:gateway": "node scripts/package-gateway.mjs",
+    "build:vscode": "node scripts/package-vscode.mjs --out-only",
+    "package:vscode": "node scripts/package-vscode.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

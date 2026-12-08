@@ -6,3 +6,5 @@ vendor/node/
 vendor/mingit/
 coverage/
 release/
+packages/vscode/out/
+packages/vscode/dist-webview/

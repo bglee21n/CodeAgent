@@ -29,5 +29,6 @@
     "packages/*/test",
     "scripts/test",
     "vitest.config.ts"
-  ]
+  ],
+  "exclude": ["packages/vscode/src/webview"]
 }
