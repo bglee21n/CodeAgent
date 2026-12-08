@@ -4,20 +4,15 @@
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import {
-  Agent,
   ModelError,
+  ProjectSession,
   REASONING_LEVELS,
   SettingsError,
-  SettingsWatcher,
   TrustStore,
   agentDirs,
-  createProvider,
-  loadLayers,
-  resolveModel,
-  settingsFile,
-  workspaceSettingsFile,
   type EffectiveSettings,
   type Mode,
+  type PreparedTask,
   type ReasoningLevel,
 } from "@codeagent/core";
 import { createCliApprover, type LineAsker } from "./approval.js";
@@ -84,60 +79,45 @@ export async function runCommand(args: readonly string[], io: CliIo, deps: RunDe
   }
 
   const dirs = agentDirs();
-  const userFile = settingsFile(dirs);
   const trusted = await ensureTrust(root, new TrustStore(dirs.dataDir), io, deps.asker);
   suggestInit(dirs, root, io);
 
-  let agent: Agent;
-  let loaded: EffectiveSettings;
+  // 실행 중 설정 파일이 바뀌면 다음 도구 호출부터 반영한다(PRD 7.6). --mode 를 주지 않았으면 모드도 따른다.
+  const renderer = new TaskRenderer(io);
+  let session: ProjectSession;
+  let task: PreparedTask;
   try {
-    loaded = loadLayers({ userFile, projectRoot: root, trusted });
-    reportWorkspace(loaded, io);
-    const resolved = resolveModel(loaded.settings, parsed.values.get("model"));
-    const provider = createProvider(resolved, loaded.settings);
-    const renderer = new TaskRenderer(io);
-    agent = new Agent({
+    session = new ProjectSession({
       projectRoot: root,
-      settings: loaded.settings,
-      provider,
-      profile: resolved.profile,
-      modelLabel: `${resolved.connection.id} (${resolved.connection.model})`,
-      mode: (modeArg as Mode | undefined) ?? loaded.settings.policy.defaultMode,
+      trusted,
+      dirs,
       approver: createCliApprover(io, deps.asker),
-      readOnly: !trusted,
-      verify: !parsed.flags.has("no-verify"),
-      plan: !parsed.flags.has("no-plan"),
       onEvent: (event) => renderer.render(event),
-      ...(reasoningArg === undefined ? {} : { reasoning: reasoningArg as ReasoningLevel }),
-      ...(maxSteps === undefined ? {} : { maxSteps }),
     });
   } catch (error) {
-    io.err(error instanceof SettingsError || error instanceof ModelError ? error.message : String(error));
+    io.err(error instanceof SettingsError ? error.message : String(error));
     return 2;
   }
-
-  // 실행 중 설정 파일이 바뀌면 다음 도구 호출부터 반영한다(PRD 7.6). --mode 를 주지 않았으면 모드도 따른다.
-  let current = loaded;
-  const watcher = new SettingsWatcher(trusted ? [userFile, workspaceSettingsFile(root)] : [userFile], () => {
-    try {
-      const next = loadLayers({ userFile, projectRoot: root, trusted });
-      agent.updateSettings(next.settings, {
-        applied: next.workspace?.applied ?? [],
-        rejected: (next.workspace?.rejected ?? []).map((r) => `${r.key}: ${r.reason}`),
-      });
-      if (modeArg === undefined && next.settings.policy.defaultMode !== current.settings.policy.defaultMode) {
-        agent.gate.setMode(next.settings.policy.defaultMode);
-      }
-      current = next;
-    } catch (error) {
-      agent.reportConfigError(error instanceof SettingsError ? error.message : String(error));
-    }
-  });
   let result;
   try {
-    result = await agent.run(goal, io.signal);
+    try {
+      reportWorkspace(session.effective, io);
+      task = session.prepare({
+        goal,
+        verify: !parsed.flags.has("no-verify"),
+        plan: !parsed.flags.has("no-plan"),
+        ...(modeArg === undefined ? {} : { mode: modeArg as Mode }),
+        ...(parsed.values.get("model") === undefined ? {} : { model: parsed.values.get("model") as string }),
+        ...(reasoningArg === undefined ? {} : { reasoning: reasoningArg as ReasoningLevel }),
+        ...(maxSteps === undefined ? {} : { maxSteps }),
+      });
+    } catch (error) {
+      io.err(error instanceof SettingsError || error instanceof ModelError ? error.message : String(error));
+      return 2;
+    }
+    result = await session.run(task, io.signal);
   } finally {
-    watcher.close();
+    session.close();
   }
   if (result.startCheckpoint !== undefined && result.changedFiles.length > 0 && result.status !== "done") {
     io.out(`  되돌리기: codeagent checkpoint restore ${result.startCheckpoint.slice(0, 8)} --project "${root}"`);

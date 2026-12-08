@@ -1,0 +1,389 @@
+/**
+ * 코어 서버(3단계 계획 M17): JSON-RPC 연결 하나 = 프로젝트 세션 하나. 확장이 보낸 값은 protocol 스키마로 검사하고,
+ * 조립·정책은 코어(ProjectSession)에 맡긴다 — 서버는 메시지를 옮기기만 한다.
+ */
+import { realpathSync, statSync } from "node:fs";
+import {
+  CheckpointStore,
+  ModelError,
+  ProjectFs,
+  ProjectSession,
+  SettingsError,
+  VERSION,
+  agentDirs,
+  describeQueue,
+  findBundledGit,
+  probeGateway,
+  projectDirs,
+  type AgentDirs,
+  type ApprovalAnswer,
+  type Approver,
+  type EffectiveSettings,
+  type ProviderDeps,
+  type TaskEvent,
+} from "@codeagent/core";
+import {
+  ApprovalResponseSchema,
+  CheckpointDiffParamsSchema,
+  CheckpointListParamsSchema,
+  CheckpointRestoreParamsSchema,
+  ConfigSetParamsSchema,
+  ErrorCodes,
+  InitializeParamsSchema,
+  Methods,
+  PROTOCOL_VERSION,
+  QueueStatusParamsSchema,
+  SecretGetResultSchema,
+  TaskCancelParamsSchema,
+  TaskStartParamsSchema,
+  describeIssues,
+  type CheckpointDiffResult,
+  type CheckpointListResult,
+  type CheckpointRestoreResult,
+  type ConfigChangedParams,
+  type ConfigSetResult,
+  type InitializeResult,
+  type ModelSummary,
+  type QueueStatusResult,
+  type SecretGetParams,
+  type SettingsSummary,
+  type TaskEventParams,
+  type TaskFinishedParams,
+  type TaskStartResult,
+} from "@codeagent/protocol";
+import { CancellationTokenSource, ResponseError, type MessageConnection } from "vscode-jsonrpc/node";
+import type { z } from "zod";
+
+export interface CoreServerOptions {
+  dirs?: AgentDirs;
+  /** 모델 호출 의존성(시험용 fetch 등). 비밀값 읽기는 서버가 정한다 */
+  providerDeps?: Omit<ProviderDeps, "readSecret">;
+  /** 체크포인트용 git(기본: 동봉 MinGit) */
+  gitExe?: string;
+  /** 설정 파일 감시 주기(시험용) */
+  watchIntervalMs?: number;
+  /** shutdown 이나 연결 끊김으로 정리를 마쳤을 때 */
+  onExit?: () => void;
+}
+
+interface RunningTask {
+  id: string;
+  controller: AbortController;
+  done: Promise<void>;
+}
+
+/** 작업 취소 뒤 정리를 기다리는 최대 시간 */
+const SHUTDOWN_WAIT_MS = 10_000;
+
+function parse<S extends z.ZodType>(schema: S, value: unknown): z.output<S> {
+  const result = schema.safeParse(value ?? undefined);
+  if (!result.success) throw new ResponseError(ErrorCodes.invalidParams, describeIssues(result.error));
+  return result.data;
+}
+
+function toResponseError(error: unknown): ResponseError<void> {
+  if (error instanceof ResponseError) return error as ResponseError<void>;
+  if (error instanceof SettingsError) return new ResponseError(ErrorCodes.settings, error.message);
+  if (error instanceof ModelError) return new ResponseError(ErrorCodes.model, error.message);
+  return new ResponseError(ErrorCodes.internal, error instanceof Error ? error.message : String(error));
+}
+
+export function summarize(effective: EffectiveSettings): SettingsSummary {
+  const s = effective.settings;
+  const models: ModelSummary[] = s.models.map((m) => {
+    const profile = s.profiles[m.profile];
+    const levels = profile === undefined ? [] : (Object.keys(profile.reasoning.levels) as ModelSummary["reasoningLevels"]);
+    return {
+      id: m.id,
+      model: m.model,
+      profile: m.profile,
+      external: m.external,
+      reasoningLevels: levels,
+      ...(m.label === undefined ? {} : { label: m.label }),
+      ...(profile === undefined ? {} : { defaultReasoning: profile.reasoning.default }),
+      ...(m.secret === undefined ? {} : { secret: m.secret }),
+    };
+  });
+  const ws = effective.workspace;
+  return {
+    models,
+    defaultModel: s.defaultModel,
+    defaultMode: s.policy.defaultMode,
+    ...(ws === undefined
+      ? {}
+      : {
+          workspace: {
+            file: ws.file,
+            present: ws.present,
+            skipped: ws.skipped,
+            applied: ws.applied,
+            rejected: ws.rejected.map((r) => ({ key: r.key, reason: r.reason })),
+            ...(ws.error === undefined ? {} : { error: ws.error }),
+          },
+        }),
+  };
+}
+
+export class CoreServer {
+  private session: ProjectSession | undefined;
+  private task: RunningTask | undefined;
+  /** 확장이 secret/get 에 답하면 비밀값을 여기(메모리)에만 둔다 */
+  private hostSecrets = false;
+  private readonly secretCache = new Map<string, string>();
+  private disposed = false;
+  private readonly dirs: AgentDirs;
+
+  constructor(
+    private readonly connection: MessageConnection,
+    private readonly options: CoreServerOptions = {},
+  ) {
+    this.dirs = options.dirs ?? agentDirs();
+    const handle = <T>(method: string, fn: (params: unknown) => T | Promise<T>): void => {
+      connection.onRequest(method, async (params: unknown) => {
+        try {
+          return await fn(params);
+        } catch (error) {
+          throw toResponseError(error);
+        }
+      });
+    };
+    handle(Methods.initialize, (p) => this.initialize(p));
+    handle(Methods.shutdown, () => this.shutdown());
+    handle(Methods.taskStart, (p) => this.startTask(p));
+    handle(Methods.configSet, (p) => this.configSet(p));
+    handle(Methods.queueStatus, (p) => this.queueStatus(p));
+    handle(Methods.checkpointList, (p) => this.checkpointList(p));
+    handle(Methods.checkpointDiff, (p) => this.checkpointDiff(p));
+    handle(Methods.checkpointRestore, (p) => this.checkpointRestore(p));
+    connection.onNotification(Methods.taskCancel, (p: unknown) => {
+      const parsed = TaskCancelParamsSchema.safeParse(p);
+      if (parsed.success && this.task?.id === parsed.data.taskId) this.task.controller.abort();
+    });
+    connection.onClose(() => void this.dispose());
+  }
+
+  private requireSession(): ProjectSession {
+    if (this.session === undefined) throw new ResponseError(ErrorCodes.notInitialized, "initialize 를 먼저 보내야 합니다");
+    return this.session;
+  }
+
+  private async initialize(raw: unknown): Promise<InitializeResult> {
+    const params = parse(InitializeParamsSchema, raw);
+    if (params.protocolVersion !== PROTOCOL_VERSION) {
+      throw new ResponseError(ErrorCodes.protocolMismatch, `규약 버전이 다릅니다: 확장 ${params.protocolVersion}, 코어 ${PROTOCOL_VERSION}`);
+    }
+    if (this.session !== undefined) throw new ResponseError(ErrorCodes.invalidParams, "이미 세션이 열려 있습니다");
+    let root: string;
+    try {
+      root = realpathSync.native(params.projectRoot);
+      if (!statSync(root).isDirectory()) throw new Error("폴더가 아닙니다");
+    } catch {
+      throw new ResponseError(ErrorCodes.invalidParams, `프로젝트 폴더를 찾을 수 없습니다: ${params.projectRoot}`);
+    }
+    this.hostSecrets = params.capabilities.secrets === true;
+    const providerDeps: ProviderDeps = {
+      ...this.options.providerDeps,
+      ...(this.hostSecrets ? { readSecret: (name: string) => this.secretCache.get(name) } : {}),
+    };
+    this.session = new ProjectSession({
+      projectRoot: root,
+      trusted: params.trusted,
+      dirs: this.dirs,
+      approver: this.approve,
+      providerDeps,
+      onReload: (change) => {
+        const notice: ConfigChangedParams = {
+          settings: summarize(change.effective),
+          selection: this.session?.chosen ?? {},
+          applied: change.applied,
+          rejected: change.rejected,
+          ...(change.error === undefined ? {} : { error: change.error }),
+        };
+        void this.connection.sendNotification(Methods.configChanged, notice);
+      },
+      ...(this.options.gitExe === undefined ? {} : { gitExe: this.options.gitExe }),
+      ...(this.options.watchIntervalMs === undefined ? {} : { watchIntervalMs: this.options.watchIntervalMs }),
+    });
+    await this.refreshSecrets();
+    return {
+      protocolVersion: PROTOCOL_VERSION,
+      coreVersion: VERSION,
+      projectRoot: root,
+      trusted: params.trusted,
+      settings: summarize(this.session.effective),
+      selection: this.session.chosen,
+    };
+  }
+
+  /** 설정의 모델 연결이 쓰는 비밀값을 확장에서 받아 메모리에 둔다(작업 시작마다 — 그 사이 로그인했을 수 있다) */
+  private async refreshSecrets(): Promise<void> {
+    if (!this.hostSecrets || this.session === undefined) return;
+    const names = [...new Set(this.session.effective.settings.models.flatMap((m) => (m.secret === undefined ? [] : [m.secret])))];
+    if (names.length === 0) return;
+    const request: SecretGetParams = { names };
+    const parsed = SecretGetResultSchema.safeParse(await this.connection.sendRequest(Methods.secretGet, request));
+    if (!parsed.success) throw new ResponseError(ErrorCodes.internal, `secret/get 응답이 잘못됐습니다: ${describeIssues(parsed.error)}`);
+    this.secretCache.clear();
+    for (const [name, value] of Object.entries(parsed.data.values)) {
+      if (value !== null && value !== "") this.secretCache.set(name, value);
+    }
+  }
+
+  private readonly approve: Approver = async (request, signal): Promise<ApprovalAnswer> => {
+    const source = new CancellationTokenSource();
+    const onAbort = (): void => source.cancel();
+    signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      const raw: unknown = await this.connection.sendRequest(Methods.approvalRequest, { taskId: this.task?.id ?? "", request }, source.token);
+      const parsed = ApprovalResponseSchema.safeParse(raw);
+      if (!parsed.success) return { approved: false, feedback: "승인 응답의 모양이 잘못되어 거절로 처리했습니다" };
+      return parsed.data.feedback === undefined ? { approved: parsed.data.approved } : { approved: parsed.data.approved, feedback: parsed.data.feedback };
+    } catch {
+      // 묻기를 거뒀거나(정책 재판정·취소) 화면 연결이 끊겼다 — 어느 쪽이든 실행하지 않는다
+      return signal.aborted ? { approved: false } : { approved: false, feedback: "승인 화면과 연결이 끊겨 거절로 처리했습니다" };
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+      source.dispose();
+    }
+  };
+
+  private async startTask(raw: unknown): Promise<TaskStartResult> {
+    const session = this.requireSession();
+    const params = parse(TaskStartParamsSchema, raw);
+    if (this.task !== undefined || session.running) throw new ResponseError(ErrorCodes.busy, "이미 진행 중인 작업이 있습니다");
+    await this.refreshSecrets();
+    let taskId = "";
+    const emit = (event: TaskEvent): void => {
+      const notice: TaskEventParams = { taskId, event };
+      void this.connection.sendNotification(Methods.taskEvent, notice);
+    };
+    const prepared = session.prepare(
+      {
+        goal: params.goal,
+        ...(params.mode === undefined ? {} : { mode: params.mode }),
+        ...(params.model === undefined ? {} : { model: params.model }),
+        ...(params.reasoning === undefined ? {} : { reasoning: params.reasoning }),
+        ...(params.maxSteps === undefined ? {} : { maxSteps: params.maxSteps }),
+        ...(params.verify === undefined ? {} : { verify: params.verify }),
+        ...(params.plan === undefined ? {} : { plan: params.plan }),
+      },
+      emit,
+    );
+    taskId = prepared.taskId;
+    const controller = new AbortController();
+    let release: () => void = () => undefined;
+    const done = new Promise<void>((resolve) => (release = resolve));
+    this.task = { id: taskId, controller, done };
+    // 응답(taskId)을 먼저 보내고 작업을 시작한다 — 확장이 모르는 taskId 의 이벤트를 받지 않게
+    setImmediate(() => {
+      session
+        .run(prepared, controller.signal)
+        .then(
+          (result) => ({ taskId, result }) satisfies TaskFinishedParams,
+          (error: unknown) => ({ taskId, error: error instanceof Error ? error.message : String(error) }) satisfies TaskFinishedParams,
+        )
+        .then((finished) => {
+          this.task = undefined;
+          void this.connection.sendNotification(Methods.taskFinished, finished);
+          release();
+        });
+    });
+    return { taskId, model: prepared.model.connection.id, mode: prepared.mode };
+  }
+
+  private configSet(raw: unknown): ConfigSetResult {
+    const session = this.requireSession();
+    const params = parse(ConfigSetParamsSchema, raw);
+    const deferred = session.select({
+      ...(params.mode === undefined ? {} : { mode: params.mode }),
+      ...(params.model === undefined ? {} : { model: params.model }),
+      ...(params.reasoning === undefined ? {} : { reasoning: params.reasoning }),
+    });
+    return { selection: session.chosen, deferred };
+  }
+
+  private async queueStatus(raw: unknown): Promise<QueueStatusResult> {
+    const session = this.requireSession();
+    const params = parse(QueueStatusParamsSchema, raw);
+    await this.refreshSecrets();
+    const { model, provider } = session.provider(params.model);
+    try {
+      const probe = await probeGateway(
+        { baseUrl: model.connection.baseUrl, apiKey: provider.config.apiKey },
+        this.options.providerDeps?.fetch === undefined ? {} : { fetch: this.options.providerDeps.fetch },
+      );
+      switch (probe.kind) {
+        case "gateway":
+          return { kind: "gateway", status: probe.status, lines: describeQueue(probe.status) };
+        case "not_gateway":
+          return { kind: "not_gateway", lines: [`게이트웨이가 아닙니다(${model.connection.baseUrl}) — 대기 순번이 없습니다`] };
+        case "unauthorized":
+          return { kind: "unauthorized", message: probe.message, lines: [`토큰이 거부됐습니다(HTTP ${probe.httpStatus}): ${probe.message}`] };
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { kind: "unreachable", message, lines: [message] };
+    }
+  }
+
+  private async openCheckpoints(): Promise<CheckpointStore> {
+    const session = this.requireSession();
+    const gitExe = this.options.gitExe ?? findBundledGit();
+    if (gitExe === undefined) throw new ResponseError(ErrorCodes.internal, "동봉 MinGit 을 찾지 못했습니다");
+    const settings = session.effective.settings;
+    const fs = new ProjectFs(session.projectRoot, { files: settings.files });
+    return CheckpointStore.open({ fs, gitExe, gitDir: projectDirs(this.dirs, fs.root).checkpoints, maxFileBytes: settings.checkpoint.maxFileBytes });
+  }
+
+  private async findCheckpoint(store: CheckpointStore, id: string): Promise<string> {
+    try {
+      return (await store.get(id)).id;
+    } catch {
+      throw new ResponseError(ErrorCodes.notFound, `체크포인트를 찾을 수 없습니다: ${id}`);
+    }
+  }
+
+  private async checkpointList(raw: unknown): Promise<CheckpointListResult> {
+    const params = parse(CheckpointListParamsSchema, raw);
+    const store = await this.openCheckpoints();
+    const list = await store.list(params.limit ?? 50);
+    return { checkpoints: list.map((c) => ({ id: c.id, label: c.label, time: c.time.toISOString() })) };
+  }
+
+  private async checkpointDiff(raw: unknown): Promise<CheckpointDiffResult> {
+    const params = parse(CheckpointDiffParamsSchema, raw);
+    const store = await this.openCheckpoints();
+    const from = await this.findCheckpoint(store, params.id);
+    const to = params.to === undefined ? undefined : await this.findCheckpoint(store, params.to);
+    return { diff: await store.diff(from, to, { stat: params.stat ?? false }) };
+  }
+
+  private async checkpointRestore(raw: unknown): Promise<CheckpointRestoreResult> {
+    const session = this.requireSession();
+    const params = parse(CheckpointRestoreParamsSchema, raw);
+    if (!session.trusted) throw new ResponseError(ErrorCodes.readOnly, "신뢰하지 않은 폴더는 읽기 전용입니다");
+    if (this.task !== undefined) throw new ResponseError(ErrorCodes.busy, "작업이 진행 중일 때는 되돌릴 수 없습니다");
+    const store = await this.openCheckpoints();
+    const id = await this.findCheckpoint(store, params.id);
+    const result = await store.restore(id);
+    return { id, written: result.written, deleted: result.deleted, safety: result.safety.id };
+  }
+
+  private async shutdown(): Promise<null> {
+    await this.dispose();
+    return null;
+  }
+
+  /** 진행 중 작업을 취소하고(프로세스 트리 종료는 코어가 한다) 세션을 닫는다. 여러 번 불러도 된다 */
+  async dispose(): Promise<void> {
+    if (this.disposed) return;
+    this.disposed = true;
+    const task = this.task;
+    if (task !== undefined) {
+      task.controller.abort();
+      await Promise.race([task.done, new Promise((resolve) => setTimeout(resolve, SHUTDOWN_WAIT_MS).unref())]);
+    }
+    this.session?.close();
+    this.options.onExit?.();
+  }
+}

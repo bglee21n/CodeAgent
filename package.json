@@ -8,7 +8,9 @@
     "packages/core",
     "packages/cli",
     "packages/eval",
-    "packages/gateway"
+    "packages/gateway",
+    "packages/protocol",
+    "packages/server"
   ],
   "engines": {
     "node": ">=22.12"

@@ -1,0 +1,374 @@
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { PassThrough } from "node:stream";
+import { fileURLToPath } from "node:url";
+import { ProjectSession, agentDirs, type ApprovalRequest, type TaskEvent, type TaskResult } from "@codeagent/core";
+import {
+  ErrorCodes,
+  Methods,
+  PROTOCOL_VERSION,
+  type ApprovalRequestParams,
+  type ApprovalResponse,
+  type ConfigChangedParams,
+  type InitializeResult,
+  type TaskEventParams,
+  type TaskFinishedParams,
+  type TaskStartResult,
+} from "@codeagent/protocol";
+import { createMessageConnection, ResponseError, StreamMessageReader, StreamMessageWriter, type MessageConnection } from "vscode-jsonrpc/node";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { delta, sse, startFakeServer, type FakeServer, type Handler } from "../../core/test/helpers/fake-server.js";
+import { CoreServer } from "../src/server.js";
+
+let home: string;
+let project: string;
+let saved: string | undefined;
+let model: FakeServer | undefined;
+const closers: Array<() => void> = [];
+
+beforeEach(() => {
+  home = mkdtempSync(path.join(tmpdir(), "codeagent-server-"));
+  project = path.join(home, "project");
+  mkdirSync(project);
+  writeFileSync(path.join(project, "a.txt"), "hello\n");
+  saved = process.env["CODEAGENT_HOME"];
+  process.env["CODEAGENT_HOME"] = home;
+});
+
+afterEach(async () => {
+  for (const close of closers.splice(0)) close();
+  await model?.close();
+  model = undefined;
+  if (saved === undefined) delete process.env["CODEAGENT_HOME"];
+  else process.env["CODEAGENT_HOME"] = saved;
+  rmSync(home, { recursive: true, force: true });
+});
+
+function writeSettings(baseUrl: string, extra: Record<string, unknown> = {}): void {
+  mkdirSync(path.join(home, "config"), { recursive: true });
+  writeFileSync(
+    path.join(home, "config", "settings.json"),
+    JSON.stringify({
+      models: [{ id: "local-gemma", baseUrl, model: "fake", profile: "gemma-small", external: false, ...extra }],
+      retry: { attempts: 1, baseDelayMs: 0, maxDelayMs: 0 },
+    }),
+  );
+}
+
+const editCall = (from = "hello", to = "hi"): Handler =>
+  sse(
+    delta(
+      { tool_calls: [{ index: 0, id: "c1", function: { name: "edit_file", arguments: JSON.stringify({ path: "a.txt", old_text: from, new_text: to }) } }] },
+      "tool_calls",
+    ),
+  );
+const say = (text: string): Handler => sse(delta({ content: text }, "stop"));
+
+interface Client {
+  conn: MessageConnection;
+  server: CoreServer;
+  events: TaskEventParams[];
+  configChanges: ConfigChangedParams[];
+  finished: (taskId: string) => Promise<TaskFinishedParams>;
+}
+
+/** 메모리 안의 스트림 한 쌍으로 서버와 확장(가짜)을 잇는다 */
+function connect(setup: (conn: MessageConnection) => void = () => undefined, options: { watchIntervalMs?: number } = {}): Client {
+  const toServer = new PassThrough();
+  const toClient = new PassThrough();
+  const serverConn = createMessageConnection(new StreamMessageReader(toServer), new StreamMessageWriter(toClient));
+  const conn = createMessageConnection(new StreamMessageReader(toClient), new StreamMessageWriter(toServer));
+  const server = new CoreServer(serverConn, { dirs: agentDirs(), watchIntervalMs: options.watchIntervalMs ?? 50 });
+  const events: TaskEventParams[] = [];
+  const configChanges: ConfigChangedParams[] = [];
+  const done = new Map<string, TaskFinishedParams>();
+  const waiters = new Map<string, (f: TaskFinishedParams) => void>();
+  conn.onNotification(Methods.taskEvent, (p: TaskEventParams) => void events.push(p));
+  conn.onNotification(Methods.configChanged, (p: ConfigChangedParams) => void configChanges.push(p));
+  conn.onNotification(Methods.taskFinished, (p: TaskFinishedParams) => {
+    done.set(p.taskId, p);
+    waiters.get(p.taskId)?.(p);
+  });
+  setup(conn);
+  serverConn.listen();
+  conn.listen();
+  closers.push(() => {
+    void server.dispose();
+    conn.dispose();
+    serverConn.dispose();
+  });
+  return {
+    conn,
+    server,
+    events,
+    configChanges,
+    finished: (taskId) => {
+      const already = done.get(taskId);
+      return already !== undefined ? Promise.resolve(already) : new Promise((resolve) => waiters.set(taskId, resolve));
+    },
+  };
+}
+
+function initialize(client: Client, extra: Record<string, unknown> = {}): Promise<InitializeResult> {
+  return client.conn.sendRequest(Methods.initialize, { protocolVersion: PROTOCOL_VERSION, projectRoot: project, trusted: true, ...extra });
+}
+
+async function errorOf(promise: Promise<unknown>): Promise<ResponseError<unknown>> {
+  try {
+    await promise;
+  } catch (error) {
+    if (error instanceof ResponseError) return error;
+    throw error;
+  }
+  throw new Error("오류가 나지 않았습니다");
+}
+
+const types = (events: TaskEventParams[]): string[] => events.map((e) => e.event.type);
+
+describe("코어 서버 규약 오류", () => {
+  it("initialize 전 요청·규약 버전 불일치·잘못된 인자·두 번째 initialize", async () => {
+    model = await startFakeServer(say("x"));
+    writeSettings(model.url);
+    const client = connect();
+    expect((await errorOf(client.conn.sendRequest(Methods.taskStart, { goal: "고쳐라" }))).code).toBe(ErrorCodes.notInitialized);
+    expect((await errorOf(initialize(client, { protocolVersion: 999 }))).code).toBe(ErrorCodes.protocolMismatch);
+    expect((await errorOf(initialize(client, { projectRoot: path.join(home, "없음") }))).code).toBe(ErrorCodes.invalidParams);
+    const init = await initialize(client);
+    expect(init.settings.models[0]).toMatchObject({ id: "local-gemma", model: "fake" });
+    expect(init.trusted).toBe(true);
+    expect((await errorOf(initialize(client))).code).toBe(ErrorCodes.invalidParams);
+    expect((await errorOf(client.conn.sendRequest(Methods.taskStart, { goal: "" }))).code).toBe(ErrorCodes.invalidParams);
+    expect((await errorOf(client.conn.sendRequest(Methods.taskStart, { goal: "x", model: "없는-모델" }))).code).toBe(ErrorCodes.settings);
+    expect((await errorOf(client.conn.sendRequest(Methods.configSet, { model: "없는-모델" }))).code).toBe(ErrorCodes.settings);
+    expect((await errorOf(client.conn.sendRequest(Methods.checkpointRestore, { id: "deadbeef" }))).code).toBe(ErrorCodes.notFound);
+  });
+
+  it("사용자 설정이 깨졌으면 initialize 가 설정 오류", async () => {
+    mkdirSync(path.join(home, "config"), { recursive: true });
+    writeFileSync(path.join(home, "config", "settings.json"), "{ 깨짐");
+    const client = connect();
+    expect((await errorOf(initialize(client))).code).toBe(ErrorCodes.settings);
+  });
+});
+
+describe.runIf(process.platform === "win32")("코어 서버 작업", () => {
+  it("자동 모드로 작업을 끝내고, 체크포인트로 되돌린다", async () => {
+    model = await startFakeServer(say("1. a.txt 를 고친다"), editCall(), say("a.txt 를 고쳤습니다."));
+    writeSettings(model.url);
+    const client = connect();
+    await initialize(client);
+    const started: TaskStartResult = await client.conn.sendRequest(Methods.taskStart, { goal: "hello 를 hi 로", mode: "auto" });
+    expect(started).toMatchObject({ model: "local-gemma", mode: "auto" });
+    const finished = await client.finished(started.taskId);
+    expect(finished.result?.status).toBe("done");
+    expect(readFileSync(path.join(project, "a.txt"), "utf8")).toBe("hi\n");
+    expect(client.events.every((e) => e.taskId === started.taskId)).toBe(true);
+    expect(types(client.events)[0]).toBe("task_started");
+    expect(types(client.events)).toContain("tool_result");
+    expect(types(client.events).at(-1)).toBe("task_finished");
+
+    const busyCheck = await client.conn.sendRequest(Methods.checkpointList, {});
+    const start = (busyCheck as { checkpoints: Array<{ id: string; label: string }> }).checkpoints.find((c) => c.id === finished.result?.startCheckpoint);
+    expect(start).toBeDefined();
+    const diff: { diff: string } = await client.conn.sendRequest(Methods.checkpointDiff, { id: start?.id });
+    expect(diff.diff).toContain("+hi");
+    const restored: { written: number } = await client.conn.sendRequest(Methods.checkpointRestore, { id: start?.id });
+    expect(restored.written).toBe(1);
+    expect(readFileSync(path.join(project, "a.txt"), "utf8")).toBe("hello\n");
+  }, 60000);
+
+  it("승인 모드: approval/request 에 거절로 답하면 바꾸지 않고 이유가 모델에 간다", async () => {
+    model = await startFakeServer(editCall(), say("바꾸지 않았습니다."));
+    writeSettings(model.url);
+    const asked: ApprovalRequest[] = [];
+    const client = connect((conn) =>
+      conn.onRequest(Methods.approvalRequest, (p: ApprovalRequestParams): ApprovalResponse => {
+        asked.push(p.request);
+        return { approved: false, feedback: "싫어" };
+      }),
+    );
+    await initialize(client);
+    const started: TaskStartResult = await client.conn.sendRequest(Methods.taskStart, { goal: "고쳐라", mode: "approve", plan: false });
+    const finished = await client.finished(started.taskId);
+    expect(finished.result?.status).toBe("done");
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ tool: "edit_file", grade: "write", mode: "approve" });
+    expect(asked[0]?.preview).toContain("+hi");
+    expect(client.events.find((e) => e.event.type === "tool_denied")?.event).toMatchObject({ by: "user", feedback: "싫어" });
+    expect(readFileSync(path.join(project, "a.txt"), "utf8")).toBe("hello\n");
+    expect(JSON.stringify(model.requests.at(-1)?.body)).toContain("싫어");
+  }, 60000);
+
+  it("승인을 기다리는 동안 config/set 으로 자동 모드로 바꾸면 묻기를 거두고 진행한다", async () => {
+    model = await startFakeServer(editCall(), say("고쳤습니다."));
+    writeSettings(model.url);
+    let cancelled = false;
+    const client = connect((conn) =>
+      conn.onRequest(
+        Methods.approvalRequest,
+        (_p: ApprovalRequestParams, token) =>
+          new Promise<ApprovalResponse>((resolve) => {
+            token.onCancellationRequested(() => {
+              cancelled = true;
+              resolve({ approved: false });
+            });
+          }),
+      ),
+    );
+    await initialize(client);
+    const started: TaskStartResult = await client.conn.sendRequest(Methods.taskStart, { goal: "고쳐라", mode: "approve", plan: false });
+    while (!client.events.some((e) => e.event.type === "policy")) await new Promise((r) => setTimeout(r, 20));
+    const set: { selection: { mode?: string }; deferred: string[] } = await client.conn.sendRequest(Methods.configSet, { mode: "auto", reasoning: "low" });
+    expect(set.selection.mode).toBe("auto");
+    expect(set.deferred).toEqual(["reasoning"]);
+    const finished = await client.finished(started.taskId);
+    expect(finished.result?.status).toBe("done");
+    expect(cancelled).toBe(true);
+    expect(readFileSync(path.join(project, "a.txt"), "utf8")).toBe("hi\n");
+  }, 60000);
+
+  it("task/cancel 로 승인 대기 중인 작업을 멈춘다, 진행 중에는 두 번째 작업을 거부한다", async () => {
+    model = await startFakeServer(editCall(), say("x"));
+    writeSettings(model.url);
+    const client = connect((conn) => conn.onRequest(Methods.approvalRequest, () => new Promise<ApprovalResponse>(() => undefined)));
+    await initialize(client);
+    const started: TaskStartResult = await client.conn.sendRequest(Methods.taskStart, { goal: "고쳐라", mode: "approve", plan: false });
+    expect((await errorOf(client.conn.sendRequest(Methods.taskStart, { goal: "또" }))).code).toBe(ErrorCodes.busy);
+    while (!client.events.some((e) => e.event.type === "policy")) await new Promise((r) => setTimeout(r, 20));
+    expect((await errorOf(client.conn.sendRequest(Methods.checkpointRestore, { id: "deadbeef" }))).code).toBe(ErrorCodes.busy);
+    await client.conn.sendNotification(Methods.taskCancel, { taskId: started.taskId });
+    const finished = await client.finished(started.taskId);
+    expect(finished.result?.status).toBe("cancelled");
+    expect(readFileSync(path.join(project, "a.txt"), "utf8")).toBe("hello\n");
+  }, 60000);
+
+  it("신뢰하지 않은 폴더: 읽기 전용이고 되돌리기도 거부한다", async () => {
+    model = await startFakeServer(editCall(), say("못 바꿨습니다."));
+    writeSettings(model.url);
+    const client = connect();
+    const init = await initialize(client, { trusted: false });
+    expect(init.trusted).toBe(false);
+    const started: TaskStartResult = await client.conn.sendRequest(Methods.taskStart, { goal: "고쳐라", mode: "auto", plan: false });
+    await client.finished(started.taskId);
+    expect(client.events.find((e) => e.event.type === "tool_denied")?.event).toMatchObject({ by: "policy" });
+    expect(readFileSync(path.join(project, "a.txt"), "utf8")).toBe("hello\n");
+    expect((await errorOf(client.conn.sendRequest(Methods.checkpointRestore, { id: "deadbeef" }))).code).toBe(ErrorCodes.readOnly);
+  }, 60000);
+
+  it("secret/get 으로 받은 토큰을 쓰고, 로그·이벤트에 남기지 않는다", async () => {
+    model = await startFakeServer(say("끝"));
+    writeSettings(model.url, { secret: "gw" });
+    const token = "tok-server-secret-1234567890";
+    const askedNames: string[][] = [];
+    const client = connect((conn) =>
+      conn.onRequest(Methods.secretGet, (p: { names: string[] }) => {
+        askedNames.push(p.names);
+        return { values: { gw: token } };
+      }),
+    );
+    await initialize(client, { capabilities: { secrets: true } });
+    const started: TaskStartResult = await client.conn.sendRequest(Methods.taskStart, { goal: "말해라", plan: false });
+    await client.finished(started.taskId);
+    expect(askedNames[0]).toEqual(["gw"]);
+    expect(model.requests[0]?.headers.authorization).toBe(`Bearer ${token}`);
+    expect(JSON.stringify(client.events)).not.toContain(token);
+    const files = readdirSync(home, { recursive: true, withFileTypes: true }).filter((d) => d.isFile());
+    for (const f of files) expect(readFileSync(path.join(f.parentPath, f.name), "utf8")).not.toContain(token);
+  }, 60000);
+
+  it("확장이 비밀값을 주지 않으면 모델 연결 설정 오류", async () => {
+    model = await startFakeServer(say("끝"));
+    writeSettings(model.url, { secret: "gw" });
+    const client = connect((conn) => conn.onRequest(Methods.secretGet, () => ({ values: { gw: null } })));
+    await initialize(client, { capabilities: { secrets: true } });
+    expect((await errorOf(client.conn.sendRequest(Methods.taskStart, { goal: "말해라" }))).code).toBe(ErrorCodes.settings);
+  });
+
+  it("queue/status: 게이트웨이가 아니면 not_gateway", async () => {
+    model = await startFakeServer(say("끝"));
+    writeSettings(model.url);
+    const client = connect();
+    await initialize(client);
+    const status: { kind: string } = await client.conn.sendRequest(Methods.queueStatus, {});
+    expect(status.kind).toBe("not_gateway");
+  });
+
+  it("사용자 설정 파일이 바뀌면 config/changed 를 보낸다", async () => {
+    model = await startFakeServer(say("끝"));
+    writeSettings(model.url);
+    const client = connect(undefined, { watchIntervalMs: 30 });
+    await initialize(client);
+    await new Promise((r) => setTimeout(r, 100));
+    writeSettings(model.url, { label: "바뀐 이름" });
+    const deadline = Date.now() + 5000;
+    while (client.configChanges.length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 30));
+    expect(client.configChanges.at(-1)?.settings.models[0]?.label).toBe("바뀐 이름");
+  });
+
+  it("CLI 와 같은 순서의 이벤트를 보낸다(PRD 15.1)", async () => {
+    const script = (): Handler[] => [say("1. a.txt 를 고친다"), editCall(), say("고쳤습니다.")];
+    // CLI 와 같은 조립(ProjectSession 을 직접)
+    model = await startFakeServer(...script());
+    writeSettings(model.url);
+    const direct: TaskEvent[] = [];
+    const session = new ProjectSession({ projectRoot: project, trusted: true, approver: () => Promise.resolve({ approved: true }), watch: false });
+    let result: TaskResult;
+    try {
+      result = await session.run(session.prepare({ goal: "고쳐라", mode: "auto" }, (e) => direct.push(e)));
+    } finally {
+      session.close();
+    }
+    expect(result.status).toBe("done");
+    await model.close();
+
+    writeFileSync(path.join(project, "a.txt"), "hello\n");
+    model = await startFakeServer(...script());
+    writeSettings(model.url);
+    const client = connect();
+    await initialize(client);
+    const started: TaskStartResult = await client.conn.sendRequest(Methods.taskStart, { goal: "고쳐라", mode: "auto" });
+    await client.finished(started.taskId);
+    expect(types(client.events)).toEqual(direct.map((e) => e.type));
+  }, 60000);
+});
+
+const serverMain = fileURLToPath(new URL("../dist/main.js", import.meta.url));
+
+describe.runIf(existsSync(serverMain))("codeagent-server 프로세스(빌드본)", () => {
+  it("stdout 에는 규약 메시지만 쓰고, shutdown 하면 끝난다", async () => {
+    model = await startFakeServer(say("끝"));
+    writeSettings(model.url);
+    const child = spawn(process.execPath, [serverMain], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, CODEAGENT_HOME: home } });
+    const raw: Buffer[] = [];
+    child.stdout.on("data", (b: Buffer) => raw.push(b));
+    const exited = new Promise<number | null>((resolve) => child.on("exit", (code) => resolve(code)));
+    const conn = createMessageConnection(new StreamMessageReader(child.stdout), new StreamMessageWriter(child.stdin));
+    conn.listen();
+    closers.push(() => {
+      conn.dispose();
+      child.kill();
+    });
+    const init: InitializeResult = await conn.sendRequest(Methods.initialize, { protocolVersion: PROTOCOL_VERSION, projectRoot: project, trusted: true });
+    expect(init.protocolVersion).toBe(PROTOCOL_VERSION);
+    await conn.sendRequest(Methods.shutdown);
+    expect(await exited).toBe(0);
+
+    // 모든 바이트가 Content-Length 틀 + JSON-RPC 본문이어야 한다
+    let rest = Buffer.concat(raw);
+    let messages = 0;
+    while (rest.length > 0) {
+      const headerEnd = rest.indexOf("\r\n\r\n");
+      expect(headerEnd).toBeGreaterThan(0);
+      const match = /^Content-Length: (\d+)$/im.exec(rest.subarray(0, headerEnd).toString("ascii"));
+      expect(match).not.toBeNull();
+      const length = Number(match?.[1]);
+      const body = JSON.parse(rest.subarray(headerEnd + 4, headerEnd + 4 + length).toString("utf8")) as { jsonrpc: string };
+      expect(body.jsonrpc).toBe("2.0");
+      rest = rest.subarray(headerEnd + 4 + length);
+      messages++;
+    }
+    expect(messages).toBeGreaterThanOrEqual(2);
+  }, 30000);
+});

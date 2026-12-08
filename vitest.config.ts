@@ -8,6 +8,8 @@ export default defineConfig({
       "@codeagent/core": fileURLToPath(new URL("./packages/core/src/index.ts", import.meta.url)),
       "@codeagent/eval": fileURLToPath(new URL("./packages/eval/src/index.ts", import.meta.url)),
       "@codeagent/gateway": fileURLToPath(new URL("./packages/gateway/src/index.ts", import.meta.url)),
+      "@codeagent/protocol": fileURLToPath(new URL("./packages/protocol/src/index.ts", import.meta.url)),
+      "@codeagent/server": fileURLToPath(new URL("./packages/server/src/index.ts", import.meta.url)),
     },
   },
   test: {

@@ -1,0 +1,19 @@
+{
+  "name": "@codeagent/protocol",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "확장 ↔ 코어 JSON-RPC 규약(PRD 15.1) — 메시지 이름·스키마. Node·VS Code 를 import 하지 않는다.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@codeagent/core": "0.1.0",
+    "zod": "^4.6.7"
+  }
+}

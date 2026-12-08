@@ -12,6 +12,12 @@
     },
     {
       "path": "packages/gateway"
+    },
+    {
+      "path": "packages/protocol"
+    },
+    {
+      "path": "packages/server"
     }
   ]
 }

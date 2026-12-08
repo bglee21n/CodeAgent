@@ -1,0 +1,24 @@
+{
+  "name": "@codeagent/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "코어 서버 모드 — VS Code 확장이 띄우는 stdio JSON-RPC 서버(PRD 15.1, 3단계 계획 M17).",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "codeagent-server": "./dist/main.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@codeagent/core": "0.1.0",
+    "@codeagent/protocol": "0.1.0",
+    "vscode-jsonrpc": "^10.0.2",
+    "zod": "^4.6.7"
+  }
+}

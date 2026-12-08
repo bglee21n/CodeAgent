@@ -119,10 +119,10 @@ export class Agent {
     this.emitPolicy.target?.({ type: "config_changed", applied: [], rejected: [], error });
   }
 
-  async run(goal: string, signal?: AbortSignal): Promise<TaskResult> {
+  /** taskId: 화면이 작업을 미리 알아야 할 때(서버 모드) 정해서 넘긴다. 기본은 새로 만든다 */
+  async run(goal: string, signal?: AbortSignal, taskId: string = newTaskId()): Promise<TaskResult> {
     const o = this.options;
     const settings = o.settings;
-    const taskId = newTaskId();
     const fs = new ProjectFs(o.projectRoot, { files: settings.files });
     const project = projectDirs(o.dirs ?? agentDirs(), fs.root);
     const log = new TaskLog(project.logs, taskId, [...(o.secrets ?? []), ...(o.provider.secrets ?? [])]);

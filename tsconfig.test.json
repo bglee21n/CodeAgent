@@ -15,6 +15,12 @@
       ],
       "@codeagent/gateway": [
         "./packages/gateway/src/index.ts"
+      ],
+      "@codeagent/protocol": [
+        "./packages/protocol/src/index.ts"
+      ],
+      "@codeagent/server": [
+        "./packages/server/src/index.ts"
       ]
     }
   },
