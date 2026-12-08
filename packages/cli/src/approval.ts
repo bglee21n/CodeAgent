@@ -57,12 +57,17 @@ export function printPolicyEvent(io: CliIo, event: PolicyEvent): void {
     case "approval_request":
       return;
     case "approval_resolved":
-      if (event.by === "policy") io.out(`  → ${event.id}: 바뀐 정책으로 승인 없이 진행합니다`);
+      if (event.by === "policy") {
+        io.out(event.approved ? `  → ${event.id}: 바뀐 정책으로 승인 없이 진행합니다` : `  → ${event.id}: 바뀐 정책으로 거부했습니다`);
+      }
       else if (event.by === "cancel") io.out(`  → ${event.id}: 취소했습니다`);
       else io.out(`  → ${event.id}: ${event.approved ? "승인" : "거절"}${event.feedback === undefined ? "" : ` (${event.feedback})`}`);
       return;
     case "mode_changed":
       io.out(`모드: ${event.mode === "auto" ? "자동" : "승인"}`);
+      return;
+    case "read_only_changed":
+      io.out(event.readOnly ? "읽기 전용으로 바뀌었습니다" : "읽기 전용이 풀렸습니다");
       return;
     case "notice":
       io.out(`알림: ${event.message}`);

@@ -8,11 +8,15 @@ import {
   ModelError,
   REASONING_LEVELS,
   SettingsError,
+  SettingsWatcher,
+  TrustStore,
   agentDirs,
   createProvider,
-  loadSettings,
+  loadLayers,
   resolveModel,
   settingsFile,
+  workspaceSettingsFile,
+  type EffectiveSettings,
   type Mode,
   type ReasoningLevel,
 } from "@codeagent/core";
@@ -78,9 +82,15 @@ export async function runCommand(args: readonly string[], io: CliIo, deps: RunDe
     return 2;
   }
 
+  const dirs = agentDirs();
+  const userFile = settingsFile(dirs);
+  const trusted = await ensureTrust(root, new TrustStore(dirs.dataDir), io, deps.asker);
+
   let agent: Agent;
+  let loaded: EffectiveSettings;
   try {
-    const loaded = loadSettings(settingsFile(agentDirs()));
+    loaded = loadLayers({ userFile, projectRoot: root, trusted });
+    reportWorkspace(loaded, io);
     const resolved = resolveModel(loaded.settings, parsed.values.get("model"));
     const provider = createProvider(resolved, loaded.settings);
     const apiKey = resolved.connection.apiKeyEnv === undefined ? undefined : process.env[resolved.connection.apiKeyEnv];
@@ -93,6 +103,7 @@ export async function runCommand(args: readonly string[], io: CliIo, deps: RunDe
       modelLabel: `${resolved.connection.id} (${resolved.connection.model})`,
       mode: (modeArg as Mode | undefined) ?? loaded.settings.policy.defaultMode,
       approver: createCliApprover(io, deps.asker),
+      readOnly: !trusted,
       verify: !parsed.flags.has("no-verify"),
       plan: !parsed.flags.has("no-plan"),
       onEvent: (event) => renderer.render(event),
@@ -105,10 +116,56 @@ export async function runCommand(args: readonly string[], io: CliIo, deps: RunDe
     return 2;
   }
 
-  const result = await agent.run(goal, io.signal);
+  // 실행 중 설정 파일이 바뀌면 다음 도구 호출부터 반영한다(PRD 7.6). --mode 를 주지 않았으면 모드도 따른다.
+  let current = loaded;
+  const watcher = new SettingsWatcher(trusted ? [userFile, workspaceSettingsFile(root)] : [userFile], () => {
+    try {
+      const next = loadLayers({ userFile, projectRoot: root, trusted });
+      agent.updateSettings(next.settings, {
+        applied: next.workspace?.applied ?? [],
+        rejected: (next.workspace?.rejected ?? []).map((r) => `${r.key}: ${r.reason}`),
+      });
+      if (modeArg === undefined && next.settings.policy.defaultMode !== current.settings.policy.defaultMode) {
+        agent.gate.setMode(next.settings.policy.defaultMode);
+      }
+      current = next;
+    } catch (error) {
+      agent.reportConfigError(error instanceof SettingsError ? error.message : String(error));
+    }
+  });
+  let result;
+  try {
+    result = await agent.run(goal, io.signal);
+  } finally {
+    watcher.close();
+  }
   if (result.startCheckpoint !== undefined && result.changedFiles.length > 0 && result.status !== "done") {
     io.out(`  되돌리기: codeagent checkpoint restore ${result.startCheckpoint.slice(0, 8)} --project "${root}"`);
   }
   io.out(`  로그: ${result.logFile}`);
   return result.status === "done" ? 0 : 1;
+}
+
+/** 처음 보는 폴더면 신뢰할지 묻는다. 답이 없으면(비대화형) 신뢰하지 않는다. */
+export async function ensureTrust(root: string, store: TrustStore, io: CliIo, asker: LineAsker): Promise<boolean> {
+  if (store.isTrusted(root)) return true;
+  io.out(`처음 여는 폴더입니다: ${root}`);
+  io.out("  신뢰하면 파일 수정·명령 실행을 할 수 있고, .vscode/settings.json 의 codeagent 설정을 읽습니다.");
+  io.out("  신뢰하지 않으면 이번 작업은 읽기 전용입니다(codeagent trust add 로 나중에 신뢰할 수 있습니다).");
+  const answer = (await asker.question("이 폴더를 신뢰할까요? [y/N] ", { signal: io.signal ?? new AbortController().signal })).trim().toLowerCase();
+  if (answer === "y" || answer === "yes" || answer === "예" || answer === "ㅛ") {
+    store.add(root);
+    return true;
+  }
+  io.out("읽기 전용으로 진행합니다.");
+  return false;
+}
+
+/** 워크스페이스 설정에서 버린 값과 읽기 오류를 알린다 */
+export function reportWorkspace(effective: EffectiveSettings, io: CliIo): void {
+  const ws = effective.workspace;
+  if (ws === undefined) return;
+  if (ws.error !== undefined) io.out(`알림: 워크스페이스 설정을 쓰지 않습니다(${ws.file}): ${ws.error}`);
+  if (ws.present && ws.skipped) io.out(`알림: 신뢰하지 않은 폴더라 워크스페이스 설정을 읽지 않았습니다(${ws.file})`);
+  for (const r of ws.rejected) io.out(`알림: 워크스페이스 설정 무시 — ${r.key}: ${r.reason}`);
 }

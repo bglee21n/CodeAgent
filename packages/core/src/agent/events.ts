@@ -16,12 +16,15 @@ export type TaskEvent =
       goal: string;
       project: string;
       mode: Mode;
+      readOnly: boolean;
       model: string;
       vcs: string;
       languages: string[];
       verifyCommands: string[];
     }
   | { type: "notice"; message: string }
+  /** 실행 중 설정 파일이 바뀌어 다시 읽었다(PRD 7.6) */
+  | { type: "config_changed"; applied: string[]; rejected: string[]; error?: string }
   | { type: "checkpoint"; id: string; label: string; created: boolean; durationMs: number; skippedLarge: number }
   | { type: "plan"; text: string }
   | { type: "model_start"; step: number; phase: "plan" | "act" }
@@ -32,7 +35,7 @@ export type TaskEvent =
   | { type: "tool_call"; step: number; callId: string; tool: string; input: unknown; grade: Grade; action: PolicyAction; reason?: string }
   | { type: "tool_output"; callId: string; text: string }
   | { type: "tool_result"; callId: string; tool: string; ok: boolean; output: string; diff?: string; changedFiles?: string[] }
-  | { type: "tool_denied"; callId: string; tool: string; by: "user" | "cancel"; feedback?: string }
+  | { type: "tool_denied"; callId: string; tool: string; by: "user" | "cancel" | "policy"; feedback?: string }
   | { type: "verify"; command: string; ok: boolean; output: string; attempt: number }
   | { type: "context_compacted"; beforeTokens: number; afterTokens: number; removedMessages: number }
   | { type: "policy"; event: PolicyEvent }

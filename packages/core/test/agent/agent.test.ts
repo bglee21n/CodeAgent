@@ -159,6 +159,59 @@ describe.runIf(windows)("에이전트 루프(가짜 모델)", () => {
     expect(requests.map((r) => r.grade)).toEqual(["write_protected"]);
   }, 60000);
 
+  it("읽기 전용(신뢰하지 않은 폴더): 읽기는 되고, 쓰기는 묻지 않고 막는다", async () => {
+    project = tempProject({ "a.txt": "hello\n" });
+    const provider = new ScriptedProvider([
+      call("read_file", { path: "a.txt" }),
+      call("edit_file", { path: "a.txt", old_text: "hello", new_text: "hi" }),
+      answer("읽기만 했다"),
+    ]);
+    const { a, events, requests } = agent(provider, { plan: false, readOnly: true });
+    const result = await a.run("a.txt 를 고쳐라");
+    expect(result.status).toBe("done");
+    expect(readFileSync(path.join(project.root, "a.txt"), "utf8")).toBe("hello\n");
+    expect(requests).toEqual([]);
+    expect(events.find((e) => e.type === "task_started")).toMatchObject({ readOnly: true });
+    expect(events.filter((e) => e.type === "tool_denied")).toEqual([expect.objectContaining({ tool: "edit_file", by: "policy" })]);
+    expect(provider.requests[0]?.messages[1]?.content).toContain("읽기 전용");
+    expect(provider.requests[2]?.messages.at(-1)?.content).toContain("정책이 이 도구 호출을 막았다");
+  }, 60000);
+
+  it("실행 중 설정이 바뀌면 다음 도구 호출부터, 승인 대기 중인 호출은 새 정책으로", async () => {
+    project = tempProject({ "a.txt": "hello\n", "b.txt": "b\n" });
+    const changed: Settings = { ...settings, policy: { ...settings.policy, protectedFiles: [...settings.policy.protectedFiles, "a.txt"] } };
+    const holder: { agent?: Agent } = {};
+    const provider = new ScriptedProvider([
+      (request) => {
+        holder.agent?.updateSettings(changed, { applied: ["policy.protectedFiles"] });
+        return call("edit_file", { path: "a.txt", old_text: "hello", new_text: "hi" })(request);
+      },
+      call("edit_file", { path: "b.txt", old_text: "b", new_text: "c" }),
+      answer("끝"),
+    ]);
+    const { a, events } = agent(provider, {
+      plan: false,
+      verify: false,
+      // b.txt 승인을 기다리는 동안 읽기 전용으로 바뀌면 묻던 것을 거두고 막는다
+      approver: (request: ApprovalRequest) => {
+        if (request.paths?.includes("a.txt") === true) return Promise.resolve({ approved: true });
+        holder.agent?.gate.setReadOnly(true);
+        return new Promise<ApprovalAnswer>(() => undefined);
+      },
+      mode: "approve",
+    });
+    holder.agent = a;
+    await a.run("고쳐라");
+    expect(events.some((e) => e.type === "config_changed")).toBe(true);
+    const calls = events.flatMap((e) => (e.type === "tool_call" ? [`${String((e.input as { path: string }).path)}:${e.grade}`] : []));
+    expect(calls).toEqual(["a.txt:write_protected", "b.txt:write"]);
+    expect(events.filter((e) => e.type === "policy" && e.event.type === "approval_resolved").map((e) => e.type === "policy" && e.event)).toEqual([
+      expect.objectContaining({ approved: true, by: "user" }),
+      expect.objectContaining({ approved: false, by: "policy" }),
+    ]);
+    expect(readFileSync(path.join(project.root, "b.txt"), "utf8")).toBe("b\n");
+  }, 60000);
+
   it("중지하면 cancelled 로 끝나고 되돌릴 체크포인트를 알려 준다", async () => {
     project = tempProject({ "a.txt": "hello\n" });
     const controller = new AbortController();

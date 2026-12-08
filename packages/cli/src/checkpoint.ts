@@ -7,7 +7,8 @@ import {
   SettingsError,
   agentDirs,
   findBundledGit,
-  loadSettings,
+  TrustStore,
+  loadLayers,
   projectDirs,
   settingsFile,
 } from "@codeagent/core";
@@ -35,7 +36,9 @@ async function openStore(projectArg: string | undefined, io: CliIo): Promise<Che
     return undefined;
   }
   try {
-    const { settings } = loadSettings(settingsFile(agentDirs()));
+    // run 과 같은 유효 설정(워크스페이스의 .agentignore·검색 제외가 체크포인트 대상과 같아야 한다)
+    const dirs = agentDirs();
+    const { settings } = loadLayers({ userFile: settingsFile(dirs), projectRoot: root, trusted: new TrustStore(dirs.dataDir).isTrusted(root) });
     const fs = new ProjectFs(root, { files: settings.files });
     return await CheckpointStore.open({
       fs,

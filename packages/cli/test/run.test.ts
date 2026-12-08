@@ -60,7 +60,8 @@ describe.runIf(process.platform === "win32")("codeagent run · checkpoint", () =
     );
     writeSettings(server.url);
 
-    const result = await cli(["run", "a.txt 의 hello 를 hi 로", "--project", project, "--mode", "auto"]);
+    const result = await cli(["run", "a.txt 의 hello 를 hi 로", "--project", project, "--mode", "auto"], ["y"]);
+    expect(result.out).toContain("처음 여는 폴더입니다");
     expect(result.out).toContain("계획:");
     expect(result.out).toContain("▶ edit_file a.txt  [write → report]");
     expect(result.out).toContain("+hi");
@@ -98,11 +99,58 @@ describe.runIf(process.platform === "win32")("codeagent run · checkpoint", () =
       sse(delta({ content: "바꾸지 않았습니다." }, "stop")),
     );
     writeSettings(server.url);
-    const result = await cli(["run", "고쳐라", "--project", project, "--mode", "approve", "--no-plan"], ["싫어"]);
+    const result = await cli(["run", "고쳐라", "--project", project, "--mode", "approve", "--no-plan"], ["y", "싫어"]);
     expect(result.out).toContain("[승인 요청 a1] edit_file — 파일 수정");
     expect(result.out).toContain("→ a1: 거절 (싫어)");
     expect(readFileSync(path.join(project, "a.txt"), "utf8")).toBe("hello\n");
   }, 60000);
+
+  it("신뢰하지 않으면 읽기 전용, 한 번 신뢰하면 다시 묻지 않는다", async () => {
+    server = await startFakeServer(
+      sse(
+        delta(
+          { tool_calls: [{ index: 0, id: "c1", function: { name: "edit_file", arguments: '{"path":"a.txt","old_text":"hello","new_text":"hi"}' } }] },
+          "tool_calls",
+        ),
+      ),
+      sse(delta({ content: "읽기 전용이라 못 바꿨습니다." }, "stop")),
+    );
+    writeSettings(server.url);
+    const ro = await cli(["run", "고쳐라", "--project", project, "--mode", "auto", "--no-plan"], ["n"]);
+    expect(ro.out).toContain("읽기 전용으로 진행합니다");
+    expect(ro.out).toContain("(읽기 전용 — 신뢰하지 않은 폴더)");
+    expect(ro.out).toContain("✗ edit_file: 정책");
+    expect(readFileSync(path.join(project, "a.txt"), "utf8")).toBe("hello\n");
+
+    expect((await cli(["trust", "add", project])).code).toBe(0);
+    expect((await cli(["trust", "list"])).out).toContain(project);
+    expect((await cli(["trust", "remove", project])).code).toBe(0);
+    expect((await cli(["trust", "remove", project])).code).toBe(1);
+  }, 60000);
+
+  it("config show·validate: 출처와 버린 워크스페이스 값", async () => {
+    writeSettings("http://127.0.0.1:9/v1");
+    mkdirSync(path.join(project, ".vscode"));
+    writeFileSync(
+      path.join(project, ".vscode", "settings.json"),
+      '{ "codeagent.files.ignore": ["private/**"], "codeagent.shell.executable": "cmd.exe" }',
+    );
+    const untrusted = await cli(["config", "show", "files.ignore", "--project", project]);
+    expect(untrusted.out).toContain("읽지 않음(신뢰하지 않은 폴더)");
+    expect(untrusted.out).not.toContain("private/**");
+
+    await cli(["trust", "add", project]);
+    const shown = await cli(["config", "show", "files.ignore", "--project", project]);
+    expect(shown.code).toBe(0);
+    expect(shown.out).toMatch(/files\.ignore = \[.*"private\/\*\*"\] {2}\[워크스페이스\]/);
+    expect(shown.out).toContain("워크스페이스 설정 무시 — shell.executable");
+    expect((await cli(["config", "show", "retry.attempts"])).out).toContain("retry.attempts = 1  [사용자]");
+    expect((await cli(["config", "show", "shell.executable"])).out).toContain("[기본값]");
+    const validate = await cli(["config", "validate", "--project", project]);
+    expect(validate.code).toBe(1);
+    expect(validate.out).toContain("문제 1건");
+    expect((await cli(["config", "show", "없는키"])).code).toBe(2);
+  });
 
   it("잘못된 사용은 종료 코드 2", async () => {
     expect((await cli(["run"])).code).toBe(2);

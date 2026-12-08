@@ -33,6 +33,7 @@ export type PolicyEvent =
   | { type: "approval_request"; request: ApprovalRequest }
   | { type: "approval_resolved"; id: string; approved: boolean; by: "user" | "policy" | "cancel"; feedback?: string }
   | { type: "mode_changed"; mode: Mode }
+  | { type: "read_only_changed"; readOnly: boolean }
   | { type: "notice"; kind: "auto_mode"; message: string };
 
 export interface Decision {
@@ -43,7 +44,7 @@ export interface Decision {
 
 export type Authorization =
   | { allowed: true; action: PolicyAction; by: "policy" | "user"; classification: Classification }
-  | { allowed: false; by: "user" | "cancel"; feedback?: string; classification: Classification };
+  | { allowed: false; by: "user" | "cancel" | "policy"; feedback?: string; classification: Classification };
 
 export interface ToolCallForPolicy {
   tool: string;
@@ -64,11 +65,17 @@ export interface PolicyGateOptions {
   mode: Mode;
   protectedFiles: ProtectedFiles;
   approver: Approver;
+  /** 읽기 전용(신뢰하지 않은 폴더): read 가 아닌 호출은 묻지 않고 거부한다(PRD 7.6) */
+  readOnly?: boolean;
   onEvent?: (event: PolicyEvent) => void;
 }
 
+export const READ_ONLY_FEEDBACK =
+  "이 폴더는 신뢰하지 않은 폴더라 읽기 전용입니다. 파일을 바꾸거나 명령을 실행할 수 없습니다. 읽기만으로 할 수 있는 일을 하고, 나머지는 사용자에게 알려라.";
+
 export class PolicyGate {
   private currentMode: Mode;
+  private readOnlyMode: boolean;
   private protectedFiles: ProtectedFiles;
   private readonly approver: Approver;
   private readonly emit: (event: PolicyEvent) => void;
@@ -78,6 +85,7 @@ export class PolicyGate {
 
   constructor(options: PolicyGateOptions) {
     this.currentMode = options.mode;
+    this.readOnlyMode = options.readOnly ?? false;
     this.protectedFiles = options.protectedFiles;
     this.approver = options.approver;
     this.emit = options.onEvent ?? (() => undefined);
@@ -86,6 +94,17 @@ export class PolicyGate {
 
   get mode(): Mode {
     return this.currentMode;
+  }
+
+  get readOnly(): boolean {
+    return this.readOnlyMode;
+  }
+
+  setReadOnly(readOnly: boolean): void {
+    if (readOnly === this.readOnlyMode) return;
+    this.readOnlyMode = readOnly;
+    this.emit({ type: "read_only_changed", readOnly });
+    this.reevaluate();
   }
 
   decide(classification: Classification): Decision {
@@ -113,6 +132,9 @@ export class PolicyGate {
 
   async authorize(call: ToolCallForPolicy, signal?: AbortSignal): Promise<Authorization> {
     const decision = this.decide(call.classification);
+    if (this.readOnlyMode && decision.classification.grade !== "read") {
+      return { allowed: false, by: "policy", feedback: READ_ONLY_FEEDBACK, classification: decision.classification };
+    }
     if (decision.action !== "ask") {
       return { allowed: true, action: decision.action, by: "policy", classification: decision.classification };
     }
@@ -182,6 +204,10 @@ export class PolicyGate {
   private reevaluate(): void {
     for (const entry of [...this.pending]) {
       const decision = this.decide(entry.raw);
+      if (this.readOnlyMode && decision.classification.grade !== "read") {
+        entry.settle({ allowed: false, by: "policy", feedback: READ_ONLY_FEEDBACK, classification: decision.classification });
+        continue;
+      }
       if (decision.action !== "ask") {
         entry.settle({ allowed: true, action: decision.action, by: "policy", classification: decision.classification });
       }

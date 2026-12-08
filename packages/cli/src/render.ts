@@ -49,11 +49,18 @@ export class TaskRenderer {
     switch (event.type) {
       case "task_started":
         io.out(`작업 ${event.taskId} — ${event.project}`);
-        io.out(`  모델 ${event.model}, ${event.mode === "auto" ? "자동" : "승인"} 모드, 형상 관리 ${event.vcs}`);
+        io.out(
+          `  모델 ${event.model}, ${event.mode === "auto" ? "자동" : "승인"} 모드${event.readOnly ? "(읽기 전용 — 신뢰하지 않은 폴더)" : ""}, 형상 관리 ${event.vcs}`,
+        );
         io.out(`  언어 ${event.languages.join(", ") || "(없음)"}, 검증 명령 ${event.verifyCommands.join(" / ") || "(없음)"}`);
         return;
       case "notice":
         io.out(`알림: ${event.message}`);
+        return;
+      case "config_changed":
+        if (event.error !== undefined) io.out(`설정: 다시 읽지 못해 이전 설정을 그대로 씁니다 — ${event.error}`);
+        else io.out(`설정을 다시 읽었습니다${event.applied.length === 0 ? "" : ` (워크스페이스: ${event.applied.join(", ")})`}`);
+        for (const r of event.rejected) io.out(`  워크스페이스 설정 무시: ${r}`);
         return;
       case "checkpoint":
         if (event.created) io.out(`체크포인트 ${event.id.slice(0, 8)} — ${event.label} (${event.durationMs}ms)`);
@@ -101,7 +108,7 @@ export class TaskRenderer {
         }
         return;
       case "tool_denied":
-        io.out(`  ✗ ${event.tool}: ${event.by === "cancel" ? "취소" : "거절"}${event.feedback === undefined ? "" : ` — ${event.feedback}`}`);
+        io.out(`  ✗ ${event.tool}: ${event.by === "cancel" ? "취소" : event.by === "policy" ? "정책이 막음" : "거절"}${event.feedback === undefined ? "" : ` — ${event.feedback}`}`);
         return;
       case "verify":
         io.out(`검증 ${event.ok ? "✓" : "✗"} ${event.command} (${event.attempt}번째)`);

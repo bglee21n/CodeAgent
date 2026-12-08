@@ -55,6 +55,8 @@
 .\agent.cmd eval                                                                  # 평가 과제 전체
 ```
 
+- 처음 여는 프로젝트 폴더는 신뢰할지 묻는다. 신뢰하지 않으면 그 작업은 읽기 전용이다(`.\agent.cmd trust add <폴더>` 로 미리 신뢰할 수 있다).
+- 프로젝트별 설정은 `.vscode\settings.json` 의 `codeagent` 항목에 둔다(좁히기만 된다). 확인: `.\agent.cmd config show --project <폴더>`
 - 체크포인트와 작업 로그는 `%LOCALAPPDATA%\CodeAgent\projects\<프로젝트 ID>\` 에 남는다. 프로젝트 폴더에는 아무것도 만들지 않는다.
 - 평가 보고서는 `%LOCALAPPDATA%\CodeAgent\eval\` 에 `.json`·`.md` 로 남는다.
 - 평가 채점 명령은 PATH 의 `node`·`python`·`mvn`·`gradle`·`php` 를 쓴다. 없는 도구의 과제는 건너뛴다.

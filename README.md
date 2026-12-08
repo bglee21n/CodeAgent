@@ -25,6 +25,8 @@ npm run cli -- model check     # 모델 연결·도구 호출(native·json_text)
 npm run vendor:fetch   # node.exe·MinGit 받기(SHA-256 확인 후 vendor/ 에 풀기, Windows 전용)
 npm run vendor:verify  # 풀린 실행 파일이 고정 버전인지 확인
 npm run cli -- run "<지시>" --project <폴더> [--mode auto]   # 에이전트 작업 하나
+npm run cli -- config show [키] --project <폴더>               # 유효 설정과 출처(기본값·사용자·워크스페이스)
+npm run cli -- trust add|remove|list [폴더]                   # 신뢰 폴더(신뢰하지 않으면 읽기 전용)
 npm run cli -- eval [--filter <글자>]                         # 평가 과제 일괄 실행(보고서는 데이터 폴더의 eval\)
 npm run package        # 반입 패키지 release\codeagent-<버전>-win-x64.zip (커밋한 상태에서, vendor:fetch 먼저)
 ```
@@ -42,6 +44,13 @@ npm run package        # 반입 패키지 release\codeagent-<버전>-win-x64.zip
   ]
 }
 ```
+
+## 워크스페이스 설정과 폴더 신뢰
+
+프로젝트의 `.vscode\settings.json` 에 `"codeagent": { … }`(또는 `"codeagent.files.ignore": [...]` 처럼 점으로 이은 키)를 두면
+사용자 설정 위에 얹는다. 워크스페이스는 **좁히기만** 한다: 보호 파일·무시 목록은 더하기만, 검증 명령·환경변수는 빼기만,
+상한 값은 낮추기만, 모델은 사용자 설정에 있는 것 중에서 고르기만, 자동 모드는 켤 수 없다. 규칙은
+`packages/core/src/config/narrow.ts`. 처음 여는 폴더는 신뢰할지 묻고, 신뢰하지 않으면 읽기 전용이며 워크스페이스 설정도 읽지 않는다.
 
 ## 파일 위치 규칙
 

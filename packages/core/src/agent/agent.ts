@@ -35,6 +35,8 @@ export interface AgentOptions {
   modelLabel: string;
   mode: Mode;
   approver: Approver;
+  /** 신뢰하지 않은 폴더: read 가 아닌 도구 호출을 모두 거부한다(PRD 7.6) */
+  readOnly?: boolean;
   reasoning?: ReasoningLevel;
   dirs?: AgentDirs;
   /** 체크포인트용 git(기본: 동봉 MinGit) */
@@ -72,6 +74,8 @@ class Cancelled extends Error {}
 
 export class Agent {
   readonly gate: PolicyGate;
+  /** 실행 중인 작업의 도구 문맥(설정이 바뀌면 여기의 settings 를 바꾼다) */
+  private liveCtx: ToolContext | undefined;
   private readonly emitPolicy: { target: ((e: TaskEvent) => void) | undefined } = { target: undefined };
 
   constructor(private readonly options: AgentOptions) {
@@ -79,8 +83,24 @@ export class Agent {
       mode: options.mode,
       protectedFiles: ProtectedFiles.fromSettings(options.settings),
       approver: options.approver,
+      readOnly: options.readOnly ?? false,
       onEvent: (event) => this.emitPolicy.target?.({ type: "policy", event }),
     });
+  }
+
+  /**
+   * 설정이 바뀌었을 때(PRD 7.6): 보호 파일·셸·파일 도구 상한은 다음 도구 호출부터, 승인 대기 중인 호출은
+   * 새 정책으로 다시 판정한다. 프로젝트 파일 목록(.agentignore·검색 제외)과 언어 프로필은 다음 작업부터.
+   */
+  updateSettings(settings: Settings, change: { applied?: string[]; rejected?: string[] } = {}): void {
+    if (this.liveCtx !== undefined) this.liveCtx.settings = settings;
+    this.emitPolicy.target?.({ type: "config_changed", applied: change.applied ?? [], rejected: change.rejected ?? [] });
+    this.gate.setProtectedFiles(ProtectedFiles.fromSettings(settings));
+  }
+
+  /** 설정 파일을 다시 읽지 못했을 때 알린다(이전 설정을 그대로 쓴다) */
+  reportConfigError(error: string): void {
+    this.emitPolicy.target?.({ type: "config_changed", applied: [], rejected: [], error });
   }
 
   async run(goal: string, signal?: AbortSignal): Promise<TaskResult> {
@@ -134,6 +154,7 @@ export class Agent {
       ...(o.commandParser === undefined ? {} : { commandParser: o.commandParser }),
       ...(vcs === undefined ? {} : { vcs }),
     };
+    this.liveCtx = ctx;
     const tools: AgentTool[] = [...FILE_TOOLS, runCommandTool, ...(vcs === undefined ? [] : VCS_TOOLS)] as AgentTool[];
     const toolMap = new Map(tools.map((t) => [t.name, t]));
     const toolTokens = estimateTokens([{ role: "system", content: JSON.stringify(tools.map(toToolDefinition)) }]);
@@ -144,6 +165,7 @@ export class Agent {
       goal,
       project: fs.root,
       mode: this.gate.mode,
+      readOnly: this.gate.readOnly,
       model: o.modelLabel,
       vcs: vcs?.kind ?? "없음",
       languages: languages.names,
@@ -229,7 +251,8 @@ export class Agent {
         emit({ type: "tool_denied", callId, tool: tool.name, by: auth.by, ...(auth.feedback === undefined ? {} : { feedback: auth.feedback }) });
         checkCancel();
         const why = auth.feedback === undefined ? "" : ` 이유: ${auth.feedback}`;
-        return { result: fail(`사용자가 이 도구 호출을 거절했다.${why} 다른 방법을 찾거나, 필요하면 답으로 사용자에게 물어라.`), ran: false };
+        const who = auth.by === "policy" ? "정책이 이 도구 호출을 막았다." : "사용자가 이 도구 호출을 거절했다.";
+        return { result: fail(`${who}${why} 다른 방법을 찾거나, 필요하면 답으로 사용자에게 물어라.`), ran: false };
       }
       if (needsCheckpoint(auth.classification.grade)) await snapshot(`단계 ${steps}: ${tool.name}`);
       checkCancel();
@@ -273,6 +296,7 @@ export class Agent {
             root: fs.root,
             vcs: vcs?.kind ?? "없음",
             languages,
+            readOnly: this.gate.readOnly,
             ...(agentsMd.text === undefined ? {} : { agentsMd: agentsMd.text }),
           }),
         },
@@ -388,6 +412,7 @@ export class Agent {
       return finish("failed", message);
     } finally {
       this.emitPolicy.target = undefined;
+      this.liveCtx = undefined;
     }
   }
 }

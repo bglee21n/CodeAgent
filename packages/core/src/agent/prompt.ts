@@ -95,6 +95,8 @@ export interface ProjectContextInput {
   vcs: string;
   languages: LanguageDetection;
   agentsMd?: string;
+  /** 신뢰하지 않은 폴더(읽기 전용) */
+  readOnly?: boolean;
 }
 
 export function projectContext(input: ProjectContextInput): string {
@@ -106,6 +108,9 @@ export function projectContext(input: ProjectContextInput): string {
     `- 언어 프로필: ${input.languages.names.length === 0 ? "(감지 안 됨)" : input.languages.names.join(", ")}`,
     `- 검증 명령(수정 뒤 자동 실행): ${input.languages.verifyCommands.length === 0 ? "(없음)" : input.languages.verifyCommands.join(" / ")}`,
   ];
+  if (input.readOnly === true) {
+    lines.push("- 읽기 전용: 사용자가 이 폴더를 신뢰하지 않았다. 파일 수정·명령 실행은 모두 막힌다. 읽고 설명·제안만 하라.");
+  }
   if (input.agentsMd !== undefined) lines.push("", "# 프로젝트 규칙(AGENTS.md)", input.agentsMd);
   return lines.join("\n");
 }
