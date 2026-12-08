@@ -2,12 +2,13 @@
   "name": "codeagent",
   "private": true,
   "version": "0.1.0",
-  "description": "코딩 에이전트 — 코어·CLI·평가 모노레포",
+  "description": "코딩 에이전트 — 코어·CLI·평가·모델 게이트웨이 모노레포",
   "type": "module",
   "workspaces": [
     "packages/core",
     "packages/cli",
-    "packages/eval"
+    "packages/eval",
+    "packages/gateway"
   ],
   "engines": {
     "node": ">=22.12"

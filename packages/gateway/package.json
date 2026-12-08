@@ -1,0 +1,21 @@
+{
+  "name": "@codeagent/gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "모델 게이트웨이 서버 — 토큰 인증·요청 큐·대기 순번·사용량 기록(OpenAI 호환 프록시). core 를 import 하지 않는다.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "codeagent-gateway": "./dist/cli.js"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  }
+}

@@ -7,6 +7,7 @@ export default defineConfig({
     alias: {
       "@codeagent/core": fileURLToPath(new URL("./packages/core/src/index.ts", import.meta.url)),
       "@codeagent/eval": fileURLToPath(new URL("./packages/eval/src/index.ts", import.meta.url)),
+      "@codeagent/gateway": fileURLToPath(new URL("./packages/gateway/src/index.ts", import.meta.url)),
     },
   },
   test: {
