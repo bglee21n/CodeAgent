@@ -2,6 +2,7 @@ import type { Settings } from "../config/schema.js";
 import type { ProjectFs } from "../fs/project-fs.js";
 import type { ToolSpec } from "../model/tools.js";
 import type { Classification } from "../policy/grades.js";
+import type { Subproject } from "../project/subprojects.js";
 import type { CommandParser } from "../shell/ps-parser.js";
 import type { VcsAdapter } from "../vcs/types.js";
 
@@ -9,8 +10,10 @@ export interface ToolContext {
   fs: ProjectFs;
   settings: Settings;
   signal?: AbortSignal;
-  /** 이 프로젝트의 검증 명령(감지된 언어 프로필에서) */
+  /** 루트의 검증 명령(subprojects 가 없을 때만 쓴다 — 1단계 호환) */
   verifyCommands?: readonly string[];
+  /** 서브 프로젝트(M11). 있으면 검증 명령은 그 서브 프로젝트 폴더를 cwd 로 불렀을 때만 verify 다 */
+  subprojects?: readonly Subproject[];
   /** 셸 명령 파서. 없으면 설정의 PowerShell 로 만든다 */
   commandParser?: CommandParser;
   /** 형상 관리 작업 사본(없으면 형상 관리 도구가 꺼진다) */

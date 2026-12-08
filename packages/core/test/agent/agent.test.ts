@@ -5,7 +5,8 @@ import { Agent, type AgentOptions } from "../../src/agent/agent.js";
 import { compactMessages, estimateTokens } from "../../src/agent/context.js";
 import type { TaskEvent } from "../../src/agent/events.js";
 import { maskSecrets } from "../../src/agent/log.js";
-import { detectLanguages, SYSTEM_PROMPT } from "../../src/agent/prompt.js";
+import { SYSTEM_PROMPT } from "../../src/agent/prompt.js";
+import { detectLanguages } from "../../src/project/subprojects.js";
 import { parseSettings } from "../../src/config/load.js";
 import { DEFAULT_SETTINGS } from "../../src/config/defaults.js";
 import type { Settings } from "../../src/config/schema.js";
@@ -126,6 +127,53 @@ describe.runIf(windows)("에이전트 루프(가짜 모델)", () => {
     const second = await agent(exhausted, { plan: false, verifyRetries: 1 }).a.run("고쳐라");
     expect(second.status).toBe("verify_failed");
     expect(second.summary).toContain("2번 시도");
+  }, 60000);
+
+  it("자동 검증은 바뀐 파일이 속한 서브 프로젝트에서만, 그 폴더를 cwd 로 돈다", async () => {
+    project = tempProject({
+      "a/marker.verify": "",
+      "a/ok.txt": "ok",
+      "a/x.txt": "x\n",
+      "b/marker.verify": "",
+      "b/y.txt": "y\n",
+      "notes.txt": "n\n",
+    });
+    const provider = new ScriptedProvider([
+      call("edit_file", { path: "a/x.txt", old_text: "x", new_text: "xx" }),
+      call("edit_file", { path: "notes.txt", old_text: "n", new_text: "nn" }),
+      call("edit_file", { path: "b/y.txt", old_text: "y", new_text: "yy" }),
+      answer("a·b 를 고쳤다"),
+      call("write_file", { path: "b/ok.txt", content: "ok" }),
+      answer("b 에 ok.txt 를 만들었다"),
+    ]);
+    const { a, events } = agent(provider, { plan: false });
+    const result = await a.run("고쳐라");
+
+    expect(result.status).toBe("done");
+    const started = events.find((e) => e.type === "task_started");
+    expect(started?.type === "task_started" && started.subprojects.map((sp) => sp.path)).toEqual(["a", "b"]);
+    const verify = events.flatMap((e) => (e.type === "verify" ? [`${e.cwd}:${String(e.ok)}`] : []));
+    // a·b(b 실패) → 실패한 b 만 다시(성공). notes.txt 는 어느 서브 프로젝트에도 속하지 않아 검증이 없다
+    expect(verify).toEqual(["a:true", "b:false", "b:true"]);
+    expect(provider.requests[0]?.messages[1]?.content).toContain("| a | test | Get-Item ok.txt | - |");
+    // 검증 명령 호출은 cwd 를 넣어 판정되고 자동 실행된다
+    const verifyCalls = events.flatMap((e) => (e.type === "tool_call" && e.callId.startsWith("verify") ? [e.action] : []));
+    expect(verifyCalls).toEqual(["auto", "auto", "auto"]);
+  }, 60000);
+
+  it("마커 파일을 새로 만들면 서브 프로젝트를 다시 찾는다", async () => {
+    project = tempProject({ "a.txt": "a\n" });
+    const provider = new ScriptedProvider([
+      call("write_file", { path: "c/marker.verify", content: "" }),
+      call("write_file", { path: "c/ok.txt", content: "ok" }),
+      answer("c 를 만들었다"),
+    ]);
+    const { a, events } = agent(provider, { plan: false });
+    const result = await a.run("c 를 만들어라");
+    expect(result.status).toBe("done");
+    const changedEvents = events.filter((e) => e.type === "subprojects_changed");
+    expect(changedEvents).toHaveLength(1);
+    expect(events.flatMap((e) => (e.type === "verify" ? [e.cwd] : []))).toEqual(["c"]);
   }, 60000);
 
   it("승인 모드에서 거절하면 파일을 바꾸지 않고 이유를 모델에게 전한다", async () => {

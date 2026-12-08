@@ -152,6 +152,25 @@ describe.runIf(process.platform === "win32")("codeagent run · checkpoint", () =
     expect((await cli(["config", "show", "없는키"])).code).toBe(2);
   });
 
+  it("project: 서브 프로젝트 표", async () => {
+    writeSettings("http://127.0.0.1:9/v1");
+    const empty = await cli(["project", "--project", project]);
+    expect(empty.code).toBe(0);
+    expect(empty.out).toContain("서브 프로젝트가 없습니다");
+
+    mkdirSync(path.join(project, "web"));
+    writeFileSync(path.join(project, "web", "package.json"), JSON.stringify({ scripts: { test: "vitest" }, dependencies: { react: "19" } }));
+    mkdirSync(path.join(project, "api"));
+    writeFileSync(path.join(project, "api", "pyproject.toml"), "[project]\n");
+    writeFileSync(path.join(project, "api", "AGENTS.md"), "# 규칙\n");
+    const shown = await cli(["project", "--project", project]);
+    expect(shown.code).toBe(0);
+    const lines = shown.out.split("\n");
+    expect(lines.find((l) => l.startsWith("api "))).toMatch(/^api\s+python\s+pytest\s+있음$/);
+    expect(lines.find((l) => l.startsWith("web "))).toMatch(/^web\s+node, react\s+npm test\s+-$/);
+    expect((await cli(["project", "x"])).code).toBe(2);
+  });
+
   it("잘못된 사용은 종료 코드 2", async () => {
     expect((await cli(["run"])).code).toBe(2);
     expect((await cli(["run", "x", "--mode", "yolo"])).code).toBe(2);

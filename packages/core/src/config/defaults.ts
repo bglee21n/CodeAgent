@@ -125,6 +125,16 @@ export const DEFAULT_SETTINGS = {
         "webpack.config.*",
       ],
     },
+    react: {
+      // node 와 같은 package.json 에서 함께 잡힌다. 검증 명령은 node 와 같고(중복은 한 번만 돈다) 보호 파일을 더한다
+      detect: ["package.json"],
+      ifDependency: "react",
+      verifyCommands: [
+        { run: "npm test", ifPackageScript: "test" },
+        { run: "npx --no eslint .", ifFiles: ["eslint.config.*", ".eslintrc*"] },
+      ],
+      protectedFiles: ["vite.config.*", "tsconfig*.json", "babel.config.*", ".babelrc*", "craco.config.*", "next.config.*"],
+    },
     python: {
       detect: ["pyproject.toml", "setup.py", "requirements.txt"],
       verifyCommands: ["pytest", { run: "ruff check .", ifFiles: ["ruff.toml", ".ruff.toml"] }],

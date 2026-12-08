@@ -1,4 +1,4 @@
-import type { TaskEvent } from "@codeagent/core";
+import { displayPath, type TaskEvent } from "@codeagent/core";
 import { printPolicyEvent } from "./approval.js";
 import type { CliIo } from "./io.js";
 
@@ -52,7 +52,13 @@ export class TaskRenderer {
         io.out(
           `  모델 ${event.model}, ${event.mode === "auto" ? "자동" : "승인"} 모드${event.readOnly ? "(읽기 전용 — 신뢰하지 않은 폴더)" : ""}, 형상 관리 ${event.vcs}`,
         );
-        io.out(`  언어 ${event.languages.join(", ") || "(없음)"}, 검증 명령 ${event.verifyCommands.join(" / ") || "(없음)"}`);
+        if (event.subprojects.length === 0) io.out("  서브 프로젝트 없음(언어 프로필이 감지되지 않음)");
+        for (const sp of event.subprojects) {
+          io.out(`  ${displayPath(sp.path)}: ${sp.languages.join(", ")} — 검증 ${sp.verifyCommands.join(" / ") || "(없음)"}`);
+        }
+        return;
+      case "subprojects_changed":
+        io.out(`서브 프로젝트를 다시 찾았습니다: ${event.subprojects.map((sp) => displayPath(sp.path)).join(", ") || "(없음)"}`);
         return;
       case "notice":
         io.out(`알림: ${event.message}`);
@@ -111,7 +117,7 @@ export class TaskRenderer {
         io.out(`  ✗ ${event.tool}: ${event.by === "cancel" ? "취소" : event.by === "policy" ? "정책이 막음" : "거절"}${event.feedback === undefined ? "" : ` — ${event.feedback}`}`);
         return;
       case "verify":
-        io.out(`검증 ${event.ok ? "✓" : "✗"} ${event.command} (${event.attempt}번째)`);
+        io.out(`검증 ${event.ok ? "✓" : "✗"} ${event.command}${event.cwd === "" ? "" : ` [${event.cwd}]`} (${event.attempt}번째)`);
         return;
       case "context_compacted":
         io.out(`  (컨텍스트 압축: 약 ${event.beforeTokens} → ${event.afterTokens} 토큰)`);

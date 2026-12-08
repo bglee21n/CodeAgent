@@ -1,6 +1,7 @@
 import type { Grade } from "../policy/grades.js";
 import type { PolicyEvent } from "../policy/gate.js";
 import type { Mode, PolicyAction } from "../policy/table.js";
+import type { Subproject } from "../project/subprojects.js";
 
 /**
  * 작업 이벤트(PRD 15.1 task/event). CLI 는 이것을 터미널에 그리고, 3단계 확장은 JSON-RPC 로 받는다.
@@ -19,8 +20,14 @@ export type TaskEvent =
       readOnly: boolean;
       model: string;
       vcs: string;
+      /** 모든 서브 프로젝트의 언어·검증 명령(중복 없이) */
       languages: string[];
       verifyCommands: string[];
+      /** 서브 프로젝트 표(M11) */
+      subprojects: Subproject[];
+      /** 서브 프로젝트 탐지 시간·걸은 파일 수 */
+      detectMs: number;
+      detectFiles: number;
     }
   | { type: "notice"; message: string }
   /** 실행 중 설정 파일이 바뀌어 다시 읽었다(PRD 7.6) */
@@ -36,7 +43,10 @@ export type TaskEvent =
   | { type: "tool_output"; callId: string; text: string }
   | { type: "tool_result"; callId: string; tool: string; ok: boolean; output: string; diff?: string; changedFiles?: string[] }
   | { type: "tool_denied"; callId: string; tool: string; by: "user" | "cancel" | "policy"; feedback?: string }
-  | { type: "verify"; command: string; ok: boolean; output: string; attempt: number }
+  /** cwd: 검증 명령을 돌린 서브 프로젝트(상대 경로, 루트는 "") */
+  | { type: "verify"; command: string; cwd: string; ok: boolean; output: string; attempt: number }
+  /** 마커 파일이 바뀌어 서브 프로젝트를 다시 찾았다 */
+  | { type: "subprojects_changed"; subprojects: Subproject[] }
   | { type: "context_compacted"; beforeTokens: number; afterTokens: number; removedMessages: number }
   | { type: "policy"; event: PolicyEvent }
   | {

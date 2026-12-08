@@ -68,6 +68,8 @@ export type VerifyCommand = z.infer<typeof VerifyCommandSchema>;
 export const LanguageProfileSchema = z.strictObject({
   /** 이 언어로 판정하는 파일 이름(글롭) */
   detect: z.array(z.string().min(1)).min(1),
+  /** 더해서 package.json 의 dependencies·devDependencies 에 이 패키지가 있어야 한다(react 처럼 node 위의 프로필) */
+  ifDependency: z.string().min(1).optional(),
   /** 검증 명령(테스트·빌드·린트, PRD 7.4) */
   verifyCommands: z.array(VerifyCommandSchema),
   /** 보호 파일(두 모드 모두 승인, PRD 7.4) */

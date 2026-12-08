@@ -29,6 +29,8 @@ export interface ClassifyOptions {
   fs: ProjectFs;
   /** 프로젝트에 해당하는 언어 프로필의 검증 명령("npm test" 처럼 공백으로 나뉜 토큰) */
   verifyCommands: readonly string[];
+  /** 명령의 작업 폴더(프로젝트 루트 기준 상대 경로). 인자의 상대 경로는 이 폴더 기준으로 푼다. 기본은 루트 */
+  cwd?: string;
 }
 
 interface Part {
@@ -113,10 +115,10 @@ function classifyElement(element: PipelineElement, options: ClassifyOptions): Pa
   if (verify !== undefined) return verify;
 
   const cmdlet = lookupReadCmdlet(name);
-  if (cmdlet !== undefined) return classifyReadCmdlet(name, cmdlet, rest, options.fs);
+  if (cmdlet !== undefined) return classifyReadCmdlet(name, cmdlet, rest, options);
 
   const vcs = VCS_COMMANDS[name];
-  if (vcs !== undefined) return classifyVcs(name, tokens, options.fs);
+  if (vcs !== undefined) return classifyVcs(name, tokens, options);
 
   const installs = PACKAGE_MANAGERS[name];
   if (installs !== undefined && tokens[0] !== undefined && installs.includes(tokens[0].toLowerCase())) {
@@ -145,7 +147,7 @@ function matchVerify(name: string, tokens: string[], options: ClassifyOptions): 
     if (tokens.length < vArgs.length || vArgs.some((a, i) => a !== tokens[i])) continue;
     const extra = tokens.slice(vArgs.length);
     const paths: string[] = [];
-    const bad = extra.find((token) => token.startsWith("-") || checkPath(token, options.fs, paths) !== undefined);
+    const bad = extra.find((token) => token.startsWith("-") || checkPath(token, options, paths) !== undefined);
     if (bad === undefined) return { grade: "verify", reason: `검증 명령(${command})`, paths: [] };
     partial ??= execPart(`검증 명령(${command})에 허용하지 않는 인자 ${bad}`);
   }
@@ -171,7 +173,7 @@ function classifyReadCmdlet(
   name: string,
   [cmdlet, spec]: [string, ReadCmdlet],
   elements: CommandElement[],
-  fs: ProjectFs,
+  options: ClassifyOptions,
 ): Part {
   const paths: string[] = [];
   const all = [...spec.pathParams, ...spec.switches, ...spec.valueParams];
@@ -191,7 +193,7 @@ function classifyReadCmdlet(
         i++;
       }
       if (spec.pathParams.includes(param)) {
-        const problem = checkPath(value, fs, paths, true);
+        const problem = checkPath(value, options, paths, true);
         if (problem !== undefined) return execPart(problem);
       }
       continue;
@@ -200,13 +202,13 @@ function classifyReadCmdlet(
     const isValue = spec.positionalAreValues === true || positional < (spec.leadingValues ?? 0);
     positional++;
     if (isValue) continue;
-    const problem = checkPath(value, fs, paths, true);
+    const problem = checkPath(value, options, paths, true);
     if (problem !== undefined) return execPart(problem);
   }
   return { grade: "read", reason: `조회 명령(${name})`, paths };
 }
 
-function classifyVcs(name: string, tokens: string[], fs: ProjectFs): Part {
+function classifyVcs(name: string, tokens: string[], options: ClassifyOptions): Part {
   const vcs = VCS_COMMANDS[name];
   if (vcs === undefined) return execPart(name);
   const [first, ...rest] = tokens;
@@ -237,7 +239,7 @@ function classifyVcs(name: string, tokens: string[], fs: ProjectFs): Part {
       if (valueOptions.includes(token)) i++;
       continue;
     }
-    const problem = checkPath(token, fs, paths, false);
+    const problem = checkPath(token, options, paths, false);
     if (problem !== undefined) return execPart(problem);
   }
   return { grade: "read", reason: `형상 관리 조회(${name} ${sub})`, paths };
@@ -247,12 +249,12 @@ function classifyVcs(name: string, tokens: string[], fs: ProjectFs): Part {
  * 인자가 프로젝트 안의 읽을 수 있는 경로인지 본다. 문제가 있으면 이유를 돌려준다.
  * PowerShell 경로는 ~(홈)·와일드카드([ ] * ?)를 해석하므로 그 표기를 막는다.
  */
-function checkPath(value: string, fs: ProjectFs, paths: string[], powershell = true): string | undefined {
+function checkPath(value: string, options: ClassifyOptions, paths: string[], powershell = true): string | undefined {
   if (powershell && (/^~/.test(value) || /[*?[\]`]/.test(value))) {
     return `와일드카드·~ 가 든 경로는 자동으로 허용하지 않습니다(${value})`;
   }
   try {
-    const { rel } = fs.resolve(value, "read");
+    const { rel } = options.fs.resolve(value, "read", options.cwd ?? "");
     paths.push(rel === "" ? "." : rel);
     return undefined;
   } catch (error) {

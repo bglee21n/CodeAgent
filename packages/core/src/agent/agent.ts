@@ -10,6 +10,7 @@ import { PolicyGate, type Approver } from "../policy/gate.js";
 import type { Classification } from "../policy/grades.js";
 import { ProtectedFiles } from "../policy/protected.js";
 import type { Mode } from "../policy/table.js";
+import { detectSubprojects, displayPath, markerMatcher, ownersOf, type Subproject } from "../project/subprojects.js";
 import type { CommandParser } from "../shell/ps-parser.js";
 import { FILE_TOOLS } from "../tools/file-tools.js";
 import { runCommandTool } from "../tools/shell-tool.js";
@@ -20,7 +21,7 @@ import type { VcsAdapter } from "../vcs/types.js";
 import { compactMessages, estimateTokens } from "./context.js";
 import type { TaskEvent, TaskStatus } from "./events.js";
 import { newTaskId, TaskLog } from "./log.js";
-import { ACT_INSTRUCTION, detectLanguages, PLAN_INSTRUCTION, projectContext, readAgentsMd, SYSTEM_PROMPT } from "./prompt.js";
+import { ACT_INSTRUCTION, PLAN_INSTRUCTION, projectContext, readAgentsMd, SYSTEM_PROMPT } from "./prompt.js";
 
 /**
  * 에이전트 루프(1단계 계획 M7): 목표 → 계획 → 도구 실행 → 결과 확인 → 반복 → 완료 판단.
@@ -127,7 +128,9 @@ export class Agent {
         emit({ type: "notice", message: `형상 관리의 무시 목록을 읽지 못했습니다: ${(error as Error).message}` });
       }
     }
-    const languages = detectLanguages(fs.root, settings);
+    const detected = detectSubprojects(fs, settings);
+    let subprojects: Subproject[] = detected.subprojects;
+    const isMarker = markerMatcher(settings);
     const agentsMd = readAgentsMd(fs.root);
     if (agentsMd.truncated) emit({ type: "notice", message: "AGENTS.md 가 길어 앞부분만 실었습니다." });
 
@@ -149,7 +152,7 @@ export class Agent {
     const ctx: ToolContext = {
       fs,
       settings,
-      verifyCommands: languages.verifyCommands,
+      subprojects,
       ...(signal === undefined ? {} : { signal }),
       ...(o.commandParser === undefined ? {} : { commandParser: o.commandParser }),
       ...(vcs === undefined ? {} : { vcs }),
@@ -168,8 +171,11 @@ export class Agent {
       readOnly: this.gate.readOnly,
       model: o.modelLabel,
       vcs: vcs?.kind ?? "없음",
-      languages: languages.names,
-      verifyCommands: languages.verifyCommands,
+      languages: [...new Set(subprojects.flatMap((sp) => sp.languages))],
+      verifyCommands: [...new Set(subprojects.flatMap((sp) => sp.verifyCommands))],
+      subprojects,
+      detectMs: Math.round(detected.durationMs),
+      detectFiles: detected.files,
     });
 
     let startCheckpoint: string | undefined;
@@ -263,6 +269,12 @@ export class Agent {
         result = fail(`도구 실행 오류: ${(error as Error).message}`);
       }
       for (const f of result.changedFiles ?? []) changed.add(f);
+      // 마커 파일(package.json 등)이 바뀌면 서브 프로젝트를 다시 찾는다
+      if ((result.changedFiles ?? []).some((f) => isMarker(f.slice(f.lastIndexOf("/") + 1)))) {
+        subprojects = detectSubprojects(fs, settings).subprojects;
+        ctx.subprojects = subprojects;
+        emit({ type: "subprojects_changed", subprojects });
+      }
       emit({
         type: "tool_result",
         callId,
@@ -295,7 +307,7 @@ export class Agent {
           content: projectContext({
             root: fs.root,
             vcs: vcs?.kind ?? "없음",
-            languages,
+            subprojects,
             readOnly: this.gate.readOnly,
             ...(agentsMd.text === undefined ? {} : { agentsMd: agentsMd.text }),
           }),
@@ -322,12 +334,13 @@ export class Agent {
       checkCancel();
 
       const maxSteps = o.maxSteps ?? o.profile.maxSteps;
-      const verifyEnabled = (o.verify ?? true) && languages.verifyCommands.length > 0;
+      const verifyEnabled = o.verify ?? true;
       const verifyRetries = o.verifyRetries ?? 2;
       let verifyAttempts = 0;
-      let editsSinceVerify = false;
-      /** 마지막 검증에서 실패한 명령 */
-      let lastFailures: string[] = [];
+      /** 마지막 검증 뒤 바뀐 파일 */
+      const editsSinceVerify = new Set<string>();
+      /** 마지막 검증에서 실패한 서브 프로젝트와 명령 */
+      let lastFailures: { path: string; command: string }[] = [];
       let current = messages;
 
       while (steps < maxSteps) {
@@ -364,7 +377,7 @@ export class Agent {
             const tool = toolMap.get(call.name);
             const { result, ran } =
               tool === undefined ? { result: fail(`없는 도구: ${call.name}`), ran: false } : await execute(tool, call.input, call.id);
-            if (ran && (result.changedFiles?.length ?? 0) > 0) editsSinceVerify = true;
+            if (ran) for (const f of result.changedFiles ?? []) editsSinceVerify.add(f);
             current.push({ role: "tool", toolCallId: call.id, name: call.name, content: result.output });
           }
           continue;
@@ -373,25 +386,35 @@ export class Agent {
         const answer = turn.text.trim();
         emit({ type: "assistant", text: answer });
         if (!verifyEnabled) return finish("done", answer);
-        if (!editsSinceVerify) {
+        // 바뀐 파일이 속한 서브 프로젝트 + 지난번에 실패한 서브 프로젝트만 검증한다
+        const failedPaths = new Set(lastFailures.map((f) => f.path));
+        const targets = [
+          ...new Set([...ownersOf(subprojects, editsSinceVerify), ...subprojects.filter((sp) => failedPaths.has(sp.path))]),
+        ].filter((sp) => sp.verifyCommands.length > 0);
+        if (editsSinceVerify.size === 0 || targets.length === 0) {
           // 검증이 실패한 뒤 고치지 않고 끝내면 성공이 아니다
           if (lastFailures.length > 0) {
-            return finish("verify_failed", `${answer}\n\n(검증 명령이 실패한 채로 끝났습니다: ${lastFailures.join(", ")})`);
+            const names = lastFailures.map((f) => `${f.command}(${displayPath(f.path)})`).join(", ");
+            return finish("verify_failed", `${answer}\n\n(검증 명령이 실패한 채로 끝났습니다: ${names})`);
           }
           return finish("done", answer);
         }
 
         // 검증
         verifyAttempts++;
-        editsSinceVerify = false;
+        editsSinceVerify.clear();
         const failures: string[] = [];
         lastFailures = [];
-        for (const command of languages.verifyCommands) {
-          const { result } = await execute(runCommandTool as AgentTool, { command }, `verify-${verifyAttempts}`);
-          emit({ type: "verify", command, ok: result.ok, output: result.output.slice(-VERIFY_LOG_CHARS), attempt: verifyAttempts });
-          if (!result.ok) {
-            failures.push(`$ ${command}\n${result.output.slice(-VERIFY_LOG_CHARS)}`);
-            lastFailures.push(command);
+        for (const sp of targets) {
+          for (const command of sp.verifyCommands) {
+            const input = sp.path === "" ? { command } : { command, cwd: sp.path };
+            const { result } = await execute(runCommandTool as AgentTool, input, `verify-${verifyAttempts}`);
+            const output = result.output.slice(-VERIFY_LOG_CHARS);
+            emit({ type: "verify", command, cwd: sp.path, ok: result.ok, output, attempt: verifyAttempts });
+            if (!result.ok) {
+              failures.push(`$ ${command}  (폴더 ${displayPath(sp.path)})\n${output}`);
+              lastFailures.push({ path: sp.path, command });
+            }
           }
         }
         if (failures.length === 0) return finish("done", answer);

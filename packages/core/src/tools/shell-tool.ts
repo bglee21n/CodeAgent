@@ -1,7 +1,9 @@
+import { statSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { Settings } from "../config/schema.js";
 import { agentDirs } from "../paths.js";
+import { subprojectAt } from "../project/subprojects.js";
 import { classifyParsed } from "../shell/classify.js";
 import { PowerShellParser, type CommandParser } from "../shell/ps-parser.js";
 import { ensureJobHelper } from "../shell/job.js";
@@ -21,8 +23,33 @@ export function defaultParser(settings: Settings): CommandParser {
   return parser;
 }
 
+/** cwd 입력을 프로젝트 안 폴더(상대 경로)로 푼다. 밖·없는 폴더·파일이면 오류 */
+export function resolveCwd(input: string | undefined, ctx: ToolContext): string {
+  if (input === undefined || input === "." || input === "./") return "";
+  const resolved = ctx.fs.resolve(input, "read");
+  let isDir: boolean;
+  try {
+    isDir = statSync(resolved.abs).isDirectory();
+  } catch {
+    isDir = false;
+  }
+  if (!isDir) throw new Error(`작업 폴더가 프로젝트 안의 폴더가 아닙니다: ${input}`);
+  return resolved.rel;
+}
+
+/** 그 폴더에서 verify 로 볼 검증 명령. 서브 프로젝트 루트일 때만 그 서브 프로젝트의 명령 */
+export function verifyCommandsAt(cwd: string, ctx: ToolContext): readonly string[] {
+  if (ctx.subprojects === undefined) return cwd === "" ? (ctx.verifyCommands ?? []) : [];
+  return subprojectAt(ctx.subprojects, cwd)?.verifyCommands ?? [];
+}
+
 const RunCommandInput = z.strictObject({
-  command: z.string().min(1).describe("PowerShell 명령 한 줄. 작업 폴더는 프로젝트 루트다"),
+  command: z.string().min(1).describe("PowerShell 명령 한 줄"),
+  cwd: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("작업 폴더(프로젝트 루트 기준 상대 경로). 생략하면 루트. 서브 프로젝트의 검증 명령은 그 서브 프로젝트 폴더에서 부른다"),
   timeout_seconds: z.int().positive().optional().describe("제한 시간(초). 생략하면 설정의 기본값"),
 });
 type RunCommandInput = z.infer<typeof RunCommandInput>;
@@ -30,23 +57,35 @@ type RunCommandInput = z.infer<typeof RunCommandInput>;
 export const runCommandTool: AgentTool<RunCommandInput> = {
   name: "run_command",
   description:
-    "프로젝트 루트에서 PowerShell 명령을 실행하고 출력과 종료 코드를 돌려준다. 테스트·빌드·린트 같은 검증 명령에 쓴다. " +
+    "PowerShell 명령을 실행하고 출력과 종료 코드를 돌려준다. 테스트·빌드·린트 같은 검증 명령에 쓴다. " +
     "파일 읽기·검색·수정은 전용 도구를 쓴다. 명령을 ; | 로 잇거나 변수를 쓰면 사용자 승인이 필요하다.",
   input: RunCommandInput,
   async classify(input, ctx) {
     const parser = ctx.commandParser ?? defaultParser(ctx.settings);
+    let cwd: string;
+    try {
+      cwd = resolveCwd(input.cwd, ctx);
+    } catch (error) {
+      return { grade: "exec", reason: (error as Error).message, paths: [] };
+    }
     const parsed = await parser.parse(input.command, ctx.signal);
-    return classifyParsed(parsed, { fs: ctx.fs, verifyCommands: ctx.verifyCommands ?? [] });
+    return classifyParsed(parsed, { fs: ctx.fs, verifyCommands: verifyCommandsAt(cwd, ctx), cwd });
   },
   async run(input, ctx: ToolContext) {
     const shell = ctx.settings.shell;
+    let cwd: string;
+    try {
+      cwd = resolveCwd(input.cwd, ctx);
+    } catch (error) {
+      return fail((error as Error).message);
+    }
     const timeoutMs = Math.min((input.timeout_seconds ?? shell.defaultTimeoutMs / 1000) * 1000, shell.maxTimeoutMs);
     let result;
     try {
       const jobHelper = await ensureJobHelper(path.join(agentDirs().dataDir, "bin"), shell.executable);
       result = await runCommand({
         command: input.command,
-        cwd: ctx.fs.root,
+        cwd: cwd === "" ? ctx.fs.root : path.join(ctx.fs.root, ...cwd.split("/")),
         env: childEnv(process.env, shell.envAllow, shell.envSet),
         timeoutMs,
         maxOutputBytes: shell.maxOutputBytes,

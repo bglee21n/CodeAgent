@@ -116,10 +116,14 @@ export class ProjectFs {
     return rel.split(this.p.sep).join("/");
   }
 
-  /** 읽기·쓰기 공통 해석. intent 에 따라 금지 이름·무시 목록을 적용한다. */
-  resolve(input: string, intent: "read" | "write"): ResolvedPath {
+  /**
+   * 읽기·쓰기 공통 해석. intent 에 따라 금지 이름·무시 목록을 적용한다.
+   * baseRel 이 있으면 상대 경로를 그 폴더(프로젝트 안 상대 경로, 이미 해석된 값) 기준으로 푼다.
+   */
+  resolve(input: string, intent: "read" | "write", baseRel = ""): ResolvedPath {
     this.checkSyntax(input);
-    const abs = this.realize(this.p.resolve(this.root, input));
+    const base = baseRel === "" ? this.root : this.p.join(this.root, ...baseRel.split("/"));
+    const abs = this.realize(this.p.resolve(base, input));
     const rel = this.relativeInside(abs);
     if (rel === undefined) {
       throw new PathError("outside_project", `프로젝트 폴더 밖입니다: ${input}`, input);

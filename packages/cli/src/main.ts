@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { VERSION, agentDirs, projectDirs, settingsFile } from "@codeagent/core";
 import type { LineAsker } from "./approval.js";
 import { CHECKPOINT_USAGE, checkpointCommand } from "./checkpoint.js";
-import { configCommand, trustCommand } from "./config.js";
+import { configCommand, projectCommand, trustCommand } from "./config.js";
 import { EVAL_USAGE, evalCommand } from "./eval.js";
 import { verifyInstallCommand } from "./install.js";
 import type { CliIo } from "./io.js";
@@ -24,6 +24,7 @@ const USAGE = [
   "  eval [옵션]                평가 과제를 일괄 실행한다(codeagent eval --help)",
   "  config show|validate       유효 설정과 출처(사용자·워크스페이스)를 보여 준다",
   "  trust list|add|remove      신뢰하는 폴더(신뢰하지 않으면 읽기 전용)",
+  "  project [--project <폴더>]  서브 프로젝트 표(폴더·언어·검증 명령·AGENTS.md)",
   "  verify-install [폴더]      반입 패키지의 파일 해시를 확인한다",
   "  paths [--project <폴더>]   설정·데이터 위치를 보여 준다",
   "  model check [옵션]         모델 연결·도구 호출을 실제 서버로 확인한다",
@@ -70,6 +71,7 @@ export async function run(argv: readonly string[], io: CliIo, deps: MainDeps = {
   if (command === "verify-install") return verifyInstallCommand(rest, io);
   if (command === "config") return configCommand(rest, io);
   if (command === "trust") return trustCommand(rest, io);
+  if (command === "project") return projectCommand(rest, io);
   if (command === "eval") {
     if (rest[0] === "--help" || rest[0] === "-h") {
       io.out(EVAL_USAGE);
