@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -150,6 +150,44 @@ describe.runIf(process.platform === "win32")("codeagent run · checkpoint", () =
     expect(validate.code).toBe(1);
     expect(validate.out).toContain("문제 1건");
     expect((await cli(["config", "show", "없는키"])).code).toBe(2);
+  });
+
+  it("init: 초안을 보여 주고 승인받아 만든다 — 거절하면 만들지 않는다", async () => {
+    writeSettings("http://127.0.0.1:9/v1");
+    mkdirSync(path.join(project, "web"));
+    writeFileSync(path.join(project, "web", "package.json"), JSON.stringify({ scripts: { test: "vitest" } }));
+
+    const dry = await cli(["init", "--project", project, "--dry-run"]);
+    expect(dry.code).toBe(0);
+    expect(dry.out).toContain("===== web/AGENTS.md (템플릿 node) =====");
+    expect(dry.out).toContain("- `npm test` — `vitest`");
+    expect(existsSync(path.join(project, "AGENTS.md"))).toBe(false);
+
+    // 신뢰하지 않으면 쓰지 않는다
+    expect((await cli(["init", "--project", project], ["n"])).code).toBe(1);
+
+    // 신뢰 → 루트 거절 → web 승인
+    const made = await cli(["init", "--project", project], ["y", "n", "y"]);
+    expect(made.code).toBe(0);
+    expect(made.out).toContain("보호 파일 수정");
+    expect(made.out).toContain("+## 빌드·테스트·린트");
+    expect(made.out).toContain("건너뜀: AGENTS.md");
+    expect(existsSync(path.join(project, "AGENTS.md"))).toBe(false);
+    expect(readFileSync(path.join(project, "web", "AGENTS.md"), "utf8")).toContain("# web 작업 규칙");
+
+    // 다시 돌리면 남은 루트만
+    const again = await cli(["init", "--project", project, "--dry-run"]);
+    expect(again.out).toContain("===== AGENTS.md");
+    expect(again.out).not.toContain("web/AGENTS.md (");
+  });
+
+  it("run 은 AGENTS.md 없는 폴더를 처음 열 때 한 번 init 을 권한다", async () => {
+    server = await startFakeServer(sse(delta({ content: "할 일 없음" }, "stop")), sse(delta({ content: "할 일 없음" }, "stop")));
+    writeSettings(server.url);
+    const first = await cli(["run", "아무것도", "--project", project, "--no-plan"], ["y"]);
+    expect(first.out).toContain("codeagent init --project");
+    const second = await cli(["run", "아무것도", "--project", project, "--no-plan"]);
+    expect(second.out).not.toContain("codeagent init --project");
   });
 
   it("project: 서브 프로젝트 표", async () => {

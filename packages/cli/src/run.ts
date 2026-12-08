@@ -24,6 +24,7 @@ import { createCliApprover, type LineAsker } from "./approval.js";
 import { parseArgs } from "./args.js";
 import type { CliIo } from "./io.js";
 import { TaskRenderer } from "./render.js";
+import { suggestInit } from "./init.js";
 
 export const RUN_USAGE = [
   '사용법: codeagent run "<지시>" [옵션]',
@@ -85,6 +86,7 @@ export async function runCommand(args: readonly string[], io: CliIo, deps: RunDe
   const dirs = agentDirs();
   const userFile = settingsFile(dirs);
   const trusted = await ensureTrust(root, new TrustStore(dirs.dataDir), io, deps.asker);
+  suggestInit(dirs, root, io);
 
   let agent: Agent;
   let loaded: EffectiveSettings;

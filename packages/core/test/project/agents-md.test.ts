@@ -49,6 +49,7 @@ describe("AGENTS.md 절 나누기·보호 경로", () => {
     expect(protectedPathsFrom(BIG, "web")).toEqual(["web/src/generated/**", "web/dist/"]);
     expect(protectedPathsFrom(BIG, "")).toEqual(["src/generated/**", "dist/"]);
     expect(protectedPathsFrom("## 빌드\n- a.txt", "")).toEqual([]);
+    expect(protectedPathsFrom("## 수정 금지\n\n- (없음)\n", "")).toEqual([]);
   });
 
   it(".agentignore 대상 AGENTS.md 는 읽지 않는다", () => {

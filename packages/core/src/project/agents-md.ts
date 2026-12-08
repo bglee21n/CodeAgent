@@ -67,6 +67,8 @@ export function protectedPathsFrom(text: string, dirRel: string): string[] {
       const item = /^\s*(?:[-*+]|\d+[.)])\s+(.+)$/.exec(line)?.[1];
       if (item === undefined) continue;
       const code = /`([^`]+)`/.exec(item)?.[1];
+      // "(없음)" 처럼 괄호로 시작하는 설명 줄은 경로가 아니다
+      if (code === undefined && item.trim().startsWith("(")) continue;
       let p = (code ?? item.split(/\s+/)[0] ?? "").trim().replace(/[,:;—]+$/, "");
       p = p.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\//, "");
       if (p === "" || p.split("/").includes("..") || /\s/.test(p)) continue;
