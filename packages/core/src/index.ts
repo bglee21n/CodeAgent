@@ -37,6 +37,14 @@ export {
   type TurnRequest,
   type ValidatedCall,
 } from "./model/tools.js";
+export { PathError, ProjectFs, type PathErrorCode, type ProjectFsOptions, type ResolvedPath } from "./fs/project-fs.js";
+export { decodeText, detectEol, encodeText, unencodableInCp949, type DecodedText, type Eol, type TextEncoding } from "./fs/text.js";
+export { applyEdit, type EditResult } from "./fs/edit.js";
+export { GRADES, type Classification, type Grade } from "./policy/grades.js";
+export { fail, type AgentTool, type ToolContext, type ToolResult } from "./tools/types.js";
+export { FILE_TOOLS, editFileTool, findFilesTool, readFileTool, searchTextTool, writeFileTool } from "./tools/file-tools.js";
+export type { FilesSettings } from "./config/schema.js";
+
 export type {
   ChatMessage,
   ChatOptions,

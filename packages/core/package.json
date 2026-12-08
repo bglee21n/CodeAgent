@@ -12,6 +12,10 @@
     }
   },
   "dependencies": {
+    "diff": "^9.0.0",
+    "iconv-lite": "^0.7.3",
+    "ignore": "^7.0.17",
+    "picomatch": "^4.0.7",
     "zod": "^4.6.7"
   }
 }

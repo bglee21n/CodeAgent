@@ -62,6 +62,25 @@ export const LanguageProfileSchema = z.strictObject({
 });
 export type LanguageProfile = z.infer<typeof LanguageProfileSchema>;
 
+export const FilesSettingsSchema = z.strictObject({
+  /** .agentignore 기본값(gitignore 문법). 읽기·검색·외부 전송을 모두 막는다(PRD 7.2). */
+  ignore: z.array(z.string().min(1)),
+  /** 검색에서 뺄 경로(gitignore 문법). 프로젝트의 .gitignore 도 함께 따른다. */
+  searchExclude: z.array(z.string().min(1)),
+  /** 에이전트가 쓰지 못하는 파일·폴더 이름(경로 어디에 있어도) */
+  forbiddenNames: z.array(z.string().min(1)),
+  /** 읽기 도구가 한 번에 돌려주는 최대 줄 수 */
+  maxReadLines: z.int().positive(),
+  /** 이보다 큰 파일은 읽지 않는다 */
+  maxFileBytes: z.int().positive(),
+  /** 검색 결과 최대 개수 */
+  maxSearchResults: z.int().positive(),
+  /** 새 파일의 인코딩·줄바꿈 */
+  newFileEncoding: z.enum(["utf8", "utf8-bom", "cp949"]),
+  newFileEol: z.enum(["lf", "crlf"]),
+});
+export type FilesSettings = z.infer<typeof FilesSettingsSchema>;
+
 export const SettingsSchema = z
   .strictObject({
     version: z.literal(1),
@@ -82,6 +101,7 @@ export const SettingsSchema = z
       maxDelayMs: z.int().min(0),
     }),
     languages: z.record(z.string(), LanguageProfileSchema),
+    files: FilesSettingsSchema,
   })
   .superRefine((s, ctx) => {
     const ids = new Set<string>();
