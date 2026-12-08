@@ -30,7 +30,8 @@ describe("applyWorkspace — 좁히기 규칙", () => {
       shell: { envAllow: ["PATH", "SystemRoot"], maxOutputBytes: 1000 },
       timeouts: { totalMs: 1000 },
       retry: { attempts: 1 },
-      profiles: { "gemma-small": { maxSteps: 5, toolCallRetries: 0 } },
+      profiles: { "gemma-small": { maxSteps: 5, toolCallRetries: 0, agentsMdFileChars: 4000, agentsMdTotalChars: 8000 } },
+      agentsMd: { keepHeadings: ["보안"] },
       languages: { node: { protectedFiles: ["tsconfig.json"], verifyCommands: [{ run: "npm test", ifPackageScript: "test" }] } },
     });
     expect(r.rejected).toEqual([]);
@@ -42,6 +43,8 @@ describe("applyWorkspace — 좁히기 규칙", () => {
     expect(r.settings.shell.envAllow.map((n) => n.toLowerCase()).sort()).toEqual(["path", "systemroot"]);
     expect(r.settings.timeouts.totalMs).toBe(1000);
     expect(r.settings.profiles["gemma-small"]?.maxSteps).toBe(5);
+    expect(r.settings.profiles["gemma-small"]?.agentsMdFileChars).toBe(4000);
+    expect(r.settings.agentsMd.keepHeadings).toEqual([...user.agentsMd.keepHeadings, "보안"]);
     expect(r.settings.languages["node"]?.verifyCommands).toEqual([{ run: "npm test", ifPackageScript: "test" }]);
     expect(r.applied).toContain("languages.node.verifyCommands");
     // 입력은 바꾸지 않는다
@@ -56,8 +59,13 @@ describe("applyWorkspace — 좁히기 규칙", () => {
       policy: { defaultMode: "auto", protectedFiles: "x" },
       shell: { executable: "cmd.exe", envAllow: ["PATH", "AWS_SECRET_ACCESS_KEY"], envSet: { NODE_OPTIONS: "--require evil.js" } },
       files: { maxFileBytes: 10 ** 12 },
-      languages: { node: { verifyCommands: ["npm test", "node evil.js"], detect: ["*"] }, rust: { verifyCommands: ["cargo test"] } },
-      profiles: { "gemma-small": { contextBudget: 10 ** 9, toolCallMode: "json_text" }, nope: { maxSteps: 1 } },
+      languages: {
+        node: { verifyCommands: ["npm test", "node evil.js"], detect: ["*"] },
+        react: { ifDependency: "x" },
+        rust: { verifyCommands: ["cargo test"] },
+      },
+      profiles: { "gemma-small": { contextBudget: 10 ** 9, toolCallMode: "json_text", agentsMdTotalChars: 10 ** 9 }, nope: { maxSteps: 1 } },
+      agentsMd: { keepHeadings: "x", other: 1 },
       checkpoint: { enabled: false },
       vcs: { svnPath: "C:/evil/svn.exe" },
       version: 2,
@@ -75,6 +83,10 @@ describe("applyWorkspace — 좁히기 규칙", () => {
         "files.maxFileBytes",
         "languages.node.verifyCommands",
         "languages.node.detect",
+        "languages.react.ifDependency",
+        "profiles.gemma-small.agentsMdTotalChars",
+        "agentsMd.keepHeadings",
+        "agentsMd.other",
         "languages.rust",
         "profiles.gemma-small.contextBudget",
         "profiles.gemma-small.toolCallMode",
@@ -131,7 +143,7 @@ describe("applyWorkspace — 좁히기 규칙", () => {
       "defaultModel", "models", "policy", "defaultMode", "protectedFiles", "files", "ignore", "maxFileBytes", "shell",
       "executable", "envAllow", "envSet", "maxTimeoutMs", "languages", "node", "python", "verifyCommands", "detect",
       "profiles", "gemma-small", "contextBudget", "maxSteps", "checkpoint", "enabled", "vcs", "timeouts", "totalMs", "retry",
-      "attempts",
+      "attempts", "agentsMd", "keepHeadings", "agentsMdFileChars", "agentsMdTotalChars", "react", "ifDependency",
     ];
     const gen = (depth: number): unknown => {
       if (depth === 0 || rand() < 0.3) return pick(leaves);
@@ -160,6 +172,7 @@ describe("applyWorkspace — 좁히기 규칙", () => {
       for (const [name, lang] of Object.entries(s.languages)) {
         const u = user.languages[name];
         expect(lang.detect).toEqual(u?.detect);
+        expect(lang.ifDependency).toEqual(u?.ifDependency);
         const known = (u?.verifyCommands ?? []).map((c) => JSON.stringify(c));
         for (const c of lang.verifyCommands) expect(known).toContain(JSON.stringify(c));
         expect(lang.protectedFiles).toEqual(expect.arrayContaining(u?.protectedFiles ?? []));
@@ -168,11 +181,14 @@ describe("applyWorkspace — 좁히기 규칙", () => {
         const u = user.profiles[name];
         expect(p.contextBudget).toBeLessThanOrEqual(u?.contextBudget ?? 0);
         expect(p.maxSteps).toBeLessThanOrEqual(u?.maxSteps ?? 0);
+        expect(p.agentsMdFileChars ?? 12000).toBeLessThanOrEqual(u?.agentsMdFileChars ?? 12000);
+        expect(p.agentsMdTotalChars ?? 24000).toBeLessThanOrEqual(u?.agentsMdTotalChars ?? 24000);
         expect(p.toolCallMode).toBe(u?.toolCallMode);
         expect(p.params).toEqual(u?.params);
       }
       expect(s.timeouts.totalMs).toBeLessThanOrEqual(user.timeouts.totalMs);
       expect(s.retry.attempts).toBeLessThanOrEqual(user.retry.attempts);
+      expect(s.agentsMd.keepHeadings).toEqual(expect.arrayContaining(user.agentsMd.keepHeadings));
     }
   });
 });

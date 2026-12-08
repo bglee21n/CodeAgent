@@ -45,6 +45,22 @@ export type TaskEvent =
   | { type: "tool_denied"; callId: string; tool: string; by: "user" | "cancel" | "policy"; feedback?: string }
   /** cwd: 검증 명령을 돌린 서브 프로젝트(상대 경로, 루트는 "") */
   | { type: "verify"; command: string; cwd: string; ok: boolean; output: string; attempt: number }
+  /**
+   * AGENTS.md 를 실었다(M12). reason: root(고정 앞부분) · goal(지시문이 서브 프로젝트를 말함) · touch(처음 건드림).
+   * 상한을 넘어 요약했으면 summaryFile 이 요약본 위치다.
+   */
+  | {
+      type: "agents_md_loaded";
+      file: string;
+      reason: "root" | "goal" | "touch";
+      chars: number;
+      originalChars: number;
+      summarized: boolean;
+      overLimit: boolean;
+      summaryFile?: string;
+    }
+  /** 서브 프로젝트 규칙을 처음 실어야 해서 이 호출은 실행하지 않았다(모델이 규칙을 보고 다시 부른다) */
+  | { type: "tool_deferred"; callId: string; tool: string; reason: string }
   /** 마커 파일이 바뀌어 서브 프로젝트를 다시 찾았다 */
   | { type: "subprojects_changed"; subprojects: Subproject[] }
   | { type: "context_compacted"; beforeTokens: number; afterTokens: number; removedMessages: number }

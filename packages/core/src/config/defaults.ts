@@ -22,6 +22,8 @@ export const DEFAULT_SETTINGS = {
       maxSteps: 30,
       toolCallMode: "native",
       toolCallRetries: 2,
+      agentsMdFileChars: 12000,
+      agentsMdTotalChars: 24000,
       // Ollama OpenAI 호환 API 의 reasoning_effort (2026-12-08 gemma4:e4b 로 확인: none 이면 추론 없음)
       reasoning: {
         default: "off",
@@ -41,6 +43,8 @@ export const DEFAULT_SETTINGS = {
       maxSteps: 60,
       toolCallMode: "native",
       toolCallRetries: 1,
+      agentsMdFileChars: 32000,
+      agentsMdTotalChars: 96000,
       reasoning: {
         default: "medium",
         levels: {
@@ -105,6 +109,9 @@ export const DEFAULT_SETTINGS = {
   vcs: {
     lockRetries: 3,
     lockRetryDelayMs: 500,
+  },
+  agentsMd: {
+    keepHeadings: ["수정 금지", "금지 명령"],
   },
   languages: {
     node: {

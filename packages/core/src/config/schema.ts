@@ -22,6 +22,10 @@ export const ModelProfileSchema = z
     toolCallMode: z.enum(["native", "json_text"]),
     /** 도구 호출 형식이 틀렸을 때 오류를 붙여 다시 묻는 횟수 */
     toolCallRetries: z.int().min(0).max(10),
+    /** AGENTS.md 한 파일을 싣는 글자 상한(넘으면 금지 절은 원문, 나머지는 요약 — 2단계 M12). 없으면 12000 */
+    agentsMdFileChars: z.int().positive().optional(),
+    /** 한 작업에 싣는 AGENTS.md 전체 글자 상한. 없으면 24000 */
+    agentsMdTotalChars: z.int().positive().optional(),
     /** 공통 추론 강도 → 이 모델의 요청 파라미터(PRD 15.6). levels 에 없는 단계는 고를 수 없다. */
     reasoning: z
       .strictObject({
@@ -136,6 +140,19 @@ export const VcsSettingsSchema = z.strictObject({
 });
 export type VcsSettings = z.infer<typeof VcsSettingsSchema>;
 
+/** 프로필에 AGENTS.md 상한이 없을 때 */
+export const AGENTS_MD_FILE_CHARS = 12000;
+export const AGENTS_MD_TOTAL_CHARS = 24000;
+
+export const AgentsMdSettingsSchema = z.strictObject({
+  /**
+   * 상한을 넘어도 요약하지 않고 원문 그대로 싣는 절의 제목(## 다음 글, 앞부분 일치).
+   * 이 중 "수정 금지" 절의 경로는 보호 파일에 더한다.
+   */
+  keepHeadings: z.array(z.string().min(1)),
+});
+export type AgentsMdSettings = z.infer<typeof AgentsMdSettingsSchema>;
+
 export const SettingsSchema = z
   .strictObject({
     version: z.literal(1),
@@ -161,6 +178,7 @@ export const SettingsSchema = z
     policy: PolicySettingsSchema,
     checkpoint: CheckpointSettingsSchema,
     vcs: VcsSettingsSchema,
+    agentsMd: AgentsMdSettingsSchema,
   })
   .superRefine((s, ctx) => {
     const ids = new Set<string>();

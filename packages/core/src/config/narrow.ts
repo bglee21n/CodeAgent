@@ -3,7 +3,7 @@
  * 권한이 넓어지지 않도록, 워크스페이스는 키마다 정해 둔 방향(좁히기·더하기·빼기)으로만 바꿀 수 있다.
  * 표에 없는 키는 모두 버린다(허용 목록 방식). 규칙은 이 파일 한 곳에만 둔다.
  */
-import type { Settings, VerifyCommand } from "./schema.js";
+import { AGENTS_MD_FILE_CHARS, AGENTS_MD_TOTAL_CHARS, type Settings, type VerifyCommand } from "./schema.js";
 
 export interface Rejection {
   /** 점으로 이은 키(예: policy.defaultMode) */
@@ -207,6 +207,15 @@ export function applyWorkspace(user: Settings, workspace: unknown): WorkspaceRes
         break;
       }
 
+      case "agentsMd": {
+        // 원문 그대로 둘 절은 더하기만(요약되는 규칙이 줄고, 보호 파일이 늘어나는 쪽)
+        const a = settings.agentsMd;
+        section(top, value, {
+          keepHeadings: (key, v) => add(key, v, a.keepHeadings, (x) => (a.keepHeadings = x)),
+        });
+        break;
+      }
+
       case "profiles":
         if (!isRecord(value)) {
           reject(top, "객체가 아닙니다");
@@ -222,6 +231,10 @@ export function applyWorkspace(user: Settings, workspace: unknown): WorkspaceRes
             contextBudget: (key, v) => lower(key, v, profile.contextBudget, (x) => (profile.contextBudget = x)),
             maxSteps: (key, v) => lower(key, v, profile.maxSteps, (x) => (profile.maxSteps = x)),
             toolCallRetries: (key, v) => lower(key, v, profile.toolCallRetries, (x) => (profile.toolCallRetries = x), true),
+            agentsMdFileChars: (key, v) =>
+              lower(key, v, profile.agentsMdFileChars ?? AGENTS_MD_FILE_CHARS, (x) => (profile.agentsMdFileChars = x)),
+            agentsMdTotalChars: (key, v) =>
+              lower(key, v, profile.agentsMdTotalChars ?? AGENTS_MD_TOTAL_CHARS, (x) => (profile.agentsMdTotalChars = x)),
           });
         }
         break;

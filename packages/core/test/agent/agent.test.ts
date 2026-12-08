@@ -294,6 +294,111 @@ describe.runIf(windows)("에이전트 루프(가짜 모델)", () => {
   }, 60000);
 });
 
+describe.runIf(windows)("AGENTS.md 계층 로딩(M12)", () => {
+  const RULES = {
+    "AGENTS.md": "# 루트 규칙\n- 한국어로 주석을 단다\n",
+    "web/marker.verify": "",
+    "web/ok.txt": "ok",
+    "web/a.txt": "a\n",
+    "web/AGENTS.md": "# 웹 규칙\n- 세미콜론을 쓴다\n\n## 수정 금지\n- `gen/**`\n",
+    "web/gen/out.txt": "generated\n",
+    "api/marker.verify": "",
+    "api/AGENTS.md": "# API 규칙\n- 타입을 단다\n",
+  };
+  const userTexts = (messages: readonly ChatMessage[]): string[] => messages.filter((m) => m.role === "user").map((m) => m.content);
+
+  it("루트는 고정 앞부분에, 서브 프로젝트는 처음 건드릴 때 한 번 — 앞부분은 바뀌지 않는다", async () => {
+    project = tempProject(RULES);
+    const provider = new ScriptedProvider([
+      call("read_file", { path: "web/a.txt" }),
+      call("read_file", { path: "web/a.txt" }),
+      call("edit_file", { path: "web/a.txt", old_text: "a", new_text: "b" }),
+      answer("고쳤다"),
+    ]);
+    const { a, events } = agent(provider, { plan: false });
+    const result = await a.run("a.txt 를 고쳐라");
+    expect(result.status).toBe("done");
+
+    const prefix = provider.requests[0]?.messages.slice(0, 2);
+    expect(prefix?.[1]?.content).toContain("# 루트 규칙");
+    expect(prefix?.[1]?.content).toContain("더 가까운 폴더의 규칙을 따른다");
+    for (const request of provider.requests) expect(request.messages.slice(0, 2)).toEqual(prefix);
+
+    // 첫 요청에는 서브 프로젝트 규칙이 없고, 첫 읽기 결과 바로 뒤에 한 번 실린다
+    expect(JSON.stringify(provider.requests[0]?.messages)).not.toContain("웹 규칙");
+    const last = provider.requests.at(-1)?.messages ?? [];
+    const loadedAt = last.findIndex((m) => m.role === "user" && m.content.includes("# 웹 규칙"));
+    expect(last[loadedAt - 1]?.role).toBe("tool");
+    expect(userTexts(last).filter((t) => t.includes("# 웹 규칙"))).toHaveLength(1);
+    expect(JSON.stringify(last)).not.toContain("API 규칙");
+    const loaded = events.flatMap((e) => (e.type === "agents_md_loaded" ? [`${e.file}:${e.reason}`] : []));
+    expect(loaded).toEqual(["AGENTS.md:root", "web/AGENTS.md:touch"]);
+  }, 60000);
+
+  it("규칙을 싣기 전의 수정은 보류하고 규칙을 보여 준 뒤 다시 부르게 한다", async () => {
+    project = tempProject(RULES);
+    const provider = new ScriptedProvider([
+      call("edit_file", { path: "web/a.txt", old_text: "a", new_text: "b" }),
+      call("edit_file", { path: "web/a.txt", old_text: "a", new_text: "b" }),
+      answer("고쳤다"),
+    ]);
+    const { a, events } = agent(provider, { plan: false });
+    const result = await a.run("고쳐라");
+    expect(result).toMatchObject({ status: "done", changedFiles: ["web/a.txt"] });
+    expect(events.filter((e) => e.type === "tool_deferred")).toHaveLength(1);
+    const second = provider.requests[1]?.messages ?? [];
+    expect(second.at(-2)).toMatchObject({ role: "tool", content: expect.stringContaining("실행하지 않았다") });
+    expect(second.at(-1)).toMatchObject({ role: "user", content: expect.stringContaining("# 웹 규칙") });
+  }, 60000);
+
+  it("지시문이 서브 프로젝트를 말하면 계획 전에 싣는다", async () => {
+    project = tempProject(RULES);
+    const provider = new ScriptedProvider([answer("1. api 를 본다"), answer("볼 것이 없다")]);
+    const { a } = agent(provider);
+    await a.run("api 폴더의 타입을 점검해라");
+    const planRequest = provider.requests[0]?.messages ?? [];
+    expect(planRequest[2]).toMatchObject({ role: "user", content: expect.stringContaining("# API 규칙") });
+    expect(planRequest[3]?.content).toContain("api 폴더의 타입을 점검해라");
+    expect(JSON.stringify(planRequest)).not.toContain("웹 규칙");
+  }, 60000);
+
+  it("수정 금지 절의 경로는 자동 모드에서도 승인을 묻는다(설정에 들어가지 않는다)", async () => {
+    project = tempProject(RULES);
+    const provider = new ScriptedProvider([
+      call("read_file", { path: "web/gen/out.txt" }),
+      call("edit_file", { path: "web/gen/out.txt", old_text: "generated", new_text: "changed" }),
+      call("edit_file", { path: "web/a.txt", old_text: "a", new_text: "b" }),
+      answer("고쳤다"),
+    ]);
+    const { a, requests } = agent(provider, { plan: false });
+    await a.run("고쳐라");
+    expect(requests.map((r) => r.tool)).toEqual(["edit_file"]);
+    expect(requests[0]?.grade).toBe("write_protected");
+    expect(a.gate.mode).toBe("auto");
+  }, 60000);
+
+  it("상한을 넘으면 금지 절은 원문, 나머지는 모델이 요약하고 다음 작업은 캐시를 쓴다", async () => {
+    project = tempProject({
+      "AGENTS.md": `# 루트 규칙\n${"길게 설명한다. ".repeat(300)}\n\n## 금지 명령\n- svn commit\n`,
+    });
+    const profile = { ...(settings.profiles["gemma-small"] as NonNullable<Settings["profiles"][string]>), agentsMdFileChars: 1500 };
+    const first = new ScriptedProvider([answer("- 규칙 요약본"), answer("끝")]);
+    const run1 = agent(first, { plan: false, profile });
+    await run1.a.run("아무것도 하지 마라");
+    expect(first.requests[0]?.messages.at(-1)?.content).toContain("AGENTS.md");
+    const context = first.requests[1]?.messages[1]?.content ?? "";
+    expect(context).toContain("- 규칙 요약본");
+    expect(context).toContain("## 금지 명령\n- svn commit");
+    const loaded = run1.events.find((e) => e.type === "agents_md_loaded");
+    expect(loaded).toMatchObject({ summarized: true, overLimit: true, summaryFile: expect.stringContaining("agents-md") });
+
+    const second = new ScriptedProvider([answer("끝")]);
+    await agent(second, { plan: false, profile }).a.run("아무것도 하지 마라");
+    expect(second.requests).toHaveLength(1);
+    expect(second.requests[0]?.messages[1]?.content).toBe(context);
+  }, 60000);
+});
+
 describe("컨텍스트 압축", () => {
   const pinned: ChatMessage[] = [
     { role: "system", content: "시스템" },

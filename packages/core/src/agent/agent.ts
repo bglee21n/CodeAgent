@@ -1,6 +1,7 @@
+import path from "node:path";
 import { findBundledGit } from "../checkpoint/git.js";
 import { CheckpointStore, needsCheckpoint } from "../checkpoint/store.js";
-import type { ModelProfile, ReasoningLevel, Settings } from "../config/schema.js";
+import { AGENTS_MD_FILE_CHARS, AGENTS_MD_TOTAL_CHARS, type ModelProfile, type ReasoningLevel, type Settings } from "../config/schema.js";
 import { ProjectFs } from "../fs/project-fs.js";
 import { ModelError } from "../model/errors.js";
 import { callWithTools, toToolDefinition } from "../model/tools.js";
@@ -10,6 +11,14 @@ import { PolicyGate, type Approver } from "../policy/gate.js";
 import type { Classification } from "../policy/grades.js";
 import { ProtectedFiles } from "../policy/protected.js";
 import type { Mode } from "../policy/table.js";
+import {
+  prepareAgentsMd,
+  protectedPathsFrom,
+  readAgentsMdAt,
+  subprojectRulesMessage,
+  summaryPrompt,
+  type Summarizer,
+} from "../project/agents-md.js";
 import { detectSubprojects, displayPath, markerMatcher, ownersOf, type Subproject } from "../project/subprojects.js";
 import type { CommandParser } from "../shell/ps-parser.js";
 import { FILE_TOOLS } from "../tools/file-tools.js";
@@ -21,7 +30,7 @@ import type { VcsAdapter } from "../vcs/types.js";
 import { compactMessages, estimateTokens } from "./context.js";
 import type { TaskEvent, TaskStatus } from "./events.js";
 import { newTaskId, TaskLog } from "./log.js";
-import { ACT_INSTRUCTION, PLAN_INSTRUCTION, projectContext, readAgentsMd, SYSTEM_PROMPT } from "./prompt.js";
+import { ACT_INSTRUCTION, PLAN_INSTRUCTION, projectContext, SYSTEM_PROMPT } from "./prompt.js";
 
 /**
  * 에이전트 루프(1단계 계획 M7): 목표 → 계획 → 도구 실행 → 결과 확인 → 반복 → 완료 판단.
@@ -78,6 +87,8 @@ export class Agent {
   /** 실행 중인 작업의 도구 문맥(설정이 바뀌면 여기의 settings 를 바꾼다) */
   private liveCtx: ToolContext | undefined;
   private readonly emitPolicy: { target: ((e: TaskEvent) => void) | undefined } = { target: undefined };
+  /** AGENTS.md "수정 금지" 절의 경로(M12). 설정의 보호 파일에 더한다 */
+  private extraProtected: string[] = [];
 
   constructor(private readonly options: AgentOptions) {
     this.gate = new PolicyGate({
@@ -96,7 +107,11 @@ export class Agent {
   updateSettings(settings: Settings, change: { applied?: string[]; rejected?: string[] } = {}): void {
     if (this.liveCtx !== undefined) this.liveCtx.settings = settings;
     this.emitPolicy.target?.({ type: "config_changed", applied: change.applied ?? [], rejected: change.rejected ?? [] });
-    this.gate.setProtectedFiles(ProtectedFiles.fromSettings(settings));
+    this.gate.setProtectedFiles(this.protectedFor(settings));
+  }
+
+  private protectedFor(settings: Settings): ProtectedFiles {
+    return new ProtectedFiles([...ProtectedFiles.fromSettings(settings).patterns, ...this.extraProtected]);
   }
 
   /** 설정 파일을 다시 읽지 못했을 때 알린다(이전 설정을 그대로 쓴다) */
@@ -131,8 +146,28 @@ export class Agent {
     const detected = detectSubprojects(fs, settings);
     let subprojects: Subproject[] = detected.subprojects;
     const isMarker = markerMatcher(settings);
-    const agentsMd = readAgentsMd(fs.root);
-    if (agentsMd.truncated) emit({ type: "notice", message: "AGENTS.md 가 길어 앞부분만 실었습니다." });
+
+    // AGENTS.md(M12): "수정 금지" 절의 경로는 싣기 전에도 모든 서브 프로젝트에서 모아 보호 파일에 더한다
+    const collectProtected = (): void => {
+      const extra: string[] = [];
+      for (const dir of new Set(["", ...subprojects.filter((sp) => sp.agentsMd).map((sp) => sp.path)])) {
+        const read = readAgentsMdAt(fs, dir);
+        if (read.kind === "ok") extra.push(...protectedPathsFrom(read.text, dir));
+      }
+      this.extraProtected = [...new Set(extra)];
+      this.gate.setProtectedFiles(this.protectedFor(this.liveCtx?.settings ?? settings));
+    };
+    collectProtected();
+    const rulesCacheDir = path.join(project.root, "agents-md");
+    const fileChars = o.profile.agentsMdFileChars ?? AGENTS_MD_FILE_CHARS;
+    const totalChars = o.profile.agentsMdTotalChars ?? AGENTS_MD_TOTAL_CHARS;
+    let rulesChars = 0;
+    /** 실은(또는 싣지 않기로 한) AGENTS.md 의 폴더 */
+    const rulesSeen = new Set<string>();
+    /** 다음 사용자 메시지로 덧붙일 서브 프로젝트 규칙 */
+    let pendingRules: { file: string; text: string }[] = [];
+    /** 압축에서 지우지 않을 규칙 메시지 */
+    const ruleMessages = new WeakSet<ChatMessage>();
 
     // 체크포인트
     let checkpoints: CheckpointStore | undefined;
@@ -233,6 +268,17 @@ export class Agent {
       } catch (error) {
         classification = { grade: "destructive", reason: `판정 실패: ${(error as Error).message}` };
       }
+      const newRules = await touchRules(touchedPaths(fs, input, classification));
+      if (newRules > 0 && classification.grade !== "read" && classification.grade !== "verify" && !callId.startsWith("verify")) {
+        const files = pendingRules.map((r) => r.file).join(", ");
+        emit({ type: "tool_deferred", callId, tool: tool.name, reason: `${files} 를 처음 싣는다` });
+        return {
+          result: fail(
+            `이 호출은 실행하지 않았다: 이 서브 프로젝트의 규칙(${files})을 처음 싣는다. 바로 뒤에 오는 규칙을 확인하고, 규칙에 맞으면 같은 호출을 다시 하라.`,
+          ),
+          ran: false,
+        };
+      }
       const decision = this.gate.decide(classification);
       emit({
         type: "tool_call",
@@ -273,6 +319,7 @@ export class Agent {
       if ((result.changedFiles ?? []).some((f) => isMarker(f.slice(f.lastIndexOf("/") + 1)))) {
         subprojects = detectSubprojects(fs, settings).subprojects;
         ctx.subprojects = subprojects;
+        collectProtected();
         emit({ type: "subprojects_changed", subprojects });
       }
       emit({
@@ -297,8 +344,100 @@ export class Agent {
     });
     const reasoning = o.reasoning === undefined ? {} : { reasoning: o.reasoning };
 
+    const summarize: Summarizer = async (body, maxChars) => {
+      const response = await o.provider.chat(
+        {
+          messages: [
+            { role: "system", content: "너는 문서를 짧게 줄이는 도우미다." },
+            { role: "user", content: summaryPrompt(body, maxChars) },
+          ],
+        },
+        signal === undefined ? {} : { signal },
+      );
+      return response.content;
+    };
+
+    /** 폴더의 AGENTS.md 를 한 번만 싣는다(상한·요약 적용) */
+    const loadRules = async (dir: string, reason: "root" | "goal" | "touch"): Promise<{ file: string; text: string } | undefined> => {
+      if (rulesSeen.has(dir)) return undefined;
+      rulesSeen.add(dir);
+      const read = readAgentsMdAt(fs, dir);
+      if (read.kind === "ignored") {
+        emit({ type: "notice", message: `${read.file} 는 .agentignore 대상이라 싣지 않습니다.` });
+        return undefined;
+      }
+      if (read.kind === "none") return undefined;
+      const limit = Math.min(fileChars, Math.max(0, totalChars - rulesChars));
+      const prepared = await prepareAgentsMd({
+        text: read.text,
+        limit,
+        keepHeadings: (this.liveCtx?.settings ?? settings).agentsMd.keepHeadings,
+        cacheDir: rulesCacheDir,
+        summarize,
+      });
+      rulesChars += prepared.text.length;
+      emit({
+        type: "agents_md_loaded",
+        file: read.file,
+        reason,
+        chars: prepared.text.length,
+        originalChars: read.text.length,
+        summarized: prepared.summarized,
+        overLimit: prepared.overLimit,
+        ...(prepared.summaryFile === undefined ? {} : { summaryFile: prepared.summaryFile }),
+      });
+      if (prepared.summaryError !== undefined) {
+        emit({ type: "notice", message: `${read.file} 를 요약하지 못해 앞부분만 실었습니다: ${prepared.summaryError}` });
+      }
+      if (prepared.keptOverLimit) {
+        emit({ type: "notice", message: `${read.file} 의 금지 규칙 절만으로 상한을 넘었습니다. 금지 규칙은 줄이지 않고 그대로 싣습니다.` });
+      }
+      return { file: read.file, text: prepared.text };
+    };
+
+    /** rel 을 담는 서브 프로젝트 중 AGENTS.md 가 있는 것(루트 제외, 바깥 → 안) */
+    const rulesChain = (rel: string): string[] =>
+      subprojects
+        .filter((sp) => sp.path !== "" && sp.agentsMd && (rel === sp.path || rel.startsWith(`${sp.path}/`)))
+        .map((sp) => sp.path)
+        .sort((a, b) => a.length - b.length);
+
+    const touchRules = async (rels: Iterable<string>): Promise<number> => {
+      let added = 0;
+      for (const rel of rels) {
+        for (const dir of rulesChain(rel)) {
+          const rules = await loadRules(dir, "touch");
+          if (rules !== undefined) {
+            pendingRules.push(rules);
+            added++;
+          }
+        }
+      }
+      return added;
+    };
+
+    const flushRules = (into: ChatMessage[]): void => {
+      if (pendingRules.length === 0) return;
+      const message: ChatMessage = { role: "user", content: subprojectRulesMessage(pendingRules) };
+      ruleMessages.add(message);
+      into.push(message);
+      pendingRules = [];
+    };
+
     try {
       await snapshot(`작업 시작: ${goal.slice(0, 80)}`);
+      const rootRules = await loadRules("", "root");
+      // 지시문이 서브 프로젝트 경로·이름을 말하면 계획 전에 그 규칙을 싣는다
+      const goalText = goal.toLowerCase();
+      for (const sp of subprojects) {
+        if (sp.path === "" || !sp.agentsMd) continue;
+        const name = sp.path.split("/").at(-1) ?? sp.path;
+        if (!goalText.includes(sp.path.toLowerCase()) && !(name.length >= 3 && goalText.includes(name.toLowerCase()))) continue;
+        for (const dir of rulesChain(sp.path)) {
+          const rules = await loadRules(dir, "goal");
+          if (rules !== undefined) pendingRules.push(rules);
+        }
+      }
 
       const messages: ChatMessage[] = [
         { role: "system", content: SYSTEM_PROMPT },
@@ -309,10 +448,11 @@ export class Agent {
             vcs: vcs?.kind ?? "없음",
             subprojects,
             readOnly: this.gate.readOnly,
-            ...(agentsMd.text === undefined ? {} : { agentsMd: agentsMd.text }),
+            ...(rootRules === undefined ? {} : { agentsMd: rootRules.text }),
           }),
         },
       ];
+      flushRules(messages);
       if (o.plan ?? true) {
         messages.push({ role: "user", content: `${goal}\n\n${PLAN_INSTRUCTION}` });
         emit({ type: "model_start", step: 0, phase: "plan" });
@@ -346,7 +486,7 @@ export class Agent {
       while (steps < maxSteps) {
         steps++;
         const budget = Math.max(2048, o.profile.contextBudget - toolTokens - RESPONSE_RESERVE_TOKENS);
-        const compacted = compactMessages(current, pinned, budget);
+        const compacted = compactMessages(current, pinned, budget, (m) => ruleMessages.has(m));
         if (compacted.beforeTokens !== compacted.afterTokens) {
           emit({
             type: "context_compacted",
@@ -380,6 +520,7 @@ export class Agent {
             if (ran) for (const f of result.changedFiles ?? []) editsSinceVerify.add(f);
             current.push({ role: "tool", toolCallId: call.id, name: call.name, content: result.output });
           }
+          flushRules(current);
           continue;
         }
 
@@ -421,6 +562,7 @@ export class Agent {
         if (verifyAttempts > verifyRetries) {
           return finish("verify_failed", `${answer}\n\n(검증 명령이 여전히 실패합니다 — ${verifyAttempts}번 시도)`);
         }
+        flushRules(current);
         current.push({
           role: "user",
           content: `검증 명령이 실패했다. 출력을 보고 원인을 고쳐라. 다 고치면 도구 없이 답하라.\n\n${failures.join("\n\n")}`,
@@ -438,4 +580,24 @@ export class Agent {
       this.liveCtx = undefined;
     }
   }
+}
+
+/** 도구 호출이 다루는 경로(프로젝트 기준). 판정의 paths 와 입력의 path·cwd */
+function touchedPaths(fs: ProjectFs, input: unknown, classification: Classification): string[] {
+  const raw = [...(classification.paths ?? [])];
+  if (typeof input === "object" && input !== null) {
+    for (const key of ["path", "cwd"]) {
+      const value = (input as Record<string, unknown>)[key];
+      if (typeof value === "string") raw.push(value);
+    }
+  }
+  const out: string[] = [];
+  for (const p of raw) {
+    try {
+      out.push(fs.resolve(p, "read").rel);
+    } catch {
+      // 프로젝트 밖·막힌 경로는 도구가 오류를 낸다
+    }
+  }
+  return out;
 }

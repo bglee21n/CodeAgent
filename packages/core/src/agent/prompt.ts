@@ -1,6 +1,3 @@
-import { existsSync, readFileSync } from "node:fs";
-import path from "node:path";
-import { decodeText } from "../fs/text.js";
 import type { Subproject } from "../project/subprojects.js";
 
 /**
@@ -24,20 +21,6 @@ export const PLAN_INSTRUCTION =
 
 export const ACT_INSTRUCTION = "계획대로 도구를 써서 진행하라. 다 끝나면 도구 없이 결과를 짧게 답하라.";
 
-const AGENTS_MD_LIMIT = 16000;
-
-/** 루트 AGENTS.md(있으면). 크기 상한을 넘으면 앞부분만 싣고 알린다(1단계는 요약하지 않는다). */
-export function readAgentsMd(root: string): { text?: string; truncated: boolean } {
-  const file = path.join(root, "AGENTS.md");
-  if (!existsSync(file)) return { truncated: false };
-  const decoded = decodeText(readFileSync(file));
-  if (decoded.binary) return { truncated: false };
-  const text = decoded.text;
-  return text.length > AGENTS_MD_LIMIT
-    ? { text: `${text.slice(0, AGENTS_MD_LIMIT)}\n… (AGENTS.md 가 길어 앞부분만 실었다)`, truncated: true }
-    : { text, truncated: false };
-}
-
 export interface ProjectContextInput {
   root: string;
   vcs: string;
@@ -57,6 +40,11 @@ export function projectContext(input: ProjectContextInput): string {
   lines.push(...subprojectLines(input.subprojects));
   if (input.readOnly === true) {
     lines.push("- 읽기 전용: 사용자가 이 폴더를 신뢰하지 않았다. 파일 수정·명령 실행은 모두 막힌다. 읽고 설명·제안만 하라.");
+  }
+  if (input.subprojects.some((sp) => sp.path !== "" && sp.agentsMd)) {
+    lines.push(
+      "- 서브 프로젝트의 AGENTS.md 는 그 서브 프로젝트를 처음 다룰 때 대화에 실린다. 규칙이 충돌하면 더 가까운 폴더의 규칙을 따른다.",
+    );
   }
   if (input.agentsMd !== undefined) lines.push("", "# 프로젝트 규칙(AGENTS.md)", input.agentsMd);
   return lines.join("\n");

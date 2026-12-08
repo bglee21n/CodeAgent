@@ -50,7 +50,16 @@ function summarize(group: ChatMessage[]): string {
   return `${head.role}: ${head.content.slice(0, 200)}`;
 }
 
-export function compactMessages(messages: readonly ChatMessage[], pinned: number, budget: number): CompactResult {
+/**
+ * keep: 앞부분 밖이지만 지우지 않을 메시지(대화 중에 실은 서브 프로젝트 AGENTS.md, M12).
+ * 요약으로 바꾸는 단계에 들어 있어도 그 메시지는 원문 그대로 요약 앞에 남긴다.
+ */
+export function compactMessages(
+  messages: readonly ChatMessage[],
+  pinned: number,
+  budget: number,
+  keep: (m: ChatMessage) => boolean = () => false,
+): CompactResult {
   const beforeTokens = estimateTokens(messages);
   if (beforeTokens <= budget) return { messages: [...messages], beforeTokens, afterTokens: beforeTokens, removedMessages: 0 };
 
@@ -73,14 +82,22 @@ export function compactMessages(messages: readonly ChatMessage[], pinned: number
   // 2) 오래된 단계부터 요약으로 바꾸기(마지막 두 단계는 남긴다 — 도구 호출과 결과의 짝을 깨지 않는다)
   const groups = groupSteps(tail);
   const summaries: string[] = [];
+  const kept: ChatMessage[] = [];
   let removed = 0;
   while (groups.length > 2) {
     const group = groups.shift();
     if (group === undefined) break;
-    summaries.push(summarize(group));
-    removed += group.length;
-    const note: ChatMessage = { role: "user", content: `(이전 단계 요약 — 컨텍스트 예산 때문에 줄였다)\n- ${summaries.join("\n- ")}` };
-    result = [...head, note, ...groups.flat()];
+    kept.push(...group.filter(keep));
+    const rest = group.filter((m) => !keep(m));
+    if (rest.length > 0) {
+      summaries.push(summarize(rest));
+      removed += rest.length;
+    }
+    const note: ChatMessage[] =
+      summaries.length === 0
+        ? []
+        : [{ role: "user", content: `(이전 단계 요약 — 컨텍스트 예산 때문에 줄였다)\n- ${summaries.join("\n- ")}` }];
+    result = [...head, ...kept, ...note, ...groups.flat()];
     if (estimateTokens(result) <= budget) break;
   }
   return { messages: result, beforeTokens, afterTokens: estimateTokens(result), removedMessages: removed };

@@ -57,6 +57,18 @@ export class TaskRenderer {
           io.out(`  ${displayPath(sp.path)}: ${sp.languages.join(", ")} — 검증 ${sp.verifyCommands.join(" / ") || "(없음)"}`);
         }
         return;
+      case "agents_md_loaded": {
+        const why = { root: "루트 규칙", goal: "지시문이 말한 서브 프로젝트", touch: "처음 다루는 서브 프로젝트" }[event.reason];
+        const size = event.overLimit
+          ? `${event.originalChars}자 → ${event.chars}자${event.summarized ? ", 금지 절 말고는 요약" : ""}`
+          : `${event.chars}자`;
+        io.out(`규칙 ${event.file} 를 실었습니다(${why}, ${size})`);
+        if (event.summaryFile !== undefined) io.out(`  요약본: ${event.summaryFile}`);
+        return;
+      }
+      case "tool_deferred":
+        io.out(`  ↺ ${event.tool} 보류 — ${event.reason}(모델이 규칙을 보고 다시 부른다)`);
+        return;
       case "subprojects_changed":
         io.out(`서브 프로젝트를 다시 찾았습니다: ${event.subprojects.map((sp) => displayPath(sp.path)).join(", ") || "(없음)"}`);
         return;
