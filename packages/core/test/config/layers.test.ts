@@ -144,6 +144,7 @@ describe("applyWorkspace — 좁히기 규칙", () => {
       "executable", "envAllow", "envSet", "maxTimeoutMs", "languages", "node", "python", "verifyCommands", "detect",
       "profiles", "gemma-small", "contextBudget", "maxSteps", "checkpoint", "enabled", "vcs", "timeouts", "totalMs", "retry",
       "attempts", "agentsMd", "keepHeadings", "agentsMdFileChars", "agentsMdTotalChars", "react", "ifDependency",
+      "queueMs", "firstTokenMs", "idleMs", "connectMs", "secret", "apiKeyEnv",
     ];
     const gen = (depth: number): unknown => {
       if (depth === 0 || rand() < 0.3) return pick(leaves);
@@ -186,7 +187,10 @@ describe("applyWorkspace — 좁히기 규칙", () => {
         expect(p.toolCallMode).toBe(u?.toolCallMode);
         expect(p.params).toEqual(u?.params);
       }
-      expect(s.timeouts.totalMs).toBeLessThanOrEqual(user.timeouts.totalMs);
+      for (const key of ["connectMs", "idleMs", "queueMs", "firstTokenMs", "totalMs"] as const) {
+        expect(s.timeouts[key]).toBeLessThanOrEqual(user.timeouts[key]);
+      }
+      expect(s.models).toEqual(user.models);
       expect(s.retry.attempts).toBeLessThanOrEqual(user.retry.attempts);
       expect(s.agentsMd.keepHeadings).toEqual(expect.arrayContaining(user.agentsMd.keepHeadings));
     }

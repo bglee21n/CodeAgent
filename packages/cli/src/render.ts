@@ -35,6 +35,8 @@ export class TaskRenderer {
   private readonly partial = new Map<string, string>();
   /** 출력을 흘려 보여 준 호출 — 결과에서는 첫 줄(요약)만 낸다 */
   private readonly streamed = new Set<string>();
+  /** 대기 순번은 바뀔 때만 그린다(게이트웨이가 몇 초마다 같은 순번을 다시 보낸다) */
+  private queueShown: string | undefined;
 
   constructor(private readonly io: CliIo) {}
 
@@ -92,6 +94,13 @@ export class TaskRenderer {
         return;
       case "model_delta":
         return;
+      case "model_queue": {
+        const key = `${event.position}/${event.ahead}`;
+        if (key === this.queueShown) return;
+        this.queueShown = event.position > 0 ? key : undefined;
+        io.out(event.position > 0 ? `  대기 중 — 순번 ${event.position} (앞에 ${event.ahead}건)` : "  차례가 와서 처리 시작");
+        return;
+      }
       case "model_retry":
         io.out(`  ${event.format ? "형식 오류로 다시 묻기" : "재시도"} ${event.attempt}회: ${event.reason}`);
         return;

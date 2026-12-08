@@ -125,7 +125,7 @@ export class Agent {
     const taskId = newTaskId();
     const fs = new ProjectFs(o.projectRoot, { files: settings.files });
     const project = projectDirs(o.dirs ?? agentDirs(), fs.root);
-    const log = new TaskLog(project.logs, taskId, o.secrets ?? []);
+    const log = new TaskLog(project.logs, taskId, [...(o.secrets ?? []), ...(o.provider.secrets ?? [])]);
     const emit = (event: TaskEvent): void => {
       if (event.type !== "model_delta" && event.type !== "tool_output") log.write({ event });
       o.onEvent?.(event);
@@ -339,6 +339,7 @@ export class Agent {
       ...(signal === undefined ? {} : { signal }),
       onEvent: (e: ModelEvent) => {
         if (e.type === "content" || e.type === "reasoning") emit({ type: "model_delta", channel: e.type, text: e.delta });
+        else if (e.type === "queue") emit({ type: "model_queue", position: e.position, ahead: e.ahead });
         else emit({ type: "model_retry", reason: e.reason, attempt: e.attempt, format: e.type === "format_retry" });
       },
     });

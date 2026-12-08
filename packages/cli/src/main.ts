@@ -11,6 +11,7 @@ import { INIT_USAGE, initCommand } from "./init.js";
 import { EVAL_USAGE, evalCommand } from "./eval.js";
 import { verifyInstallCommand } from "./install.js";
 import type { CliIo } from "./io.js";
+import { LOGIN_USAGE, QUEUE_USAGE, loginCommand, queueCommand, type SecretAsker } from "./login.js";
 import { MODEL_CHECK_USAGE, modelCheck } from "./model-check.js";
 import { RUN_USAGE as RUN_HELP, runCommand } from "./run.js";
 
@@ -29,6 +30,8 @@ const USAGE = [
   "  init [--project <폴더>]     AGENTS.md 초안 만들기(codeagent init --help)",
   "  verify-install [폴더]      반입 패키지의 파일 해시를 확인한다",
   "  paths [--project <폴더>]   설정·데이터 위치를 보여 준다",
+  "  login|logout [--model <id>] 모델 게이트웨이 토큰 보관·삭제(Windows DPAPI)",
+  "  queue [--model <id>]       게이트웨이 대기 순번(처리 중·대기·내 요청)",
   "  model check [옵션]         모델 연결·도구 호출을 실제 서버로 확인한다",
   "                             --model <id> --mode native|json_text|both --reasoning <강도>",
   "",
@@ -41,6 +44,8 @@ const USAGE = [
 export interface MainDeps {
   /** 승인·확인 질문을 받는 곳(기본: 표준 입력) */
   asker?: LineAsker;
+  /** 토큰처럼 화면에 보이면 안 되는 입력(기본: 받지 않음) */
+  askSecret?: SecretAsker;
 }
 
 const NO_INPUT: LineAsker = { question: () => Promise.resolve("") };
@@ -87,6 +92,20 @@ export async function run(argv: readonly string[], io: CliIo, deps: MainDeps = {
       return 0;
     }
     return evalCommand(rest, io);
+  }
+  if (command === "login" || command === "logout") {
+    if (rest[0] === "--help" || rest[0] === "-h") {
+      io.out(LOGIN_USAGE);
+      return 0;
+    }
+    return loginCommand(command, rest, io, { askSecret: deps.askSecret ?? (() => Promise.resolve("")) });
+  }
+  if (command === "queue") {
+    if (rest[0] === "--help" || rest[0] === "-h") {
+      io.out(QUEUE_USAGE);
+      return 0;
+    }
+    return queueCommand(rest, io);
   }
   if (command === "model") {
     if (rest[0] === "check") return modelCheck(rest.slice(1), io);
@@ -171,6 +190,59 @@ function stdinAsker(): { asker: LineAsker; close: () => void } {
   };
 }
 
+/**
+ * 화면에 보이지 않게 한 줄을 받는다. 터미널이면 원시 모드로 글자를 받아 메아리를 끄고,
+ * 파이프면 첫 줄을 읽는다(codeagent login < token.txt). 받은 값은 어디에도 쓰지 않는다.
+ */
+function stdinSecret(prompt: string, signal?: AbortSignal): Promise<string> {
+  const stdin = process.stdin;
+  if (!stdin.isTTY) {
+    return new Promise((resolve) => {
+      let text = "";
+      stdin.setEncoding("utf8");
+      const done = (): void => {
+        stdin.off("data", onData);
+        stdin.off("end", done);
+        stdin.pause();
+        resolve(text.split(/\r?\n/)[0] ?? "");
+      };
+      const onData = (chunk: string): void => {
+        text += chunk;
+        if (text.includes("\n")) done();
+      };
+      stdin.on("data", onData);
+      stdin.once("end", done);
+    });
+  }
+  return new Promise((resolve) => {
+    process.stdout.write(prompt);
+    let value = "";
+    stdin.setRawMode(true);
+    stdin.setEncoding("utf8");
+    stdin.resume();
+    const finish = (result: string): void => {
+      stdin.off("data", onData);
+      signal?.removeEventListener("abort", onAbort);
+      stdin.setRawMode(false);
+      stdin.pause();
+      process.stdout.write("\n");
+      resolve(result);
+    };
+    const onAbort = (): void => finish("");
+    const onData = (chunk: string): void => {
+      for (const ch of chunk) {
+        if (ch === "\r" || ch === "\n") return finish(value);
+        // Ctrl+C·Ctrl+D 는 취소
+        if (ch === "\u0003" || ch === "\u0004") return finish("");
+        if (ch === "\b" || ch === "\u007f") value = value.slice(0, -1);
+        else if (ch >= " ") value += ch;
+      }
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    stdin.on("data", onData);
+  });
+}
+
 if (isEntryPoint()) {
   const controller = new AbortController();
   // 첫 Ctrl+C 는 작업 중지, 두 번째는 바로 끝낸다
@@ -188,7 +260,7 @@ if (isEntryPoint()) {
         err: (line) => process.stderr.write(`${line}\n`),
         signal: controller.signal,
       },
-      { asker: input.asker },
+      { asker: input.asker, askSecret: stdinSecret },
     );
   } finally {
     input.close();

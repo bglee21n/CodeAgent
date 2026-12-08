@@ -4,9 +4,18 @@
  *
  * 스트리밍으로 받으며, 연결 실패·시간 초과·스트림 끊김·재시도 가능한 HTTP 상태는 설정의 retry 만큼 다시 보낸다.
  * 재시도하면 처음부터 다시 받으므로, 받는 쪽은 retry 이벤트에서 그때까지 받은 조각을 버려야 한다.
+ *
+ * 모델 게이트웨이(2단계 M14·M15): 기다려야 하면 게이트웨이가 머리를 먼저 보내고 SSE 주석
+ * ": queue position=N ahead=M" 을 보낸다(차례가 오면 position=0). 이것을 queue 이벤트로 내고, 시간 제한을 나눈다.
+ *   - 대기 중: 순번 알림 사이가 idleMs, 대기 전체가 queueMs. totalMs 는 대기가 끝난 뒤부터 잰다.
+ *   - 처리 시작(머리 또는 position=0) → 첫 data 조각: firstTokenMs(긴 문맥의 prefill)
+ *   - 그 뒤 조각 사이: idleMs
+ * 503·429 의 Retry-After 는 재시도 간격으로 따른다(queueMs 를 넘지 않게).
  */
 import { SettingsError, type ResolvedModel } from "../config/load.js";
 import type { ModelProfile, Settings } from "../config/schema.js";
+import { agentDirs } from "../paths.js";
+import { SecretStore, secretsDir, type SecretReader } from "../secrets/store.js";
 import { ModelError } from "./errors.js";
 import type { ChatMessage, ChatOptions, ChatRequest, ChatResponse, ModelProvider, ToolCall, ToolDefinition } from "./types.js";
 
@@ -21,6 +30,8 @@ export interface ProviderConfig {
 
 export interface ProviderDeps {
   fetch?: typeof fetch;
+  /** 모델 연결의 secret 을 꺼낸다(기본: 사용자 데이터 폴더의 DPAPI 보관소) */
+  readSecret?: SecretReader;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
@@ -32,6 +43,22 @@ export function createProvider(
 ): OpenAICompatibleProvider {
   const { connection, profile } = resolved;
   let apiKey: string | undefined;
+  if (connection.apiKeyEnv !== undefined && connection.secret !== undefined) {
+    throw new SettingsError("모델 연결", [`${connection.id}: apiKeyEnv 와 secret 중 하나만 씁니다`]);
+  }
+  if (connection.secret !== undefined) {
+    const read = deps.readSecret ?? new SecretStore(secretsDir(agentDirs())).reader();
+    try {
+      apiKey = read(connection.secret);
+    } catch (error) {
+      throw new SettingsError("모델 연결", [`${connection.id}: ${error instanceof Error ? error.message : String(error)}`]);
+    }
+    if (apiKey === undefined || apiKey === "") {
+      throw new SettingsError("모델 연결", [
+        `${connection.id}: 저장된 토큰 ${connection.secret} 이(가) 없습니다. codeagent login --model ${connection.id} 로 넣으세요`,
+      ]);
+    }
+  }
   if (connection.apiKeyEnv !== undefined) {
     apiKey = env[connection.apiKeyEnv];
     if (apiKey === undefined || apiKey === "") {
@@ -104,6 +131,42 @@ function toWireTools(tools: readonly ToolDefinition[]): unknown[] {
   }));
 }
 
+interface StreamHandlers {
+  /** 바이트가 왔다(지금 단계의 무응답 타이머를 다시 잰다) */
+  line: () => void;
+  queue: (position: number, ahead: number) => void;
+  data: () => void;
+}
+
+const QUEUE_COMMENT = /^:\s*queue\s+position=(\d+)\s+ahead=(\d+)\s*$/;
+
+/** 게이트웨이 대기 순번 주석(": queue position=N ahead=M"). 다른 주석이면 undefined */
+export function parseQueueComment(line: string): { position: number; ahead: number } | undefined {
+  const m = QUEUE_COMMENT.exec(line);
+  if (m === null) return undefined;
+  return { position: Number(m[1]), ahead: Number(m[2]) };
+}
+
+/** Retry-After: 초 또는 HTTP 날짜 → ms. 해석할 수 없으면 undefined */
+export function parseRetryAfter(value: string | null, now: number = Date.now()): number | undefined {
+  if (value === null || value.trim() === "") return undefined;
+  const text = value.trim();
+  if (/^\d+$/.test(text)) return Number(text) * 1000;
+  const at = Date.parse(text);
+  return Number.isNaN(at) ? undefined : Math.max(0, at - now);
+}
+
+/** 오류 응답 본문: OpenAI 형식 JSON 이면 메시지만, 아니면 앞부분 */
+function httpErrorText(status: number, text: string): string {
+  try {
+    const parsed = JSON.parse(text) as { error?: { message?: unknown } };
+    if (typeof parsed.error?.message === "string") return parsed.error.message;
+  } catch {
+    // 아래로
+  }
+  return text.slice(0, 300) || String(status);
+}
+
 interface Accumulator {
   content: string;
   reasoning: string;
@@ -126,6 +189,10 @@ export class OpenAICompatibleProvider implements ModelProvider {
     this.url = `${config.baseUrl.replace(/\/+$/, "")}/chat/completions`;
   }
 
+  get secrets(): readonly string[] {
+    return this.config.apiKey === undefined ? [] : [this.config.apiKey];
+  }
+
   async chat(request: ChatRequest, options: ChatOptions = {}): Promise<ChatResponse> {
     const body = this.buildBody(request);
     const { attempts, baseDelayMs, maxDelayMs } = this.config.retry;
@@ -135,7 +202,8 @@ export class OpenAICompatibleProvider implements ModelProvider {
       } catch (error) {
         const e = error instanceof ModelError ? error : new ModelError("network", String(error), undefined, { cause: error });
         if (!e.retryable || attempt >= attempts || options.signal?.aborted === true) throw e;
-        const delayMs = Math.min(baseDelayMs * 2 ** (attempt - 1), maxDelayMs);
+        const backoff = Math.min(baseDelayMs * 2 ** (attempt - 1), maxDelayMs);
+        const delayMs = e.retryAfterMs === undefined ? backoff : Math.min(e.retryAfterMs, this.config.timeouts.queueMs);
         options.onEvent?.({ type: "retry", attempt, delayMs, reason: e.message });
         await this.sleep(delayMs, options.signal);
       }
@@ -163,7 +231,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
   }
 
   private async send(body: Record<string, unknown>, options: ChatOptions): Promise<ChatResponse> {
-    const { connectMs, idleMs, totalMs } = this.config.timeouts;
+    const { connectMs, idleMs, totalMs, queueMs, firstTokenMs } = this.config.timeouts;
     const controller = new AbortController();
     let timedOut: string | undefined;
     const expire = (what: string) => (): void => {
@@ -174,12 +242,44 @@ export class OpenAICompatibleProvider implements ModelProvider {
     if (options.signal?.aborted === true) throw new ModelError("aborted", "취소됨");
     options.signal?.addEventListener("abort", onAbort, { once: true });
 
-    const total = setTimeout(expire(`전체 시간(${totalMs}ms)`), totalMs);
+    let total = setTimeout(expire(`전체 시간(${totalMs}ms)`), totalMs);
     const connect = setTimeout(expire(`연결(${connectMs}ms)`), connectMs);
-    let idle: ReturnType<typeof setTimeout> | undefined;
-    const resetIdle = (): void => {
-      clearTimeout(idle);
-      idle = setTimeout(expire(`응답 간격(${idleMs}ms)`), idleMs);
+    let queue: ReturnType<typeof setTimeout> | undefined;
+    /** 지금 단계의 무응답 타이머(대기 알림 간격 / 첫 응답 / 조각 간격) */
+    let wait: ReturnType<typeof setTimeout> | undefined;
+    const arm = (ms: number, what: string): void => {
+      clearTimeout(wait);
+      wait = setTimeout(expire(`${what}(${ms}ms)`), ms);
+    };
+    let phase: "first" | "queued" | "streaming" = "first";
+    const rearm = (): void => {
+      if (phase === "queued") arm(idleMs, "대기 순번 알림 간격");
+      else if (phase === "first") arm(firstTokenMs, "첫 응답");
+      else arm(idleMs, "응답 간격");
+    };
+    const stream: StreamHandlers = {
+      line: rearm,
+      queue: (position, ahead) => {
+        // 대기 중에는 전체 시간을 재지 않는다 — 대기가 끝난 시점부터 다시 잰다
+        clearTimeout(total);
+        total = setTimeout(expire(`전체 시간(${totalMs}ms)`), totalMs);
+        if (position > 0) {
+          if (queue === undefined) queue = setTimeout(expire(`대기열(${queueMs}ms)`), queueMs);
+          phase = "queued";
+        } else {
+          clearTimeout(queue);
+          phase = "first";
+        }
+        rearm();
+        options.onEvent?.({ type: "queue", position, ahead });
+      },
+      data: () => {
+        if (phase !== "streaming") {
+          clearTimeout(queue);
+          phase = "streaming";
+        }
+        rearm();
+      },
     };
     const classify = (error: unknown, fallback: "network" | "stream_interrupted"): ModelError => {
       if (options.signal?.aborted === true) return new ModelError("aborted", "취소됨");
@@ -207,28 +307,31 @@ export class OpenAICompatibleProvider implements ModelProvider {
       clearTimeout(connect);
       if (!response.ok) {
         const text = await response.text().catch(() => "");
-        throw new ModelError("http", `모델 서버 오류 HTTP ${response.status}: ${text.slice(0, 300)}`, response.status);
+        const retryAfterMs = parseRetryAfter(response.headers.get("retry-after"));
+        throw new ModelError(
+          "http",
+          `모델 서버 오류 HTTP ${response.status}: ${httpErrorText(response.status, text)}`,
+          response.status,
+          retryAfterMs === undefined ? undefined : { retryAfterMs },
+        );
       }
       if (response.body === null) throw new ModelError("bad_response", "응답 본문이 없습니다");
-      resetIdle();
+      rearm();
       try {
-        return await this.readStream(response.body, options, resetIdle);
+        return await this.readStream(response.body, options, stream);
       } catch (error) {
         throw classify(error, "stream_interrupted");
       }
     } finally {
       clearTimeout(total);
       clearTimeout(connect);
-      clearTimeout(idle);
+      clearTimeout(queue);
+      clearTimeout(wait);
       options.signal?.removeEventListener("abort", onAbort);
     }
   }
 
-  private async readStream(
-    body: ReadableStream<Uint8Array>,
-    options: ChatOptions,
-    onChunk: () => void,
-  ): Promise<ChatResponse> {
+  private async readStream(body: ReadableStream<Uint8Array>, options: ChatOptions, handlers: StreamHandlers): Promise<ChatResponse> {
     const reader = body.getReader();
     const decoder = new TextDecoder();
     const acc: Accumulator = { content: "", reasoning: "", calls: new Map(), finishReason: null, usage: undefined };
@@ -237,13 +340,19 @@ export class OpenAICompatibleProvider implements ModelProvider {
     while (!done) {
       const { value, done: ended } = await reader.read();
       if (ended) break;
-      onChunk();
+      handlers.line();
       buffer += decoder.decode(value, { stream: true });
       let newline: number;
       while (!done && (newline = buffer.indexOf("\n")) >= 0) {
         const line = buffer.slice(0, newline).replace(/\r$/, "");
         buffer = buffer.slice(newline + 1);
+        if (line.startsWith(":")) {
+          const queued = parseQueueComment(line);
+          if (queued !== undefined) handlers.queue(queued.position, queued.ahead);
+          continue;
+        }
         if (!line.startsWith("data:")) continue;
+        handlers.data();
         const data = line.slice(5).trim();
         if (data === "[DONE]") done = true;
         else if (data !== "") this.applyChunk(data, acc, options);
@@ -272,9 +381,12 @@ export class OpenAICompatibleProvider implements ModelProvider {
     } catch {
       throw new ModelError("bad_response", `해석할 수 없는 응답 조각: ${data.slice(0, 200)}`);
     }
-    const error = chunk["error"] as { message?: unknown } | undefined;
+    // 게이트웨이가 머리를 보낸 뒤(대기 중) 실패하면 상태 코드를 담은 오류 조각을 보낸다
+    const error = chunk["error"] as { message?: unknown; status?: unknown } | undefined;
     if (error !== undefined) {
-      throw new ModelError("http", `모델 서버 오류: ${typeof error.message === "string" ? error.message : JSON.stringify(error)}`);
+      const status = typeof error.status === "number" ? error.status : undefined;
+      const message = typeof error.message === "string" ? error.message : JSON.stringify(error);
+      throw new ModelError("http", `모델 서버 오류${status === undefined ? "" : ` HTTP ${status}`}: ${message}`, status);
     }
     const usage = chunk["usage"] as { prompt_tokens?: number; completion_tokens?: number } | null | undefined;
     if (usage !== null && usage !== undefined) {

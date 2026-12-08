@@ -194,6 +194,8 @@ export function applyWorkspace(user: Settings, workspace: unknown): WorkspaceRes
         section(top, value, {
           connectMs: (key, v) => lower(key, v, t.connectMs, (x) => (t.connectMs = x)),
           idleMs: (key, v) => lower(key, v, t.idleMs, (x) => (t.idleMs = x)),
+          queueMs: (key, v) => lower(key, v, t.queueMs, (x) => (t.queueMs = x)),
+          firstTokenMs: (key, v) => lower(key, v, t.firstTokenMs, (x) => (t.firstTokenMs = x)),
           totalMs: (key, v) => lower(key, v, t.totalMs, (x) => (t.totalMs = x)),
         });
         break;

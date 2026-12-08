@@ -47,6 +47,8 @@ export type ModelEvent =
   | { type: "content"; delta: string }
   | { type: "reasoning"; delta: string }
   | { type: "retry"; attempt: number; delayMs: number; reason: string }
+  /** 게이트웨이 대기 순번(PRD 15.1 queue/status). position 0 은 대기가 끝나 처리가 시작됐다는 뜻 */
+  | { type: "queue"; position: number; ahead: number }
   | { type: "format_retry"; attempt: number; reason: string };
 
 export interface ChatOptions {
@@ -55,5 +57,7 @@ export interface ChatOptions {
 }
 
 export interface ModelProvider {
+  /** 로그·이벤트에서 가릴 값(인증 토큰). 에이전트가 작업 로그 마스킹에 더한다. */
+  readonly secrets?: readonly string[];
   chat(request: ChatRequest, options?: ChatOptions): Promise<ChatResponse>;
 }

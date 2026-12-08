@@ -1,9 +1,10 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS } from "../../src/config/defaults.js";
 import { parseSettings } from "../../src/config/load.js";
 import type { ModelProfile } from "../../src/config/schema.js";
 import { ModelError } from "../../src/model/errors.js";
-import { OpenAICompatibleProvider } from "../../src/model/openai.js";
+import { OpenAICompatibleProvider, parseQueueComment, parseRetryAfter } from "../../src/model/openai.js";
 import type { ModelEvent } from "../../src/model/types.js";
 import { delta, sse, sseData, sseHead, startFakeServer, status, type FakeServer } from "../helpers/fake-server.js";
 
@@ -214,5 +215,129 @@ describe("OpenAICompatibleProvider", () => {
   it("스트림 안의 error 조각은 서버 오류로 실패한다", async () => {
     server = await startFakeServer(sse({ error: { message: "model not found" } }));
     await expect(provider(server.url).provider.chat({ messages: hello })).rejects.toMatchObject({ code: "http" });
+  });
+});
+
+/** 게이트웨이 테스트와 같은 예시 응답(2단계 계획 5장 — 한쪽만 바꾸면 다른 쪽이 깨진다) */
+const QUEUED_STREAM = readFileSync(new URL("../../../gateway/test/fixtures/queued-stream.sse", import.meta.url), "utf8");
+
+describe("게이트웨이 규약(M15)", () => {
+  it("순번 주석을 해석한다(다른 주석은 무시)", () => {
+    expect(parseQueueComment(": queue position=3 ahead=2")).toEqual({ position: 3, ahead: 2 });
+    expect(parseQueueComment(": queue position=0 ahead=0")).toEqual({ position: 0, ahead: 0 });
+    expect(parseQueueComment(": ping")).toBeUndefined();
+    expect(parseQueueComment("data: {}")).toBeUndefined();
+  });
+
+  it("Retry-After: 초·HTTP 날짜·잘못된 값", () => {
+    expect(parseRetryAfter("2")).toBe(2000);
+    expect(parseRetryAfter(new Date(10_000).toUTCString(), 4_000)).toBe(6000);
+    expect(parseRetryAfter("soon")).toBeUndefined();
+    expect(parseRetryAfter(null)).toBeUndefined();
+  });
+
+  it("공유 예시 응답: queue 이벤트(순번 → 처리 시작) 뒤 답", async () => {
+    server = await startFakeServer((res) => {
+      sseHead(res);
+      res.end(QUEUED_STREAM);
+    });
+    const events: ModelEvent[] = [];
+    const response = await provider(server.url).provider.chat({ messages: hello }, { onEvent: (e) => events.push(e) });
+    expect(response.content).toBe("안녕하세요");
+    expect(events.slice(0, 2)).toEqual([
+      { type: "queue", position: 1, ahead: 0 },
+      { type: "queue", position: 0, ahead: 0 },
+    ]);
+  });
+
+  it("대기 중에는 순번 알림이 무응답 타이머를 다시 잰다(idleMs 보다 오래 기다려도 된다)", async () => {
+    server = await startFakeServer((res) => {
+      sseHead(res);
+      let n = 0;
+      const timer = setInterval(() => {
+        n++;
+        if (n < 8) {
+          res.write(`: queue position=1 ahead=0\n\n`);
+          return;
+        }
+        clearInterval(timer);
+        res.write(": queue position=0 ahead=0\n\n");
+        sseData(res, delta({ content: "끝" }, "stop"));
+        res.end("data: [DONE]\n\n");
+      }, 20);
+    });
+    const response = await provider(server.url, { attempts: 1, timeouts: { idleMs: 60, totalMs: 100 } }).provider.chat({ messages: hello });
+    expect(response.content).toBe("끝");
+  });
+
+  it("대기 전체가 queueMs 를 넘으면 timeout(대기열)", async () => {
+    let timer: NodeJS.Timeout | undefined;
+    server = await startFakeServer((res) => {
+      sseHead(res);
+      timer = setInterval(() => res.write(": queue position=2 ahead=1\n\n"), 15);
+      res.on("close", () => clearInterval(timer));
+    });
+    await expect(
+      provider(server.url, { attempts: 1, timeouts: { idleMs: 1000, queueMs: 120 } }).provider.chat({ messages: hello }),
+    ).rejects.toMatchObject({ code: "timeout", message: expect.stringContaining("대기열") as unknown });
+    clearInterval(timer);
+  });
+
+  it("처리가 시작된 뒤 첫 조각이 firstTokenMs 안에 오지 않으면 timeout(첫 응답)", async () => {
+    server = await startFakeServer((res) => {
+      sseHead(res);
+      res.write(": queue position=0 ahead=0\n\n");
+    });
+    await expect(
+      provider(server.url, { attempts: 1, timeouts: { idleMs: 10_000, firstTokenMs: 80 } }).provider.chat({ messages: hello }),
+    ).rejects.toMatchObject({ code: "timeout", message: expect.stringContaining("첫 응답") as unknown });
+  });
+
+  it("첫 조각 전에는 idleMs 가 아니라 firstTokenMs 를 본다(긴 prefill)", async () => {
+    server = await startFakeServer((res) => {
+      sseHead(res);
+      setTimeout(() => {
+        sseData(res, delta({ content: "늦은 첫 조각" }, "stop"));
+        res.end("data: [DONE]\n\n");
+      }, 120);
+    });
+    const response = await provider(server.url, { attempts: 1, timeouts: { idleMs: 40, firstTokenMs: 2000 } }).provider.chat({ messages: hello });
+    expect(response.content).toBe("늦은 첫 조각");
+  });
+
+  it("503 의 Retry-After 를 재시도 간격으로 따른다", async () => {
+    server = await startFakeServer(
+      (res) => {
+        res.writeHead(503, { "content-type": "application/json", "retry-after": "7" });
+        res.end(JSON.stringify({ error: { message: "대기열이 가득 찼습니다", code: "queue_full" } }));
+      },
+      sse(delta({ content: "됨" }, "stop")),
+    );
+    const events: ModelEvent[] = [];
+    const p = provider(server.url);
+    const response = await p.provider.chat({ messages: hello }, { onEvent: (e) => events.push(e) });
+    expect(response.content).toBe("됨");
+    expect(p.delays).toEqual([7000]);
+    expect(events[0]).toMatchObject({ type: "retry", delayMs: 7000, reason: expect.stringContaining("대기열이 가득 찼습니다") as unknown });
+  });
+
+  it("401 은 다시 보내지 않는다", async () => {
+    server = await startFakeServer(status(401, JSON.stringify({ error: { message: "인증 토큰이 없거나 맞지 않습니다" } })));
+    await expect(provider(server.url).provider.chat({ messages: hello })).rejects.toMatchObject({ code: "http", status: 401 });
+    expect(server.requests).toHaveLength(1);
+  });
+
+  it("대기 뒤 SSE 오류 조각의 상태 코드로 재시도를 판단한다", async () => {
+    server = await startFakeServer(
+      sse({ error: { message: "모델 서버에 연결하지 못했습니다", code: "upstream_unavailable", status: 502 } }),
+      sse(delta({ content: "복구" }, "stop")),
+    );
+    const response = await provider(server.url).provider.chat({ messages: hello });
+    expect(response.content).toBe("복구");
+    expect(server.requests).toHaveLength(2);
+  });
+
+  it("secrets 는 인증 키를 내놓는다(작업 로그 마스킹용)", () => {
+    expect(provider("http://127.0.0.1:1/v1").provider.secrets).toEqual(["secret-key"]);
   });
 });

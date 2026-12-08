@@ -58,7 +58,7 @@ export const DEFAULT_SETTINGS = {
       params: {},
     },
   },
-  timeouts: { connectMs: 120_000, idleMs: 60_000, totalMs: 600_000 },
+  timeouts: { connectMs: 120_000, idleMs: 60_000, queueMs: 900_000, firstTokenMs: 300_000, totalMs: 600_000 },
   retry: { attempts: 3, baseDelayMs: 1_000, maxDelayMs: 8_000 },
   files: {
     ignore: [

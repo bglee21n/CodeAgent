@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { TokenStore, parseConfig, startGateway } from "@codeagent/gateway";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { delta, sse, startFakeServer, type FakeServer } from "../../core/test/helpers/fake-server.js";
 import { run } from "../src/main.js";
@@ -23,12 +24,12 @@ afterEach(async () => {
   rmSync(home, { recursive: true, force: true });
 });
 
-function writeSettings(baseUrl: string): void {
+function writeSettings(baseUrl: string, extra: Record<string, unknown> = {}): void {
   mkdirSync(path.join(home, "config"), { recursive: true });
   writeFileSync(
     path.join(home, "config", "settings.json"),
     JSON.stringify({
-      models: [{ id: "local-gemma", baseUrl, model: "fake", profile: "gemma-small", external: false }],
+      models: [{ id: "local-gemma", baseUrl, model: "fake", profile: "gemma-small", external: false, ...extra }],
       retry: { attempts: 2, baseDelayMs: 0, maxDelayMs: 0 },
     }),
   );
@@ -66,6 +67,30 @@ describe("codeagent model check", () => {
     expect(result.code).toBe(1);
     expect(result.out).toContain("재시도 1회");
     expect(result.out).toContain("실패: network");
+  });
+
+  it("게이트웨이를 알아보고 인증·사용량을 확인한다, 틀린 토큰이면 바로 실패", async () => {
+    server = await startFakeServer(sse(delta({ content: "준비됨" }, "stop"), { choices: [], usage: { prompt_tokens: 3, completion_tokens: 1 } }));
+    const loaded = parseConfig({ listen: { host: "127.0.0.1", port: 0 }, upstream: { baseUrl: server.url } }, path.join(home, "gateway.json"));
+    const token = new TokenStore(loaded.tokensFile).add("kim");
+    const gw = await startGateway(loaded);
+    try {
+      writeSettings(`${gw.url}/v1`, { apiKeyEnv: "CODEAGENT_TEST_GW_TOKEN" });
+      process.env["CODEAGENT_TEST_GW_TOKEN"] = token;
+      const ok = await check(["--mode", "native"]);
+      expect(ok.out).toContain("게이트웨이: 인증 통과");
+      expect(ok.out).toContain("사용자 kim — 처리 중 0/4, 대기 0건");
+      expect(ok.out).toContain("게이트웨이: 사용량 반영 확인, 순번 주석 없음(기다리지 않았음)");
+      expect(ok.out).not.toContain(token);
+
+      process.env["CODEAGENT_TEST_GW_TOKEN"] = "cag_wrong";
+      const bad = await check(["--mode", "native"]);
+      expect(bad.code).toBe(1);
+      expect(bad.out).toContain("게이트웨이 인증 실패(HTTP 401)");
+    } finally {
+      delete process.env["CODEAGENT_TEST_GW_TOKEN"];
+      await gw.close();
+    }
   });
 
   it("잘못된 옵션은 종료 코드 2", async () => {

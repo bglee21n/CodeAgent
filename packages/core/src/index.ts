@@ -85,3 +85,5 @@ export * from "./config/watch.js";
 export * from "./project/subprojects.js";
 export * from "./project/agents-md.js";
 export * from "./project/init.js";
+export * from "./secrets/store.js";
+export * from "./model/gateway.js";

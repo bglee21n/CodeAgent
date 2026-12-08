@@ -17,4 +17,14 @@ describe("TaskRenderer", () => {
     r.render({ type: "tool_result", callId: "c2", tool: "read_file", ok: false, output: "오류\n자세히" });
     expect(lines).toEqual(["  ✗ 오류", "  ✗ 자세히"]);
   });
+
+  it("대기 순번은 바뀔 때만 그리고, 처리 시작을 알린다", () => {
+    const lines: string[] = [];
+    const r = new TaskRenderer({ out: (l) => lines.push(l), err: (l) => lines.push(l) });
+    r.render({ type: "model_queue", position: 2, ahead: 1 });
+    r.render({ type: "model_queue", position: 2, ahead: 1 });
+    r.render({ type: "model_queue", position: 1, ahead: 0 });
+    r.render({ type: "model_queue", position: 0, ahead: 0 });
+    expect(lines).toEqual(["  대기 중 — 순번 2 (앞에 1건)", "  대기 중 — 순번 1 (앞에 0건)", "  차례가 와서 처리 시작"]);
+  });
 });

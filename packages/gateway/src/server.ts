@@ -7,7 +7,8 @@
  * GET  /healthz              프로세스만(재시작 판단용)
  * GET  /readyz               상류 확인 포함
  *
- * 스트리밍 요청이 기다려야 하면 상류로 보내기 전까지 SSE 주석(": queue position=N ahead=M")을 보낸다.
+ * 스트리밍 요청이 기다려야 하면 상류로 보내기 전까지 SSE 주석(": queue position=N ahead=M")을 보내고,
+ * 차례가 오면 ": queue position=0 ahead=0" 을 한 번 보낸다.
  * OpenAI 호환 클라이언트는 주석을 무시하므로 다른 도구도 그대로 붙는다.
  */
 import { readFileSync } from "node:fs";
@@ -249,7 +250,11 @@ export async function startGateway(loaded: LoadedConfig, deps: GatewayDeps = {})
       }
       throw error;
     }
-    if (ticker !== undefined) clearInterval(ticker);
+    if (ticker !== undefined) {
+      clearInterval(ticker);
+      // 기다렸던 스트림에 대기가 끝났음을 알린다 — 클라이언트는 여기서부터 첫 응답 시간을 잰다
+      if (!clientGone) res.write(queueComment(0, 0));
+    }
     const startedAt = now();
 
     /** 이미 SSE 머리를 보냈으면 오류도 SSE 로 보낸다 */

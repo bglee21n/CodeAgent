@@ -95,7 +95,6 @@ export async function runCommand(args: readonly string[], io: CliIo, deps: RunDe
     reportWorkspace(loaded, io);
     const resolved = resolveModel(loaded.settings, parsed.values.get("model"));
     const provider = createProvider(resolved, loaded.settings);
-    const apiKey = resolved.connection.apiKeyEnv === undefined ? undefined : process.env[resolved.connection.apiKeyEnv];
     const renderer = new TaskRenderer(io);
     agent = new Agent({
       projectRoot: root,
@@ -111,7 +110,6 @@ export async function runCommand(args: readonly string[], io: CliIo, deps: RunDe
       onEvent: (event) => renderer.render(event),
       ...(reasoningArg === undefined ? {} : { reasoning: reasoningArg as ReasoningLevel }),
       ...(maxSteps === undefined ? {} : { maxSteps }),
-      ...(apiKey === undefined ? {} : { secrets: [apiKey] }),
     });
   } catch (error) {
     io.err(error instanceof SettingsError || error instanceof ModelError ? error.message : String(error));

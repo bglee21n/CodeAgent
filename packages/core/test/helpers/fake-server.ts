@@ -22,6 +22,12 @@ export async function startFakeServer(...handlers: Handler[]): Promise<FakeServe
     req.setEncoding("utf8");
     req.on("data", (chunk: string) => (text += chunk));
     req.on("end", () => {
+      // GET(게이트웨이 순번 확인 같은)은 Ollama 처럼 404 — 요청 순번에 넣지 않는다
+      if (req.method === "GET") {
+        res.writeHead(404, { "content-type": "text/plain" });
+        res.end("404 page not found");
+        return;
+      }
       const request = { body: JSON.parse(text) as Record<string, unknown>, headers: req.headers };
       const index = requests.length;
       requests.push(request);

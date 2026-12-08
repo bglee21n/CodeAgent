@@ -20,14 +20,17 @@ const RETRYABLE: ReadonlySet<ModelErrorCode> = new Set(["network", "timeout", "s
 
 export class ModelError extends Error {
   readonly retryable: boolean;
+  /** 서버가 Retry-After 로 알려 준 재시도 간격 */
+  readonly retryAfterMs?: number;
 
   constructor(
     readonly code: ModelErrorCode,
     message: string,
     readonly status?: number,
-    options?: { cause?: unknown },
+    options?: { cause?: unknown; retryAfterMs?: number },
   ) {
     super(message, options);
+    if (options?.retryAfterMs !== undefined) this.retryAfterMs = options.retryAfterMs;
     this.name = "ModelError";
     this.retryable = RETRYABLE.has(code) || (code === "http" && status !== undefined && isRetryableStatus(status));
   }

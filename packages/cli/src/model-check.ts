@@ -11,12 +11,14 @@ import {
   callWithTools,
   createProvider,
   loadSettings,
+  probeGateway,
+  describeQueue,
   resolveModel,
   settingsFile,
   type ChatMessage,
   type ModelEvent,
   type ModelProfile,
-  type ModelProvider,
+  type OpenAICompatibleProvider,
   type ReasoningLevel,
   type ToolSpec,
 } from "@codeagent/core";
@@ -36,6 +38,7 @@ export const MODEL_CHECK_USAGE = "사용법: codeagent model check [--model <id>
 
 function describeEvent(event: ModelEvent): string | undefined {
   if (event.type === "retry") return `  재시도 ${event.attempt}회 (${event.delayMs}ms 뒤): ${event.reason}`;
+  if (event.type === "queue") return event.position > 0 ? `  대기 중 — 순번 ${event.position} (앞에 ${event.ahead}건)` : "  차례가 와서 처리 시작";
   if (event.type === "format_retry") return `  형식 오류로 다시 묻기 ${event.attempt}회: ${event.reason}`;
   return undefined;
 }
@@ -65,7 +68,7 @@ export async function modelCheck(args: readonly string[], io: CliIo): Promise<nu
   }
   const reasoning = reasoningArg as ReasoningLevel | undefined;
 
-  let provider: ModelProvider;
+  let provider: OpenAICompatibleProvider;
   let profile: ModelProfile;
   try {
     const loaded = loadSettings(settingsFile(agentDirs()));
@@ -79,9 +82,38 @@ export async function modelCheck(args: readonly string[], io: CliIo): Promise<nu
     return 2;
   }
 
+  // 게이트웨이면 인증·순번·사용량까지 본다(2단계 M15). 직접 접속(Ollama·vLLM)이면 건너뛴다.
+  let gateway = false;
+  try {
+    const probe = await probeGateway(
+      { baseUrl: provider.config.baseUrl, apiKey: provider.config.apiKey },
+      io.signal === undefined ? {} : { signal: io.signal },
+    );
+    if (probe.kind === "unauthorized") {
+      io.out(`게이트웨이 인증 실패(HTTP ${probe.httpStatus}): ${probe.message}`);
+      io.out("codeagent login 으로 토큰을 넣거나 설정의 secret·apiKeyEnv 를 확인하세요.");
+      return 1;
+    }
+    if (probe.kind === "gateway") {
+      gateway = true;
+      io.out("게이트웨이: 인증 통과");
+      describeQueue(probe.status).forEach((line) => io.out(`  ${line}`));
+    }
+  } catch {
+    // 연결 문제는 아래 [1] 이 재시도와 함께 보여 준다
+  }
+
+  let queueSeen = false;
+  let lastQueue: string | undefined;
   const options = {
     ...(io.signal !== undefined ? { signal: io.signal } : {}),
     onEvent: (event: ModelEvent) => {
+      if (event.type === "queue") {
+        queueSeen = true;
+        const key = `${event.position}/${event.ahead}`;
+        if (key === lastQueue) return;
+        lastQueue = key;
+      }
       const line = describeEvent(event);
       if (line !== undefined) io.out(line);
     },
@@ -101,6 +133,10 @@ export async function modelCheck(args: readonly string[], io: CliIo): Promise<nu
     const usage = response.usage !== undefined ? `, 토큰 ${response.usage.promptTokens}+${response.usage.completionTokens}` : "";
     if (response.content.trim() === "") throw new Error("답이 비어 있습니다");
     io.out(`  통과 (${seconds}초${usage}, 추론 ${response.reasoning.length}자): ${response.content.trim().slice(0, 80)}`);
+    if (gateway) {
+      if (response.usage === undefined) throw new Error("게이트웨이 응답에 사용량 조각이 없습니다");
+      io.out(`  게이트웨이: 사용량 반영 확인, 순번 주석 ${queueSeen ? "받음" : "없음(기다리지 않았음)"}`);
+    }
   } catch (error) {
     io.out(`  실패: ${failure(error)}`);
     return 1;

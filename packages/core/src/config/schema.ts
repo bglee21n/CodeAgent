@@ -53,6 +53,8 @@ export const ModelConnectionSchema = z.strictObject({
   external: z.boolean(),
   /** 인증 키를 담은 환경변수 이름. 키 값 자체는 설정에 쓰지 않는다. */
   apiKeyEnv: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).optional(),
+  /** codeagent login 으로 보관한 토큰의 이름(Windows DPAPI, 사용자 데이터 폴더). apiKeyEnv 와 함께 쓰지 않는다. */
+  secret: z.string().regex(/^[a-z0-9][a-z0-9._-]*$/, "소문자·숫자·._- 만 씁니다").optional(),
 });
 export type ModelConnection = z.infer<typeof ModelConnectionSchema>;
 
@@ -162,9 +164,13 @@ export const SettingsSchema = z
     timeouts: z.strictObject({
       /** 요청을 보내고 응답 머리를 받을 때까지 */
       connectMs: z.int().positive(),
-      /** 스트리밍 중 조각 사이 최대 간격 */
+      /** 스트리밍 중 조각 사이 최대 간격(게이트웨이 대기 중에는 순번 알림 사이 간격) */
       idleMs: z.int().positive(),
-      /** 요청 하나의 전체 시간 */
+      /** 게이트웨이 대기열에서 기다리는 전체 시간 */
+      queueMs: z.int().positive(),
+      /** 처리가 시작된 뒤(응답 머리 또는 대기 끝 알림) 첫 응답 조각까지 */
+      firstTokenMs: z.int().positive(),
+      /** 요청 하나의 전체 시간(대기열에서 기다린 시간은 빼고) */
       totalMs: z.int().positive(),
     }),
     retry: z.strictObject({

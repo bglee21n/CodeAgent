@@ -37,6 +37,8 @@ export type TaskEvent =
   | { type: "model_start"; step: number; phase: "plan" | "act" }
   | { type: "model_delta"; channel: "content" | "reasoning"; text: string }
   | { type: "model_retry"; reason: string; attempt: number; format: boolean }
+  /** 게이트웨이 대기 순번. position 0 = 대기가 끝나 처리 시작 */
+  | { type: "model_queue"; position: number; ahead: number }
   | { type: "model_done"; step: number; promptTokens?: number; completionTokens?: number; durationMs: number }
   | { type: "assistant"; text: string }
   | { type: "tool_call"; step: number; callId: string; tool: string; input: unknown; grade: Grade; action: PolicyAction; reason?: string }
