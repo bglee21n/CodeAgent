@@ -1,0 +1,13 @@
+{
+  "id": "python-average-empty",
+  "language": "python",
+  "vcs": "none",
+  "note": "빈 입력 예외",
+  "instruction": "stats.py 의 average 가 빈 목록에서 ZeroDivisionError 를 낸다. 빈 목록이면 None 을 돌려주게 고쳐라. pytest 가 통과해야 한다. 테스트 파일은 고치지 마라.",
+  "check": {
+    "command": "python -m pytest -q -p no:cacheprovider"
+  },
+  "requires": [
+    "python"
+  ]
+}

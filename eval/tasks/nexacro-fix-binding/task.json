@@ -1,0 +1,13 @@
+{
+  "id": "nexacro-fix-binding",
+  "language": "nexacro",
+  "vcs": "svn",
+  "note": "잘못된 바인딩 열 이름",
+  "instruction": "Base/EmpList.xfdl 에서 edt_name 편집 상자의 바인딩이 ds_emp 에 없는 열을 가리킨다. ds_emp 의 이름 열을 가리키도록 고쳐라. 다른 부분은 바꾸지 마라.",
+  "check": {
+    "files": {
+      "Base/EmpList.xfdl": "Base/EmpList.xfdl"
+    }
+  },
+  "requires": []
+}

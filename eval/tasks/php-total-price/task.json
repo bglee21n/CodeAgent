@@ -1,0 +1,13 @@
+{
+  "id": "php-total-price",
+  "language": "php",
+  "vcs": "none",
+  "note": "할인 계산 버그",
+  "instruction": "src/cart.php 의 total 은 (가격 × 수량) 합계에서 할인율(%)을 뺀 값을 돌려줘야 한다. 지금은 틀리다. 고쳐라. php tests/check.php 로 확인할 수 있다. tests 폴더는 고치지 마라.",
+  "check": {
+    "command": "php tests/check.php"
+  },
+  "requires": [
+    "php"
+  ]
+}

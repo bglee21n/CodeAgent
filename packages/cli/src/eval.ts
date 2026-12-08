@@ -1,0 +1,149 @@
+/**
+ * codeagent eval — 평가 과제를 일괄 실행하고 보고서를 남긴다(PRD 15.8, 1단계 계획 M8).
+ */
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  ModelError,
+  SettingsError,
+  VERSION,
+  agentDirs,
+  createProvider,
+  loadSettings,
+  newTaskId,
+  resolveModel,
+  settingsFile,
+} from "@codeagent/core";
+import { TaskError, loadTasks, renderMarkdown, runTask, summarize, type EvalReport, type TaskOutcome } from "@codeagent/eval";
+import { parseArgs } from "./args.js";
+import type { CliIo } from "./io.js";
+import { TaskRenderer } from "./render.js";
+
+export const EVAL_USAGE = [
+  "사용법: codeagent eval [옵션]",
+  "  --tasks <폴더>     과제 폴더(기본: 설치 폴더의 eval/tasks, 환경변수 CODEAGENT_EVAL_TASKS)",
+  "  --filter <글자>    id 에 이 글자가 든 과제만",
+  "  --model <id>       설정의 모델 연결",
+  "  --out <폴더>       보고서 폴더(기본: 데이터 폴더의 eval)",
+  "  --keep             과제 작업 폴더를 지우지 않는다",
+  "  --verbose          에이전트 진행을 모두 보여 준다",
+  "  --list             과제 목록만 보여 준다",
+].join("\n");
+
+const TASKS_ENV = "CODEAGENT_EVAL_TASKS";
+
+/** 이 파일에서 위로 올라가며 eval/tasks 를 찾는다(저장소·반입 패키지 모두) */
+export function defaultTasksDir(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const fromEnv = env[TASKS_ENV];
+  if (fromEnv !== undefined && fromEnv !== "") return fromEnv;
+  let dir = path.dirname(fileURLToPath(import.meta.url));
+  for (;;) {
+    const candidate = path.join(dir, "eval", "tasks");
+    if (existsSync(candidate)) return candidate;
+    const parent = path.dirname(dir);
+    if (parent === dir) return undefined;
+    dir = parent;
+  }
+}
+
+const MARK: Readonly<Record<TaskOutcome["status"], string>> = { passed: "통과", failed: "실패", skipped: "건너뜀", error: "오류" };
+
+export async function evalCommand(args: readonly string[], io: CliIo): Promise<number> {
+  const parsed = parseArgs(args, ["tasks", "filter", "model", "out"], ["keep", "verbose", "list"]);
+  if (!parsed.ok || parsed.positionals.length > 0) {
+    io.err(parsed.ok ? `알 수 없는 인자: ${parsed.positionals.join(" ")}` : parsed.error);
+    io.err(EVAL_USAGE);
+    return 2;
+  }
+  const tasksDir = parsed.values.get("tasks") ?? defaultTasksDir();
+  if (tasksDir === undefined) {
+    io.err(`과제 폴더를 찾지 못했습니다. --tasks 또는 ${TASKS_ENV} 로 알려 주세요.`);
+    return 2;
+  }
+
+  let tasks;
+  try {
+    tasks = loadTasks(path.resolve(tasksDir), parsed.values.get("filter"));
+  } catch (error) {
+    io.err(error instanceof TaskError ? error.message : String(error));
+    return 2;
+  }
+  if (tasks.length === 0) {
+    io.err("돌릴 과제가 없습니다.");
+    return 2;
+  }
+  if (parsed.flags.has("list")) {
+    for (const t of tasks) io.out(`${t.spec.id}  [${t.spec.language}, ${t.spec.vcs}]  ${t.spec.note ?? ""}`.trimEnd());
+    return 0;
+  }
+
+  let setup;
+  try {
+    const dirs = agentDirs();
+    const loaded = loadSettings(settingsFile(dirs));
+    const resolved = resolveModel(loaded.settings, parsed.values.get("model"));
+    setup = { dirs, settings: loaded.settings, resolved, provider: createProvider(resolved, loaded.settings) };
+  } catch (error) {
+    io.err(error instanceof SettingsError || error instanceof ModelError ? error.message : String(error));
+    return 2;
+  }
+
+  const runId = newTaskId();
+  const outDir = path.resolve(parsed.values.get("out") ?? path.join(setup.dirs.dataDir, "eval"));
+  const workDir = mkdtempSync(path.join(tmpdir(), "codeagent-eval-"));
+  const model = `${setup.resolved.connection.id} (${setup.resolved.connection.model})`;
+  io.out(`평가 ${runId} — 과제 ${tasks.length}개, 모델 ${model}`);
+  io.out(`  작업 폴더 ${workDir}`);
+
+  const renderer = parsed.flags.has("verbose") ? new TaskRenderer(io) : undefined;
+  const startedAt = new Date().toISOString();
+  const outcomes: TaskOutcome[] = [];
+  try {
+    for (const [i, task] of tasks.entries()) {
+      if (io.signal?.aborted === true) break;
+      io.out(`[${i + 1}/${tasks.length}] ${task.spec.id} (${task.spec.language}, ${task.spec.vcs}) …`);
+      const outcome = await runTask(task, {
+        settings: setup.settings,
+        provider: setup.provider,
+        profile: setup.resolved.profile,
+        modelLabel: model,
+        workDir,
+        configDir: setup.dirs.configDir,
+        ...(renderer === undefined ? {} : { onEvent: (_id: string, e: Parameters<TaskRenderer["render"]>[0]) => renderer.render(e) }),
+        ...(io.signal === undefined ? {} : { signal: io.signal }),
+      });
+      outcomes.push(outcome);
+      const detail =
+        outcome.status === "skipped"
+          ? (outcome.reason ?? "")
+          : `${(outcome.durationMs / 1000).toFixed(1)}초, ${outcome.steps}단계, 에이전트 ${outcome.agentStatus ?? "-"}${outcome.reason === undefined ? "" : ` — ${outcome.reason}`}`;
+      io.out(`  → ${MARK[outcome.status]} (${detail})`);
+    }
+  } finally {
+    if (!parsed.flags.has("keep")) rmSync(workDir, { recursive: true, force: true });
+  }
+
+  const report: EvalReport = {
+    format: 1,
+    runId,
+    startedAt,
+    finishedAt: new Date().toISOString(),
+    model,
+    profile: setup.resolved.connection.profile,
+    codeagentVersion: VERSION,
+    outcomes,
+  };
+  mkdirSync(outDir, { recursive: true });
+  const base = path.join(outDir, `${runId}-${setup.resolved.connection.id}`);
+  writeFileSync(`${base}.json`, `${JSON.stringify(report, null, 2)}\n`);
+  writeFileSync(`${base}.md`, renderMarkdown(report));
+  const s = summarize(outcomes);
+  io.out("");
+  io.out(
+    `성공률 ${s.successRate === undefined ? "-" : `${Math.round(s.successRate * 100)}%`} — 통과 ${s.passed}, 실패 ${s.failed}, 오류 ${s.errors}, 건너뜀 ${s.skipped}`,
+  );
+  io.out(`  보고서: ${base}.md`);
+  return io.signal?.aborted === true ? 130 : 0;
+}

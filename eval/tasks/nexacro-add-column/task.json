@@ -1,0 +1,13 @@
+{
+  "id": "nexacro-add-column",
+  "language": "nexacro",
+  "vcs": "git",
+  "note": "Dataset 열 추가",
+  "instruction": "Base/EmpList.xfdl 의 ds_emp 데이터셋에 EMAIL 열(type STRING, size 100)을 PHONE 열 바로 뒤에 추가하라. 다른 부분은 바꾸지 마라.",
+  "check": {
+    "files": {
+      "Base/EmpList.xfdl": "Base/EmpList.xfdl"
+    }
+  },
+  "requires": []
+}

@@ -6,6 +6,7 @@ export default defineConfig({
     // 테스트는 빌드 없이 소스를 본다.
     alias: {
       "@codeagent/core": fileURLToPath(new URL("./packages/core/src/index.ts", import.meta.url)),
+      "@codeagent/eval": fileURLToPath(new URL("./packages/eval/src/index.ts", import.meta.url)),
     },
   },
   test: {

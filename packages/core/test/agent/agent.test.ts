@@ -10,36 +10,12 @@ import { parseSettings } from "../../src/config/load.js";
 import { DEFAULT_SETTINGS } from "../../src/config/defaults.js";
 import type { Settings } from "../../src/config/schema.js";
 import type { ApprovalAnswer, ApprovalRequest } from "../../src/policy/gate.js";
-import type { ChatMessage, ChatRequest, ChatResponse, ModelProvider } from "../../src/model/types.js";
+import type { ChatMessage, ChatResponse, ModelProvider } from "../../src/model/types.js";
 import { tempProject, type TempProject } from "../helpers/project.js";
+import { ScriptedProvider, answer, call } from "../helpers/scripted.js";
 
 const windows = process.platform === "win32";
 
-/** 정해 둔 응답을 차례로 돌려주는 가짜 모델 */
-class ScriptedProvider implements ModelProvider {
-  readonly requests: ChatRequest[] = [];
-  constructor(private readonly script: ((request: ChatRequest, signal?: AbortSignal) => ChatResponse | Promise<ChatResponse>)[]) {}
-  chat(request: ChatRequest, options?: { signal?: AbortSignal }): Promise<ChatResponse> {
-    this.requests.push({ ...request, messages: [...request.messages] });
-    const next = this.script.shift();
-    if (next === undefined) throw new Error("가짜 모델의 대본이 끝났습니다");
-    return Promise.resolve(next(request, options?.signal));
-  }
-}
-
-const answer =
-  (content: string) =>
-  (): ChatResponse => ({ content, reasoning: "", toolCalls: [], finishReason: "stop", usage: { promptTokens: 10, completionTokens: 5 } });
-let callSeq = 0;
-const call =
-  (name: string, args: unknown) =>
-  (): ChatResponse => ({
-    content: "",
-    reasoning: "",
-    toolCalls: [{ id: `c${++callSeq}`, name, arguments: JSON.stringify(args) }],
-    finishReason: "tool_calls",
-    usage: undefined,
-  });
 
 const settings: Settings = parseSettings(
   {

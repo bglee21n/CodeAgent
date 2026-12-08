@@ -1,0 +1,13 @@
+{
+  "id": "html-form-label",
+  "language": "html",
+  "vcs": "git",
+  "note": "접근성 label",
+  "instruction": "index.html 의 이메일 입력칸에 label 이 없다. 입력칸에 id=\"email\" 을 주고 글자 \"이메일\" 인 label 을 for 로 연결하라.",
+  "check": {
+    "command": "node check.cjs"
+  },
+  "requires": [
+    "node"
+  ]
+}

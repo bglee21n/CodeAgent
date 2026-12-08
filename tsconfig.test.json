@@ -7,7 +7,8 @@
     "noEmit": true,
     "rootDir": ".",
     "paths": {
-      "@codeagent/core": ["./packages/core/src/index.ts"]
+      "@codeagent/core": ["./packages/core/src/index.ts"],
+      "@codeagent/eval": ["./packages/eval/src/index.ts"]
     }
   },
   "include": ["packages/*/src", "packages/*/test", "scripts/test", "vitest.config.ts"]

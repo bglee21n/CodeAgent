@@ -1,0 +1,14 @@
+{
+  "id": "java-maven-max",
+  "language": "java-maven",
+  "vcs": "none",
+  "note": "초깃값 0 버그(음수)",
+  "instruction": "mvn -q test 가 실패한다. MathUtil.max 의 버그를 고쳐라. 테스트 파일은 고치지 마라.",
+  "check": {
+    "command": "mvn -q test"
+  },
+  "requires": [
+    "mvn",
+    "java"
+  ]
+}

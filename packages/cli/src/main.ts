@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import { VERSION, agentDirs, projectDirs, settingsFile } from "@codeagent/core";
 import type { LineAsker } from "./approval.js";
 import { CHECKPOINT_USAGE, checkpointCommand } from "./checkpoint.js";
+import { EVAL_USAGE, evalCommand } from "./eval.js";
+import { verifyInstallCommand } from "./install.js";
 import type { CliIo } from "./io.js";
 import { MODEL_CHECK_USAGE, modelCheck } from "./model-check.js";
 import { RUN_USAGE as RUN_HELP, runCommand } from "./run.js";
@@ -18,6 +20,8 @@ const USAGE = [
   "명령:",
   "  run \"<지시>\" [옵션]           에이전트 작업 하나를 실행한다(codeagent run --help)",
   "  checkpoint list|diff|restore  체크포인트 보기·되돌리기",
+  "  eval [옵션]                평가 과제를 일괄 실행한다(codeagent eval --help)",
+  "  verify-install [폴더]      반입 패키지의 파일 해시를 확인한다",
   "  paths [--project <폴더>]   설정·데이터 위치를 보여 준다",
   "  model check [옵션]         모델 연결·도구 호출을 실제 서버로 확인한다",
   "                             --model <id> --mode native|json_text|both --reasoning <강도>",
@@ -59,6 +63,14 @@ export async function run(argv: readonly string[], io: CliIo, deps: MainDeps = {
       return 2;
     }
     return checkpointCommand(rest, io, deps.asker ?? NO_INPUT);
+  }
+  if (command === "verify-install") return verifyInstallCommand(rest, io);
+  if (command === "eval") {
+    if (rest[0] === "--help" || rest[0] === "-h") {
+      io.out(EVAL_USAGE);
+      return 0;
+    }
+    return evalCommand(rest, io);
   }
   if (command === "model") {
     if (rest[0] === "check") return modelCheck(rest.slice(1), io);

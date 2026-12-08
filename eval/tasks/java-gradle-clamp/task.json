@@ -1,0 +1,14 @@
+{
+  "id": "java-gradle-clamp",
+  "language": "java-gradle",
+  "vcs": "git",
+  "note": "경계 비교 뒤바뀜",
+  "instruction": "gradle test 가 실패한다. Range.clamp 의 버그를 고쳐라. 테스트 파일은 고치지 마라.",
+  "check": {
+    "command": "gradle test -q"
+  },
+  "requires": [
+    "gradle",
+    "java"
+  ]
+}

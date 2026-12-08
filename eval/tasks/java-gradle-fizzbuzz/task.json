@@ -1,0 +1,14 @@
+{
+  "id": "java-gradle-fizzbuzz",
+  "language": "java-gradle",
+  "vcs": "none",
+  "note": "조건 순서",
+  "instruction": "FizzBuzz.say 가 15의 배수에서 틀린 값을 낸다. 고쳐서 gradle test 가 통과하게 해라. 테스트 파일은 고치지 마라.",
+  "check": {
+    "command": "gradle test -q"
+  },
+  "requires": [
+    "gradle",
+    "java"
+  ]
+}

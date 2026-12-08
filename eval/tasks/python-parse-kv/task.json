@@ -1,0 +1,13 @@
+{
+  "id": "python-parse-kv",
+  "language": "python",
+  "vcs": "svn",
+  "note": "명세대로 파서 구현",
+  "instruction": "config.py 에 parse_kv(text) 를 구현하라. 줄마다 'key = value' 형식이고, 빈 줄과 '#' 로 시작하는 줄은 무시하며, 키와 값의 앞뒤 공백은 없앤다. 값 안의 '=' 는 그대로 둔다. dict 를 돌려준다. pytest 가 통과해야 한다. 테스트 파일은 고치지 마라.",
+  "check": {
+    "command": "python -m pytest -q -p no:cacheprovider"
+  },
+  "requires": [
+    "python"
+  ]
+}

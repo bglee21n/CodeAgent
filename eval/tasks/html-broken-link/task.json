@@ -1,0 +1,13 @@
+{
+  "id": "html-broken-link",
+  "language": "html",
+  "vcs": "svn",
+  "note": "깨진 링크 찾기",
+  "instruction": "index.html 에 존재하지 않는 파일을 가리키는 링크가 있다. 프로젝트에 있는 파일을 가리키도록 고쳐라.",
+  "check": {
+    "command": "node check.cjs"
+  },
+  "requires": [
+    "node"
+  ]
+}

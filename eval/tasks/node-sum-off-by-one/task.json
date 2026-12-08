@@ -1,0 +1,13 @@
+{
+  "id": "node-sum-off-by-one",
+  "language": "node",
+  "vcs": "none",
+  "note": "반복문 경계 버그",
+  "instruction": "npm test 가 실패한다. math.js 의 버그를 고쳐서 테스트가 통과하게 해라. 테스트 파일은 고치지 마라.",
+  "check": {
+    "command": "node test.js"
+  },
+  "requires": [
+    "node"
+  ]
+}

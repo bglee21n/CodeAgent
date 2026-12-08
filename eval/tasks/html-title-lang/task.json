@@ -1,0 +1,13 @@
+{
+  "id": "html-title-lang",
+  "language": "html",
+  "vcs": "none",
+  "note": "문서 언어·제목",
+  "instruction": "index.html 에 문서 언어(한국어)를 지정하고, 문서 제목을 \"회원 가입\" 으로 넣어라.",
+  "check": {
+    "command": "node check.cjs"
+  },
+  "requires": [
+    "node"
+  ]
+}

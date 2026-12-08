@@ -1,0 +1,13 @@
+{
+  "id": "node-date-format",
+  "language": "node",
+  "vcs": "git",
+  "note": "월 0부터 시작·자리 채움",
+  "instruction": "date.js 의 formatDate 가 날짜를 YYYY-MM-DD 로 돌려줘야 하는데 결과가 틀리다. 고쳐서 npm test 가 통과하게 해라. 테스트 파일은 고치지 마라.",
+  "check": {
+    "command": "node test.js"
+  },
+  "requires": [
+    "node"
+  ]
+}

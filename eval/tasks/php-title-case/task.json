@@ -1,0 +1,13 @@
+{
+  "id": "php-title-case",
+  "language": "php",
+  "vcs": "git",
+  "note": "낱말 단위 대문자",
+  "instruction": "src/text.php 의 title_case 는 각 낱말의 첫 글자만 대문자, 나머지는 소문자로 바꿔야 한다. 고쳐라. php tests/check.php 로 확인할 수 있다. tests 폴더는 고치지 마라.",
+  "check": {
+    "command": "php tests/check.php"
+  },
+  "requires": [
+    "php"
+  ]
+}

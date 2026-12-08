@@ -1,0 +1,13 @@
+{
+  "id": "php-sum-even",
+  "language": "php",
+  "vcs": "svn",
+  "note": "새 함수 구현",
+  "instruction": "src/numbers.php 에 sum_even(array $values): int 를 구현하라. 짝수만 더한다(음수 짝수 포함). php tests/check.php 로 확인할 수 있다. tests 폴더는 고치지 마라.",
+  "check": {
+    "command": "php tests/check.php"
+  },
+  "requires": [
+    "php"
+  ]
+}

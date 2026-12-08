@@ -1,0 +1,13 @@
+{
+  "id": "node-slugify",
+  "language": "node",
+  "vcs": "svn",
+  "note": "명세대로 새 함수 구현",
+  "instruction": "str.js 에 slugify(text) 를 구현해 내보내라. 규칙: 소문자로 바꾸고, 영문 소문자·숫자가 아닌 글자가 이어진 부분은 하이픈 하나로 바꾸고, 앞뒤 하이픈은 없앤다. npm test 가 통과해야 한다. 테스트 파일은 고치지 마라.",
+  "check": {
+    "command": "node test.js"
+  },
+  "requires": [
+    "node"
+  ]
+}

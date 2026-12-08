@@ -1,0 +1,13 @@
+{
+  "id": "nexacro-button-text",
+  "language": "nexacro",
+  "vcs": "none",
+  "note": "속성 값 하나 바꾸기",
+  "instruction": "Base/EmpList.xfdl 화면에서 btn_search 단추의 글자를 \"조회\" 에서 \"검색\" 으로 바꿔라. 다른 부분은 바꾸지 마라.",
+  "check": {
+    "files": {
+      "Base/EmpList.xfdl": "Base/EmpList.xfdl"
+    }
+  },
+  "requires": []
+}

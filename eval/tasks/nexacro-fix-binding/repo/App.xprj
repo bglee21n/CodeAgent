@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project version="2.1">
+  <EnvironmentDefinition url="environment.xml"/>
+  <AppInfos>
+    <AppInfo url="App.xadl"/>
+  </AppInfos>
+</Project>

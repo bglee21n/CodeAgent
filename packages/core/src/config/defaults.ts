@@ -151,7 +151,7 @@ export const DEFAULT_SETTINGS = {
     },
     php: {
       detect: ["composer.json"],
-      verifyCommands: ["vendor/bin/phpunit"],
+      verifyCommands: [{ run: "vendor/bin/phpunit", ifFiles: ["vendor"] }],
       protectedFiles: ["composer.json", "phpunit.xml", "phpunit.xml.dist"],
     },
     nexacro: {

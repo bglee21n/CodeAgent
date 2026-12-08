@@ -5,3 +5,4 @@ vendor/downloads/
 vendor/node/
 vendor/mingit/
 coverage/
+release/
