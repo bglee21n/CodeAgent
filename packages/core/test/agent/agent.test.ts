@@ -1,0 +1,292 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { Agent, type AgentOptions } from "../../src/agent/agent.js";
+import { compactMessages, estimateTokens } from "../../src/agent/context.js";
+import type { TaskEvent } from "../../src/agent/events.js";
+import { maskSecrets } from "../../src/agent/log.js";
+import { detectLanguages, SYSTEM_PROMPT } from "../../src/agent/prompt.js";
+import { parseSettings } from "../../src/config/load.js";
+import { DEFAULT_SETTINGS } from "../../src/config/defaults.js";
+import type { Settings } from "../../src/config/schema.js";
+import type { ApprovalAnswer, ApprovalRequest } from "../../src/policy/gate.js";
+import type { ChatMessage, ChatRequest, ChatResponse, ModelProvider } from "../../src/model/types.js";
+import { tempProject, type TempProject } from "../helpers/project.js";
+
+const windows = process.platform === "win32";
+
+/** 정해 둔 응답을 차례로 돌려주는 가짜 모델 */
+class ScriptedProvider implements ModelProvider {
+  readonly requests: ChatRequest[] = [];
+  constructor(private readonly script: ((request: ChatRequest, signal?: AbortSignal) => ChatResponse | Promise<ChatResponse>)[]) {}
+  chat(request: ChatRequest, options?: { signal?: AbortSignal }): Promise<ChatResponse> {
+    this.requests.push({ ...request, messages: [...request.messages] });
+    const next = this.script.shift();
+    if (next === undefined) throw new Error("가짜 모델의 대본이 끝났습니다");
+    return Promise.resolve(next(request, options?.signal));
+  }
+}
+
+const answer =
+  (content: string) =>
+  (): ChatResponse => ({ content, reasoning: "", toolCalls: [], finishReason: "stop", usage: { promptTokens: 10, completionTokens: 5 } });
+let callSeq = 0;
+const call =
+  (name: string, args: unknown) =>
+  (): ChatResponse => ({
+    content: "",
+    reasoning: "",
+    toolCalls: [{ id: `c${++callSeq}`, name, arguments: JSON.stringify(args) }],
+    finishReason: "tool_calls",
+    usage: undefined,
+  });
+
+const settings: Settings = parseSettings(
+  {
+    ...DEFAULT_SETTINGS,
+    languages: { test: { detect: ["marker.verify"], verifyCommands: ["Get-Item ok.txt"], protectedFiles: ["build.cfg"] } },
+  },
+  "test",
+);
+
+let home: TempProject;
+const savedHome = process.env.CODEAGENT_HOME;
+beforeAll(() => {
+  home = tempProject();
+  process.env.CODEAGENT_HOME = home.base;
+});
+afterAll(() => {
+  if (savedHome === undefined) delete process.env.CODEAGENT_HOME;
+  else process.env.CODEAGENT_HOME = savedHome;
+  home.cleanup();
+});
+
+let project: TempProject | undefined;
+afterEach(() => {
+  project?.cleanup();
+  project = undefined;
+});
+
+function agent(provider: ModelProvider, extra: Partial<AgentOptions> = {}) {
+  const events: TaskEvent[] = [];
+  const requests: ApprovalRequest[] = [];
+  const profile = settings.profiles["gemma-small"];
+  if (profile === undefined) throw new Error("프로필 없음");
+  const a = new Agent({
+    projectRoot: project?.root ?? "",
+    settings,
+    provider,
+    profile,
+    modelLabel: "fake",
+    mode: "auto",
+    approver: (request: ApprovalRequest): Promise<ApprovalAnswer> => {
+      requests.push(request);
+      return Promise.resolve({ approved: true });
+    },
+    dirs: { configDir: path.join(home.base, "config"), dataDir: path.join(home.base, "data") },
+    onEvent: (e) => events.push(e),
+    ...extra,
+  });
+  return { a, events, requests };
+}
+
+describe.runIf(windows)("에이전트 루프(가짜 모델)", () => {
+  it("계획 → 수정 → 완료 선언 → 검증 실패 → 고침 → 검증 통과", async () => {
+    project = tempProject({ "a.txt": "hello\n", "marker.verify": "" });
+    const provider = new ScriptedProvider([
+      answer("1. a.txt 를 고친다\n2. 확인한다"),
+      call("edit_file", { path: "a.txt", old_text: "hello", new_text: "hi" }),
+      answer("a.txt 를 고쳤다"),
+      call("write_file", { path: "ok.txt", content: "ok" }),
+      answer("ok.txt 도 만들었다"),
+    ]);
+    const { a, events } = agent(provider);
+    const result = await a.run("a.txt 의 hello 를 hi 로 바꿔라");
+
+    expect(result).toMatchObject({ status: "done", summary: "ok.txt 도 만들었다", changedFiles: ["a.txt", "ok.txt"] });
+    expect(readFileSync(path.join(project.root, "a.txt"), "utf8")).toBe("hi\n");
+    // 계획 호출은 도구 없이, 실행 호출은 도구와 함께
+    expect(provider.requests[0]?.tools).toBeUndefined();
+    expect(provider.requests[1]?.tools?.map((t) => t.name)).toContain("edit_file");
+    // 프리픽스: 고정 시스템 프롬프트 → 프로젝트 정보
+    expect(provider.requests[1]?.messages[0]).toEqual({ role: "system", content: SYSTEM_PROMPT });
+    expect(provider.requests[1]?.messages[1]?.content).toContain("Get-Item ok.txt");
+    // 검증 실패 로그가 다음 입력으로 들어간다
+    const afterFail = provider.requests[3]?.messages.at(-1);
+    expect(afterFail?.role).toBe("user");
+    expect(afterFail?.content).toContain("검증 명령이 실패했다");
+    const verify = events.filter((e) => e.type === "verify");
+    expect(verify.map((e) => e.type === "verify" && e.ok)).toEqual([false, true]);
+    // 체크포인트: 작업 시작 + 수정·검증 앞
+    const checkpoints = events.filter((e) => e.type === "checkpoint");
+    expect(checkpoints[0]).toMatchObject({ label: expect.stringContaining("작업 시작") });
+    expect(result.startCheckpoint).toBeDefined();
+    // 자동 모드에서 일반 수정은 report, 검증 명령은 auto
+    const actions = events.flatMap((e) => (e.type === "tool_call" ? [`${e.tool}:${e.action}`] : []));
+    expect(actions).toEqual(["edit_file:report", "run_command:auto", "write_file:report", "run_command:auto"]);
+    // 로그 파일(JSONL)에 스트림 조각은 남기지 않는다
+    const lines = readFileSync(result.logFile, "utf8").trim().split("\n");
+    expect(lines.every((l) => !l.includes('"model_delta"'))).toBe(true);
+    expect(lines.at(-1)).toContain('"task_finished"');
+  }, 60000);
+
+  it("검증 실패 뒤 고치지 않고 끝내거나 재시도를 다 쓰면 verify_failed", async () => {
+    project = tempProject({ "a.txt": "hello\n", "marker.verify": "" });
+    const giveUp = new ScriptedProvider([
+      call("edit_file", { path: "a.txt", old_text: "hello", new_text: "hi" }),
+      answer("고쳤다"),
+      answer("환경 문제라 더 할 수 없다"),
+    ]);
+    const first = await agent(giveUp, { plan: false }).a.run("고쳐라");
+    expect(first.status).toBe("verify_failed");
+    expect(first.summary).toContain("Get-Item ok.txt");
+
+    const exhausted = new ScriptedProvider([
+      call("edit_file", { path: "a.txt", old_text: "hi", new_text: "hey" }),
+      answer("고쳤다"),
+      call("edit_file", { path: "a.txt", old_text: "hey", new_text: "yo" }),
+      answer("다시 고쳤다"),
+    ]);
+    const second = await agent(exhausted, { plan: false, verifyRetries: 1 }).a.run("고쳐라");
+    expect(second.status).toBe("verify_failed");
+    expect(second.summary).toContain("2번 시도");
+  }, 60000);
+
+  it("승인 모드에서 거절하면 파일을 바꾸지 않고 이유를 모델에게 전한다", async () => {
+    project = tempProject({ "a.txt": "hello\n" });
+    const provider = new ScriptedProvider([
+      call("edit_file", { path: "a.txt", old_text: "hello", new_text: "bye" }),
+      answer("알겠다, 바꾸지 않았다"),
+    ]);
+    const { a, events, requests } = agent(provider, {
+      mode: "approve",
+      plan: false,
+      approver: (request) => {
+        requests.push(request);
+        return Promise.resolve({ approved: false, feedback: "a.txt 는 건드리지 마" });
+      },
+    });
+    const result = await a.run("a.txt 를 고쳐라");
+    expect(result.status).toBe("done");
+    expect(readFileSync(path.join(project.root, "a.txt"), "utf8")).toBe("hello\n");
+    expect(requests[0]?.preview).toContain("+bye");
+    const toolMessage = provider.requests[1]?.messages.find((m): m is Extract<ChatMessage, { role: "tool" }> => m.role === "tool");
+    expect(toolMessage?.content).toContain("a.txt 는 건드리지 마");
+    expect(events.some((e) => e.type === "tool_denied")).toBe(true);
+  }, 60000);
+
+  it("자동 모드에서도 보호 파일 수정은 승인을 묻는다", async () => {
+    project = tempProject({ "build.cfg": "x=1\n" });
+    const provider = new ScriptedProvider([call("edit_file", { path: "build.cfg", old_text: "x=1", new_text: "x=2" }), answer("끝")]);
+    const { a, requests } = agent(provider, { plan: false });
+    await a.run("설정을 바꿔라");
+    expect(requests.map((r) => r.grade)).toEqual(["write_protected"]);
+  }, 60000);
+
+  it("중지하면 cancelled 로 끝나고 되돌릴 체크포인트를 알려 준다", async () => {
+    project = tempProject({ "a.txt": "hello\n" });
+    const controller = new AbortController();
+    const provider = new ScriptedProvider([
+      (_req, signal) =>
+        new Promise<ChatResponse>((_resolve, reject) => {
+          signal?.addEventListener("abort", () => reject(new Error("aborted")));
+          controller.abort();
+        }),
+    ]);
+    const { a } = agent(provider, { plan: false });
+    const result = await a.run("오래 걸리는 일", controller.signal);
+    expect(result.status).toBe("cancelled");
+    expect(result.startCheckpoint).toBeDefined();
+  }, 60000);
+
+  it("최대 단계 수에서 멈춘다", async () => {
+    project = tempProject({ "a.txt": "hello\n" });
+    const provider = new ScriptedProvider([1, 2, 3].map(() => call("read_file", { path: "a.txt" })));
+    const { a } = agent(provider, { plan: false, maxSteps: 3 });
+    const result = await a.run("읽기만 반복");
+    expect(result).toMatchObject({ status: "max_steps", steps: 3 });
+  }, 60000);
+
+  it("모델 오류는 failed 로 끝난다", async () => {
+    project = tempProject({ "a.txt": "x" });
+    const provider = new ScriptedProvider([() => Promise.reject(new Error("서버 없음"))]);
+    const { a } = agent(provider, { plan: false });
+    const result = await a.run("무엇이든");
+    expect(result).toMatchObject({ status: "failed", summary: "서버 없음" });
+    expect(existsSync(result.logFile)).toBe(true);
+  }, 60000);
+});
+
+describe("컨텍스트 압축", () => {
+  const pinned: ChatMessage[] = [
+    { role: "system", content: "시스템" },
+    { role: "user", content: "지시" },
+  ];
+  function steps(n: number, size: number): ChatMessage[] {
+    return Array.from({ length: n }, (_, i): ChatMessage[] => [
+      { role: "assistant", content: "", toolCalls: [{ id: `t${i}`, name: "read_file", arguments: "{}" }] },
+      { role: "tool", toolCallId: `t${i}`, name: "read_file", content: `결과 ${i}\n${"x".repeat(size)}` },
+    ]).flat();
+  }
+
+  it("예산 안이면 그대로", () => {
+    const messages = [...pinned, ...steps(2, 10)];
+    expect(compactMessages(messages, 2, 100000).messages).toEqual(messages);
+  });
+
+  it("오래된 도구 출력부터 자르고, 그래도 넘으면 요약한다 — 고정 앞부분과 도구 호출 짝은 유지", () => {
+    const messages = [...pinned, ...steps(20, 2000)];
+    const result = compactMessages(messages, 2, 3000);
+    expect(result.afterTokens).toBeLessThan(result.beforeTokens);
+    expect(result.messages.slice(0, 2)).toEqual(pinned);
+    expect(result.messages[2]?.content).toContain("이전 단계 요약");
+    for (const [i, m] of result.messages.entries()) {
+      if (m.role === "tool") expect(["assistant", "tool"]).toContain(result.messages[i - 1]?.role);
+    }
+    expect(estimateTokens(result.messages)).toBe(result.afterTokens);
+  });
+});
+
+describe("도우미", () => {
+  it("maskSecrets", () => {
+    expect(maskSecrets('API_KEY=abc123 token: "xyz" Bearer eyJhbGci.x.y sk-abcdefghijklmnopqrstuvwx')).toBe(
+      'API_KEY=**** token: "****" **** ****',
+    );
+    expect(maskSecrets("password=hunter2;")).toBe("password=****;");
+    expect(maskSecrets("값 my-secret-value 끝", ["my-secret-value"])).toBe("값 **** 끝");
+  });
+
+  it("detectLanguages: 루트 파일로 언어 프로필과 검증 명령을 고른다", () => {
+    const p = tempProject({
+      "package.json": '{"scripts":{"test":"vitest run"}}',
+      "eslint.config.js": "export default [];",
+      "pom.xml": "<project/>",
+    });
+    try {
+      const found = detectLanguages(p.root, parseSettings(DEFAULT_SETTINGS, "d"));
+      expect(found.names).toEqual(["node", "java-maven"]);
+      expect(found.verifyCommands).toEqual(["npm test", "npx --no eslint .", "mvn -q test"]);
+    } finally {
+      p.cleanup();
+    }
+  });
+
+  it("detectLanguages: 조건에 맞지 않는 검증 명령은 빼낸다(설정 없는 린트·npm init 자리표시 test)", () => {
+    const placeholder = tempProject({
+      "package.json": '{"scripts":{"test":"echo \\"Error: no test specified\\" && exit 1"}}',
+    });
+    const noScripts = tempProject({ "package.json": "{}" });
+    const broken = tempProject({ "package.json": "{ 깨짐" });
+    try {
+      for (const p of [placeholder, noScripts, broken]) {
+        const found = detectLanguages(p.root, parseSettings(DEFAULT_SETTINGS, "d"));
+        expect(found.names).toEqual(["node"]);
+        expect(found.verifyCommands).toEqual([]);
+      }
+    } finally {
+      placeholder.cleanup();
+      noScripts.cleanup();
+      broken.cleanup();
+    }
+  });
+});

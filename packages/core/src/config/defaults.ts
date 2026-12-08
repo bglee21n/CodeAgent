@@ -109,7 +109,11 @@ export const DEFAULT_SETTINGS = {
   languages: {
     node: {
       detect: ["package.json"],
-      verifyCommands: ["npm test", "npx eslint ."],
+      verifyCommands: [
+        { run: "npm test", ifPackageScript: "test" },
+        // --no: 설치돼 있지 않으면 내려받지 않고 실패한다(검증 명령은 게이트를 거치지 않는다)
+        { run: "npx --no eslint .", ifFiles: ["eslint.config.*", ".eslintrc*"] },
+      ],
       protectedFiles: [
         "package.json",
         ".npmrc",
@@ -123,7 +127,7 @@ export const DEFAULT_SETTINGS = {
     },
     python: {
       detect: ["pyproject.toml", "setup.py", "requirements.txt"],
-      verifyCommands: ["pytest", "ruff check ."],
+      verifyCommands: ["pytest", { run: "ruff check .", ifFiles: ["ruff.toml", ".ruff.toml"] }],
       protectedFiles: ["pyproject.toml", "setup.py", "setup.cfg", "conftest.py", "pytest.ini", "tox.ini", "noxfile.py"],
     },
     "java-maven": {

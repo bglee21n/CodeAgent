@@ -5,7 +5,7 @@ import { classifyParsed, normalizeCommandName } from "../../src/shell/classify.j
 import { PowerShellParser } from "../../src/shell/ps-parser.js";
 import { tempProject, type TempProject } from "../helpers/project.js";
 
-const VERIFY = ["npm test", "npx eslint .", "mvn -q test", "pytest", "vendor/bin/phpunit"];
+const VERIFY = ["npm test", "npx --no eslint .", "mvn -q test", "pytest", "vendor/bin/phpunit"];
 
 let project: TempProject;
 let fs: ProjectFs;
@@ -71,7 +71,7 @@ describe.runIf(process.platform === "win32")("셸 명령 판정(PowerShell 파�
       "npm test",
       "npm.cmd test",
       "NPM test",
-      "npx eslint .",
+      "npx --no eslint .",
       "mvn -q test",
       "pytest",
       "pytest tests/test_a.py",
@@ -167,6 +167,7 @@ describe.runIf(process.platform === "win32")("셸 명령 판정(PowerShell 파�
       ["npm i", "network"],
       ["pip install requests", "network"],
       ["npx some-package", "network"],
+      ["npx eslint .", "network"],
     ] as const)("%s → %s", async (command, expected) => {
       expect((await grade(command)).grade).toBe(expected);
     });

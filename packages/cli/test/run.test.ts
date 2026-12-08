@@ -1,0 +1,114 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { delta, sse, startFakeServer, type FakeServer } from "../../core/test/helpers/fake-server.js";
+import type { LineAsker } from "../src/approval.js";
+import { run } from "../src/main.js";
+
+let home: string;
+let project: string;
+let saved: string | undefined;
+let server: FakeServer | undefined;
+
+beforeEach(() => {
+  home = mkdtempSync(path.join(tmpdir(), "codeagent-run-"));
+  project = path.join(home, "project");
+  mkdirSync(project);
+  writeFileSync(path.join(project, "a.txt"), "hello\n");
+  saved = process.env["CODEAGENT_HOME"];
+  process.env["CODEAGENT_HOME"] = home;
+});
+
+afterEach(async () => {
+  await server?.close();
+  server = undefined;
+  if (saved === undefined) delete process.env["CODEAGENT_HOME"];
+  else process.env["CODEAGENT_HOME"] = saved;
+  rmSync(home, { recursive: true, force: true });
+});
+
+function writeSettings(baseUrl: string): void {
+  mkdirSync(path.join(home, "config"), { recursive: true });
+  writeFileSync(
+    path.join(home, "config", "settings.json"),
+    JSON.stringify({
+      models: [{ id: "local-gemma", baseUrl, model: "fake", profile: "gemma-small", external: false }],
+      retry: { attempts: 1, baseDelayMs: 0, maxDelayMs: 0 },
+    }),
+  );
+}
+
+async function cli(args: string[], answers: string[] = []): Promise<{ code: number; out: string }> {
+  const out: string[] = [];
+  const asker: LineAsker = { question: () => Promise.resolve(answers.shift() ?? "") };
+  const code = await run(args, { out: (l) => out.push(l), err: (l) => out.push(l) }, { asker });
+  return { code, out: out.join("\n") };
+}
+
+describe.runIf(process.platform === "win32")("codeagent run · checkpoint", () => {
+  it("작업을 끝까지 돌리고, 체크포인트로 되돌린다", async () => {
+    server = await startFakeServer(
+      sse(delta({ content: "1. a.txt 를 고친다" }, "stop")),
+      sse(
+        delta(
+          { tool_calls: [{ index: 0, id: "c1", function: { name: "edit_file", arguments: '{"path":"a.txt","old_text":"hello","new_text":"hi"}' } }] },
+          "tool_calls",
+        ),
+      ),
+      sse(delta({ content: "a.txt 를 고쳤습니다." }, "stop")),
+    );
+    writeSettings(server.url);
+
+    const result = await cli(["run", "a.txt 의 hello 를 hi 로", "--project", project, "--mode", "auto"]);
+    expect(result.out).toContain("계획:");
+    expect(result.out).toContain("▶ edit_file a.txt  [write → report]");
+    expect(result.out).toContain("+hi");
+    expect(result.out).toContain("완료 — 2단계");
+    expect(result.code).toBe(0);
+    expect(readFileSync(path.join(project, "a.txt"), "utf8")).toBe("hi\n");
+
+    const list = await cli(["checkpoint", "list", "--project", project]);
+    const lines = list.out.split("\n");
+    const start = lines.find((l) => l.includes("작업 시작"));
+    expect(start).toBeDefined();
+    const id = start?.split(/\s+/)[0] ?? "";
+
+    const diff = await cli(["checkpoint", "diff", id, "--project", project]);
+    expect(diff.out).toContain("+hi");
+
+    const declined = await cli(["checkpoint", "restore", id, "--project", project], ["n"]);
+    expect(declined.code).toBe(1);
+    expect(readFileSync(path.join(project, "a.txt"), "utf8")).toBe("hi\n");
+
+    const restored = await cli(["checkpoint", "restore", id, "--project", project, "--yes"]);
+    expect(restored.code).toBe(0);
+    expect(restored.out).toContain("되돌렸습니다");
+    expect(readFileSync(path.join(project, "a.txt"), "utf8")).toBe("hello\n");
+  }, 60000);
+
+  it("승인 모드에서 터미널로 묻고, 거절하면 바꾸지 않는다", async () => {
+    server = await startFakeServer(
+      sse(
+        delta(
+          { tool_calls: [{ index: 0, id: "c1", function: { name: "edit_file", arguments: '{"path":"a.txt","old_text":"hello","new_text":"hi"}' } }] },
+          "tool_calls",
+        ),
+      ),
+      sse(delta({ content: "바꾸지 않았습니다." }, "stop")),
+    );
+    writeSettings(server.url);
+    const result = await cli(["run", "고쳐라", "--project", project, "--mode", "approve", "--no-plan"], ["싫어"]);
+    expect(result.out).toContain("[승인 요청 a1] edit_file — 파일 수정");
+    expect(result.out).toContain("→ a1: 거절 (싫어)");
+    expect(readFileSync(path.join(project, "a.txt"), "utf8")).toBe("hello\n");
+  }, 60000);
+
+  it("잘못된 사용은 종료 코드 2", async () => {
+    expect((await cli(["run"])).code).toBe(2);
+    expect((await cli(["run", "x", "--mode", "yolo"])).code).toBe(2);
+    expect((await cli(["run", "x", "--project", path.join(home, "없음")])).code).toBe(2);
+    expect((await cli(["checkpoint"])).code).toBe(2);
+    expect((await cli(["run", "--help"])).out).toContain("--no-verify");
+  });
+});

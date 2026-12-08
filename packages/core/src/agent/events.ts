@@ -1,0 +1,49 @@
+import type { Grade } from "../policy/grades.js";
+import type { PolicyEvent } from "../policy/gate.js";
+import type { Mode, PolicyAction } from "../policy/table.js";
+
+/**
+ * 작업 이벤트(PRD 15.1 task/event). CLI 는 이것을 터미널에 그리고, 3단계 확장은 JSON-RPC 로 받는다.
+ * 같은 이벤트를 작업 로그(JSONL)에 남긴다.
+ */
+/** verify_failed: 모델은 끝났다고 답했지만 검증 명령이 실패한 채로 끝남 */
+export type TaskStatus = "done" | "verify_failed" | "max_steps" | "cancelled" | "failed";
+
+export type TaskEvent =
+  | {
+      type: "task_started";
+      taskId: string;
+      goal: string;
+      project: string;
+      mode: Mode;
+      model: string;
+      vcs: string;
+      languages: string[];
+      verifyCommands: string[];
+    }
+  | { type: "notice"; message: string }
+  | { type: "checkpoint"; id: string; label: string; created: boolean; durationMs: number; skippedLarge: number }
+  | { type: "plan"; text: string }
+  | { type: "model_start"; step: number; phase: "plan" | "act" }
+  | { type: "model_delta"; channel: "content" | "reasoning"; text: string }
+  | { type: "model_retry"; reason: string; attempt: number; format: boolean }
+  | { type: "model_done"; step: number; promptTokens?: number; completionTokens?: number; durationMs: number }
+  | { type: "assistant"; text: string }
+  | { type: "tool_call"; step: number; callId: string; tool: string; input: unknown; grade: Grade; action: PolicyAction; reason?: string }
+  | { type: "tool_output"; callId: string; text: string }
+  | { type: "tool_result"; callId: string; tool: string; ok: boolean; output: string; diff?: string; changedFiles?: string[] }
+  | { type: "tool_denied"; callId: string; tool: string; by: "user" | "cancel"; feedback?: string }
+  | { type: "verify"; command: string; ok: boolean; output: string; attempt: number }
+  | { type: "context_compacted"; beforeTokens: number; afterTokens: number; removedMessages: number }
+  | { type: "policy"; event: PolicyEvent }
+  | {
+      type: "task_finished";
+      status: TaskStatus;
+      summary: string;
+      steps: number;
+      /** 작업 시작 체크포인트(되돌리기 기준) */
+      startCheckpoint?: string;
+      /** 마지막 체크포인트 */
+      lastCheckpoint?: string;
+      changedFiles: string[];
+    };

@@ -1,10 +1,14 @@
 #!/usr/bin/env node
 import { realpathSync } from "node:fs";
 import path from "node:path";
+import { createInterface, type Interface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { VERSION, agentDirs, projectDirs, settingsFile } from "@codeagent/core";
+import type { LineAsker } from "./approval.js";
+import { CHECKPOINT_USAGE, checkpointCommand } from "./checkpoint.js";
 import type { CliIo } from "./io.js";
 import { MODEL_CHECK_USAGE, modelCheck } from "./model-check.js";
+import { RUN_USAGE as RUN_HELP, runCommand } from "./run.js";
 
 export type { CliIo } from "./io.js";
 
@@ -12,6 +16,8 @@ const USAGE = [
   "사용법: codeagent <명령> [옵션]",
   "",
   "명령:",
+  "  run \"<지시>\" [옵션]           에이전트 작업 하나를 실행한다(codeagent run --help)",
+  "  checkpoint list|diff|restore  체크포인트 보기·되돌리기",
   "  paths [--project <폴더>]   설정·데이터 위치를 보여 준다",
   "  model check [옵션]         모델 연결·도구 호출을 실제 서버로 확인한다",
   "                             --model <id> --mode native|json_text|both --reasoning <강도>",
@@ -22,7 +28,14 @@ const USAGE = [
 ];
 
 /** 종료 코드를 돌려준다. 0 성공, 1 확인 실패, 2 잘못된 사용. */
-export async function run(argv: readonly string[], io: CliIo): Promise<number> {
+export interface MainDeps {
+  /** 승인·확인 질문을 받는 곳(기본: 표준 입력) */
+  asker?: LineAsker;
+}
+
+const NO_INPUT: LineAsker = { question: () => Promise.resolve("") };
+
+export async function run(argv: readonly string[], io: CliIo, deps: MainDeps = {}): Promise<number> {
   const [command, ...rest] = argv;
   if (command === "-v" || command === "--version") {
     io.out(`codeagent ${VERSION}`);
@@ -33,6 +46,20 @@ export async function run(argv: readonly string[], io: CliIo): Promise<number> {
     return 0;
   }
   if (command === "paths") return paths(rest, io);
+  if (command === "run") {
+    if (rest[0] === "--help" || rest[0] === "-h") {
+      io.out(RUN_HELP);
+      return 0;
+    }
+    return runCommand(rest, io, { asker: deps.asker ?? NO_INPUT });
+  }
+  if (command === "checkpoint") {
+    if (rest.length === 0) {
+      io.err(CHECKPOINT_USAGE);
+      return 2;
+    }
+    return checkpointCommand(rest, io, deps.asker ?? NO_INPUT);
+  }
   if (command === "model") {
     if (rest[0] === "check") return modelCheck(rest.slice(1), io);
     io.err(MODEL_CHECK_USAGE);
@@ -76,12 +103,66 @@ function isEntryPoint(): boolean {
   }
 }
 
+/** 처음 물을 때 표준 입력을 연다(묻지 않는 명령은 입력을 붙잡지 않는다) */
+function stdinAsker(): { asker: LineAsker; close: () => void } {
+  let rl: Interface | undefined;
+  let closed = false;
+  return {
+    asker: {
+      question: (query, options) => {
+        // 입력이 끝났으면(파이프·비대화형) 빈 답 = 거절
+        if (closed) return Promise.resolve("");
+        if (rl === undefined) {
+          rl = createInterface({ input: process.stdin, output: process.stdout });
+          rl.on("close", () => {
+            closed = true;
+          });
+        }
+        const current = rl;
+        return new Promise<string>((resolve, reject) => {
+          const onClose = (): void => {
+            process.stdout.write("\n(입력 없음 — 거절)\n");
+            resolve("");
+          };
+          current.once("close", onClose);
+          current.question(query, options).then(
+            (answer) => {
+              current.off("close", onClose);
+              resolve(answer);
+            },
+            (error: unknown) => {
+              current.off("close", onClose);
+              if (closed) resolve("");
+              else reject(error instanceof Error ? error : new Error(String(error)));
+            },
+          );
+        });
+      },
+    },
+    close: () => rl?.close(),
+  };
+}
+
 if (isEntryPoint()) {
   const controller = new AbortController();
-  process.once("SIGINT", () => controller.abort());
-  process.exitCode = await run(process.argv.slice(2), {
-    out: (line) => process.stdout.write(`${line}\n`),
-    err: (line) => process.stderr.write(`${line}\n`),
-    signal: controller.signal,
+  // 첫 Ctrl+C 는 작업 중지, 두 번째는 바로 끝낸다
+  process.on("SIGINT", () => {
+    if (controller.signal.aborted) process.exit(130);
+    process.stderr.write("\n중지합니다… (한 번 더 누르면 바로 끝냅니다)\n");
+    controller.abort();
   });
+  const input = stdinAsker();
+  try {
+    process.exitCode = await run(
+      process.argv.slice(2),
+      {
+        out: (line) => process.stdout.write(`${line}\n`),
+        err: (line) => process.stderr.write(`${line}\n`),
+        signal: controller.signal,
+      },
+      { asker: input.asker },
+    );
+  } finally {
+    input.close();
+  }
 }

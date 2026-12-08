@@ -73,3 +73,8 @@ export * from "./vcs/git.js";
 export * from "./vcs/svn.js";
 export * from "./vcs/open.js";
 export * from "./tools/vcs-tools.js";
+export * from "./agent/events.js";
+export * from "./agent/log.js";
+export * from "./agent/context.js";
+export * from "./agent/prompt.js";
+export * from "./agent/agent.js";

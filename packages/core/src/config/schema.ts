@@ -52,11 +52,24 @@ export const ModelConnectionSchema = z.strictObject({
 });
 export type ModelConnection = z.infer<typeof ModelConnectionSchema>;
 
+/** 검증 명령 하나. 조건이 있으면 프로젝트 루트가 맞을 때만 돈다(설정 파일이 없는 도구를 돌리지 않게). */
+export const VerifyCommandSchema = z.union([
+  z.string().min(1),
+  z.strictObject({
+    run: z.string().min(1),
+    /** 루트에 이 글롭에 맞는 파일이 하나라도 있을 때만 */
+    ifFiles: z.array(z.string().min(1)).min(1).optional(),
+    /** package.json 의 scripts 에 이 이름이 있고 npm init 기본값이 아닐 때만 */
+    ifPackageScript: z.string().min(1).optional(),
+  }),
+]);
+export type VerifyCommand = z.infer<typeof VerifyCommandSchema>;
+
 export const LanguageProfileSchema = z.strictObject({
   /** 이 언어로 판정하는 파일 이름(글롭) */
   detect: z.array(z.string().min(1)).min(1),
   /** 검증 명령(테스트·빌드·린트, PRD 7.4) */
-  verifyCommands: z.array(z.string().min(1)),
+  verifyCommands: z.array(VerifyCommandSchema),
   /** 보호 파일(두 모드 모두 승인, PRD 7.4) */
   protectedFiles: z.array(z.string().min(1)),
 });
