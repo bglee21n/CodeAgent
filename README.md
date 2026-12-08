@@ -5,10 +5,12 @@
 ## 구조
 
 ```
-packages/core   에이전트 코어(경로 규칙부터 시작, M1~M7 에서 채운다)
-packages/cli    명령줄 진입점(codeagent)
-packages/eval   평가 하네스(M8)
-scripts/        vendor.mjs — 반입 패키지용 node.exe·MinGit 받기·확인
+packages/core   에이전트 코어(설정·모델·파일·셸·정책·체크포인트·형상 관리·에이전트 루프)
+packages/cli    명령줄 진입점(codeagent run·checkpoint·eval·model check·verify-install)
+packages/eval   평가 하네스(과제 읽기·실행·채점·보고서)
+eval/tasks      평가 과제(언어 7종 × 3). eval/baselines 는 기준선 보고서
+docs/package    반입 패키지에 넣는 README·반입 후 점검 목록
+scripts/        vendor.mjs — node.exe·MinGit 받기·확인 / package.mjs — 반입 패키지 만들기
 vendor/         vendor.lock.json(버전·SHA-256 고정). 받은 파일은 저장소에 넣지 않는다.
 ```
 
@@ -22,6 +24,9 @@ npm run cli -- paths --project <폴더>
 npm run cli -- model check     # 모델 연결·도구 호출(native·json_text)을 실제 서버로 확인(반입 후 점검에도 쓴다)
 npm run vendor:fetch   # node.exe·MinGit 받기(SHA-256 확인 후 vendor/ 에 풀기, Windows 전용)
 npm run vendor:verify  # 풀린 실행 파일이 고정 버전인지 확인
+npm run cli -- run "<지시>" --project <폴더> [--mode auto]   # 에이전트 작업 하나
+npm run cli -- eval [--filter <글자>]                         # 평가 과제 일괄 실행(보고서는 데이터 폴더의 eval\)
+npm run package        # 반입 패키지 release\codeagent-<버전>-win-x64.zip (커밋한 상태에서, vendor:fetch 먼저)
 ```
 
 ## 모델 설정

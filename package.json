@@ -21,7 +21,8 @@
     "check": "npm run lint && npm run typecheck && npm run build && npm test",
     "cli": "node packages/cli/dist/main.js",
     "vendor:fetch": "node scripts/vendor.mjs fetch",
-    "vendor:verify": "node scripts/vendor.mjs verify"
+    "vendor:verify": "node scripts/vendor.mjs verify",
+    "package": "node scripts/package.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
