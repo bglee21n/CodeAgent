@@ -8,7 +8,8 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { parseArgs } from "node:util";
+import { performance } from "node:perf_hooks";
+import { parseArgs, TextDecoder } from "node:util";
 import { pathToFileURL, fileURLToPath } from "node:url";
 
 const { values } = parseArgs({
