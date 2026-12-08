@@ -125,3 +125,14 @@ describe("write_file", () => {
     expect(readFileSync(p.file("a.ts"), "utf8")).toBe("old");
   });
 });
+
+describe("preview", () => {
+  it("diff 를 돌려주고 파일은 바꾸지 않는다", async () => {
+    const p = setup({ "a.ts": "const a = 1;\n" });
+    const diff = await editFileTool.preview?.({ path: "a.ts", old_text: "1", new_text: "2" }, p.ctx());
+    expect(diff).toContain("+const a = 2;");
+    expect(readFileSync(p.file("a.ts"), "utf8")).toBe("const a = 1;\n");
+    expect(await writeFileTool.preview?.({ path: "b.ts", content: "x" }, p.ctx())).toContain("+x");
+    expect(await editFileTool.preview?.({ path: "a.ts", old_text: "zzz", new_text: "2" }, p.ctx())).toBeUndefined();
+  });
+});

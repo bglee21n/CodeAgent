@@ -32,6 +32,8 @@ export interface ToolResult {
  */
 export interface AgentTool<I = unknown> extends ToolSpec<I> {
   classify(input: I, ctx: ToolContext): Classification | Promise<Classification>;
+  /** 승인 화면에 보여 줄 미리보기(파일 도구는 diff). 파일을 바꾸지 않는다. */
+  preview?(input: I, ctx: ToolContext): Promise<string | undefined>;
   run(input: I, ctx: ToolContext): Promise<ToolResult>;
 }
 

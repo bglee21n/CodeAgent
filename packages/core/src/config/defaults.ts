@@ -94,6 +94,10 @@ export const DEFAULT_SETTINGS = {
     ],
     envSet: { GIT_PAGER: "cat", PAGER: "cat", GIT_TERMINAL_PROMPT: "0", NO_COLOR: "1" },
   },
+  policy: {
+    defaultMode: "approve",
+    protectedFiles: ["AGENTS.md", ".vscode/**", ".gitattributes", ".gitmodules"],
+  },
   languages: {
     node: {
       detect: ["package.json"],

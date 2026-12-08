@@ -96,6 +96,14 @@ export const ShellSettingsSchema = z.strictObject({
 });
 export type ShellSettings = z.infer<typeof ShellSettingsSchema>;
 
+export const PolicySettingsSchema = z.strictObject({
+  /** 시작 모드(PRD 7.4) */
+  defaultMode: z.enum(["approve", "auto"]),
+  /** 언어 프로필과 별도로 늘 지키는 보호 파일(protected.ts 의 패턴 규칙) */
+  protectedFiles: z.array(z.string().min(1)),
+});
+export type PolicySettings = z.infer<typeof PolicySettingsSchema>;
+
 export const SettingsSchema = z
   .strictObject({
     version: z.literal(1),
@@ -118,6 +126,7 @@ export const SettingsSchema = z
     languages: z.record(z.string(), LanguageProfileSchema),
     files: FilesSettingsSchema,
     shell: ShellSettingsSchema,
+    policy: PolicySettingsSchema,
   })
   .superRefine((s, ctx) => {
     const ids = new Set<string>();

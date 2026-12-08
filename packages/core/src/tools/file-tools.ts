@@ -205,35 +205,57 @@ function editTarget(input: { path: string }, ctx: ToolContext): Classification {
   }
 }
 
+/** 쓰기 전 준비: 검사·새 바이트·diff. 승인 미리보기와 실행이 같은 결과를 쓴다. */
+type Prepared =
+  | { ok: false; result: ToolResult }
+  | { ok: true; file: ResolvedPath; bytes: Buffer; diff: string; summary: string };
+
+const failed = (result: ToolResult): Prepared => ({ ok: false, result });
+
+function prepareEdit(input: z.infer<typeof EditInput>, ctx: ToolContext): Prepared {
+  let file: ResolvedPath;
+  try {
+    file = ctx.fs.resolve(input.path, "write");
+  } catch (error) {
+    return failed(pathError(error));
+  }
+  if (!existsSync(file.abs)) return failed(fail(`파일이 없습니다: ${file.rel}. 새 파일은 write_file 로 만드세요.`));
+  const decoded = readDecoded(file, ctx);
+  if (isResult(decoded)) return failed(decoded);
+  if (decoded.encoding === "unknown") return failed(fail(`인코딩을 판정할 수 없어 수정하지 않습니다: ${file.rel}`));
+  const edited = applyEdit(decoded.text, input.old_text.replace(/\r\n/g, "\n"), input.new_text.replace(/\r\n/g, "\n"));
+  if (!edited.ok) return failed(fail(`${file.rel}: ${edited.error}`));
+  if (decoded.encoding === "cp949") {
+    const bad = unencodableInCp949(input.new_text);
+    if (bad !== undefined) return failed(fail(`${file.rel} 은(는) CP949 파일이라 '${bad}' 글자를 쓸 수 없습니다.`));
+  }
+  return {
+    ok: true,
+    file,
+    bytes: encodeText(edited.text, decoded.encoding, decoded.eol),
+    diff: diffOf(file.rel, decoded.text, edited.text),
+    summary: `수정함: ${file.rel} (${edited.line}번째 줄 부근)`,
+  };
+}
+
 export const editFileTool: AgentTool<z.infer<typeof EditInput>> = {
   name: "edit_file",
   description: "파일의 일부를 바꾼다. old_text 가 파일에 정확히 한 번 나와야 한다. 원래 인코딩·줄바꿈을 유지한다.",
   input: EditInput,
   classify: editTarget,
+  preview(input, ctx) {
+    const prepared = prepareEdit(input, ctx);
+    return Promise.resolve(prepared.ok ? prepared.diff : undefined);
+  },
   async run(input, ctx) {
-    let file: ResolvedPath;
-    try {
-      file = ctx.fs.resolve(input.path, "write");
-    } catch (error) {
-      return pathError(error);
-    }
-    if (!existsSync(file.abs)) return fail(`파일이 없습니다: ${file.rel}. 새 파일은 write_file 로 만드세요.`);
-    const decoded = readDecoded(file, ctx);
-    if (isResult(decoded)) return decoded;
-    if (decoded.encoding === "unknown") return fail(`인코딩을 판정할 수 없어 수정하지 않습니다: ${file.rel}`);
-    const edited = applyEdit(decoded.text, input.old_text.replace(/\r\n/g, "\n"), input.new_text.replace(/\r\n/g, "\n"));
-    if (!edited.ok) return fail(`${file.rel}: ${edited.error}`);
-    if (decoded.encoding === "cp949") {
-      const bad = unencodableInCp949(input.new_text);
-      if (bad !== undefined) return fail(`${file.rel} 은(는) CP949 파일이라 '${bad}' 글자를 쓸 수 없습니다.`);
-    }
-    writeFileSync(file.abs, encodeText(edited.text, decoded.encoding, decoded.eol));
-    const diff = diffOf(file.rel, decoded.text, edited.text);
+    const prepared = prepareEdit(input, ctx);
+    if (!prepared.ok) return prepared.result;
+    writeFileSync(prepared.file.abs, prepared.bytes);
     return {
       ok: true,
-      output: `수정함: ${file.rel} (${edited.line}번째 줄 부근)\n${clip(diff, MAX_DIFF_CHARS)}`,
-      diff,
-      changedFiles: [file.rel],
+      output: `${prepared.summary}\n${clip(prepared.diff, MAX_DIFF_CHARS)}`,
+      diff: prepared.diff,
+      changedFiles: [prepared.file.rel],
     };
   },
 };
@@ -245,29 +267,44 @@ const WriteInput = z.strictObject({
   content: z.string().describe("파일 전체 내용"),
 });
 
+function prepareWrite(input: z.infer<typeof WriteInput>, ctx: ToolContext): Prepared {
+  let file: ResolvedPath;
+  try {
+    file = ctx.fs.resolve(input.path, "write");
+  } catch (error) {
+    return failed(pathError(error));
+  }
+  if (existsSync(file.abs)) return failed(fail(`이미 있는 파일입니다: ${file.rel}. edit_file 로 고치세요.`));
+  const { newFileEncoding, newFileEol } = ctx.settings.files;
+  const text = input.content.replace(/\r\n/g, "\n");
+  if (newFileEncoding === "cp949") {
+    const bad = unencodableInCp949(text);
+    if (bad !== undefined) return failed(fail(`새 파일 인코딩이 CP949 라 '${bad}' 글자를 쓸 수 없습니다.`));
+  }
+  return {
+    ok: true,
+    file,
+    bytes: encodeText(text, newFileEncoding, newFileEol),
+    diff: diffOf(file.rel, "", text),
+    summary: `만듦: ${file.rel} (${text.split("\n").length}줄)`,
+  };
+}
+
 export const writeFileTool: AgentTool<z.infer<typeof WriteInput>> = {
   name: "write_file",
   description: "새 파일을 만든다. 이미 있는 파일은 덮어쓰지 않는다(edit_file 을 쓴다).",
   input: WriteInput,
   classify: editTarget,
+  preview(input, ctx) {
+    const prepared = prepareWrite(input, ctx);
+    return Promise.resolve(prepared.ok ? prepared.diff : undefined);
+  },
   async run(input, ctx) {
-    let file: ResolvedPath;
-    try {
-      file = ctx.fs.resolve(input.path, "write");
-    } catch (error) {
-      return pathError(error);
-    }
-    if (existsSync(file.abs)) return fail(`이미 있는 파일입니다: ${file.rel}. edit_file 로 고치세요.`);
-    const { newFileEncoding, newFileEol } = ctx.settings.files;
-    const text = input.content.replace(/\r\n/g, "\n");
-    if (newFileEncoding === "cp949") {
-      const bad = unencodableInCp949(text);
-      if (bad !== undefined) return fail(`새 파일 인코딩이 CP949 라 '${bad}' 글자를 쓸 수 없습니다.`);
-    }
-    mkdirSync(path.dirname(file.abs), { recursive: true });
-    writeFileSync(file.abs, encodeText(text, newFileEncoding, newFileEol), { flag: "wx" });
-    const diff = diffOf(file.rel, "", text);
-    return { ok: true, output: `만듦: ${file.rel} (${text.split("\n").length}줄)`, diff, changedFiles: [file.rel] };
+    const prepared = prepareWrite(input, ctx);
+    if (!prepared.ok) return prepared.result;
+    mkdirSync(path.dirname(prepared.file.abs), { recursive: true });
+    writeFileSync(prepared.file.abs, prepared.bytes, { flag: "wx" });
+    return { ok: true, output: prepared.summary, diff: prepared.diff, changedFiles: [prepared.file.rel] };
   },
 };
 
