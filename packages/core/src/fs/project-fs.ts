@@ -141,6 +141,17 @@ export class ProjectFs {
   }
 
   /** 검색에서 뺄 경로인지(.agentignore, 검색 제외 목록, .gitignore, 금지 이름 폴더) */
+  /**
+   * 검색 제외를 더한다(형상 관리의 svn:ignore·global-ignores 결과 등). 경로는 프로젝트 기준이고,
+   * "/" 로 끝나면 폴더다. 글자 그대로 맞추도록 gitignore 특수 문자를 이스케이프한다.
+   */
+  addSearchExclude(paths: readonly string[]): void {
+    const patterns = paths
+      .filter((p) => p !== "" && p !== ".")
+      .map((p) => `/${p.replace(/[\\*?[\]!#]/g, (c) => `\\${c}`)}`);
+    if (patterns.length > 0) this.searchIgnore.add(patterns);
+  }
+
   isSearchExcluded(rel: string, isDirectory: boolean): boolean {
     const name = rel.split("/").pop() ?? rel;
     if (isDirectory && this.forbidden.has(this.fold(name))) return true;

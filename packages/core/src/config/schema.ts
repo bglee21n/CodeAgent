@@ -112,6 +112,15 @@ export const CheckpointSettingsSchema = z.strictObject({
 });
 export type CheckpointSettings = z.infer<typeof CheckpointSettingsSchema>;
 
+export const VcsSettingsSchema = z.strictObject({
+  /** svn 실행 파일. 없으면 VS Code svn-scm 의 svn.path → PATH */
+  svnPath: z.string().min(1).optional(),
+  /** 작업 사본 잠금(E155004) 재시도 */
+  lockRetries: z.int().min(0).max(10),
+  lockRetryDelayMs: z.int().min(0),
+});
+export type VcsSettings = z.infer<typeof VcsSettingsSchema>;
+
 export const SettingsSchema = z
   .strictObject({
     version: z.literal(1),
@@ -136,6 +145,7 @@ export const SettingsSchema = z
     shell: ShellSettingsSchema,
     policy: PolicySettingsSchema,
     checkpoint: CheckpointSettingsSchema,
+    vcs: VcsSettingsSchema,
   })
   .superRefine((s, ctx) => {
     const ids = new Set<string>();

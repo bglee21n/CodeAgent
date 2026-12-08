@@ -102,6 +102,10 @@ export const DEFAULT_SETTINGS = {
     enabled: true,
     maxFileBytes: 10485760,
   },
+  vcs: {
+    lockRetries: 3,
+    lockRetryDelayMs: 500,
+  },
   languages: {
     node: {
       detect: ["package.json"],

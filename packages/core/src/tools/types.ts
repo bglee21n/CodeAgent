@@ -3,6 +3,7 @@ import type { ProjectFs } from "../fs/project-fs.js";
 import type { ToolSpec } from "../model/tools.js";
 import type { Classification } from "../policy/grades.js";
 import type { CommandParser } from "../shell/ps-parser.js";
+import type { VcsAdapter } from "../vcs/types.js";
 
 export interface ToolContext {
   fs: ProjectFs;
@@ -12,6 +13,8 @@ export interface ToolContext {
   verifyCommands?: readonly string[];
   /** 셸 명령 파서. 없으면 설정의 PowerShell 로 만든다 */
   commandParser?: CommandParser;
+  /** 형상 관리 작업 사본(없으면 형상 관리 도구가 꺼진다) */
+  vcs?: VcsAdapter;
   /** 셸 명령의 실시간 출력 */
   onOutput?: (text: string) => void;
 }
