@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
+    "pretest": "node tools/gen.js",
     "test": "node test.js"
   }
 }
