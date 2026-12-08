@@ -1,0 +1,13 @@
+{
+  "name": "@codeagent/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "codeagent": "./dist/main.js"
+  },
+  "dependencies": {
+    "@codeagent/core": "0.1.0",
+    "zod": "^4.6.7"
+  }
+}

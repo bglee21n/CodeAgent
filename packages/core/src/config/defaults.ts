@@ -1,0 +1,114 @@
+/**
+ * 설정 파일이 없거나 일부만 있을 때 쓰는 기본값. 코드에 값을 흩지 않고 여기 한곳에 둔다.
+ * 사용자 설정 파일이 같은 키를 주면 그 값이 이긴다(load.ts 의 mergeSettings).
+ */
+export const DEFAULT_SETTINGS = {
+  version: 1,
+  defaultModel: "local-gemma",
+  models: [
+    {
+      id: "local-gemma",
+      label: "개발 PC 로컬 Ollama",
+      baseUrl: "http://localhost:11434/v1",
+      model: "gemma4:e4b",
+      profile: "gemma-small",
+      external: false,
+    },
+  ],
+  profiles: {
+    "gemma-small": {
+      description: "작은 개발용 모델: 단계를 잘게, 형식을 엄격히(PRD 5장)",
+      contextBudget: 32768,
+      maxSteps: 30,
+      toolCallMode: "native",
+      toolCallRetries: 2,
+      // Ollama OpenAI 호환 API 의 reasoning_effort (2026-12-08 gemma4:e4b 로 확인: none 이면 추론 없음)
+      reasoning: {
+        default: "off",
+        levels: {
+          off: { reasoning_effort: "none" },
+          low: { reasoning_effort: "low" },
+          medium: { reasoning_effort: "medium" },
+          high: { reasoning_effort: "high" },
+        },
+      },
+      keepReasoning: false,
+      params: { temperature: 0.2 },
+    },
+    "qwen-large": {
+      description: "최종 로컬 모델(qwen4-35b-a3b-fp8). 파라미터 이름은 반입 후 점검에서 확인한다.",
+      contextBudget: 131072,
+      maxSteps: 60,
+      toolCallMode: "native",
+      toolCallRetries: 1,
+      reasoning: {
+        default: "medium",
+        levels: {
+          off: { reasoning_effort: "none" },
+          low: { reasoning_effort: "low" },
+          medium: { reasoning_effort: "medium" },
+          high: { reasoning_effort: "high" },
+        },
+      },
+      keepReasoning: false,
+      params: {},
+    },
+  },
+  timeouts: { connectMs: 120_000, idleMs: 60_000, totalMs: 600_000 },
+  retry: { attempts: 3, baseDelayMs: 1_000, maxDelayMs: 8_000 },
+  languages: {
+    node: {
+      detect: ["package.json"],
+      verifyCommands: ["npm test", "npx eslint ."],
+      protectedFiles: [
+        "package.json",
+        ".npmrc",
+        "eslint.config.*",
+        ".eslintrc*",
+        "vitest.config.*",
+        "jest.config.*",
+        "vite.config.*",
+        "webpack.config.*",
+      ],
+    },
+    python: {
+      detect: ["pyproject.toml", "setup.py", "requirements.txt"],
+      verifyCommands: ["pytest", "ruff check ."],
+      protectedFiles: ["pyproject.toml", "setup.py", "setup.cfg", "conftest.py", "pytest.ini", "tox.ini", "noxfile.py"],
+    },
+    "java-maven": {
+      detect: ["pom.xml"],
+      verifyCommands: ["mvn -q test"],
+      protectedFiles: ["pom.xml", "settings.xml", "mvnw", "mvnw.cmd", ".mvn/**"],
+    },
+    "java-gradle": {
+      detect: ["build.gradle", "build.gradle.kts"],
+      verifyCommands: ["gradle test"],
+      protectedFiles: [
+        "build.gradle",
+        "build.gradle.kts",
+        "settings.gradle",
+        "settings.gradle.kts",
+        "gradle.properties",
+        "gradlew",
+        "gradlew.bat",
+        "gradle/**",
+      ],
+    },
+    php: {
+      detect: ["composer.json"],
+      verifyCommands: ["vendor/bin/phpunit"],
+      protectedFiles: ["composer.json", "phpunit.xml", "phpunit.xml.dist"],
+    },
+    nexacro: {
+      detect: ["*.xprj"],
+      verifyCommands: [],
+      protectedFiles: [],
+    },
+    html: {
+      detect: ["index.html"],
+      verifyCommands: [],
+      protectedFiles: [],
+    },
+  },
+} as const;

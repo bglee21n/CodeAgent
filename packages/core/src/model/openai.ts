@@ -1,0 +1,313 @@
+/**
+ * OpenAI 호환 Chat Completions 클라이언트(PRD 5장 모델 게이트웨이, 1단계 구현 계획 M1).
+ * 개발 PC 의 Ollama 와 모델 서버의 vLLM 을 같은 코드로 부른다. 서버별 차이는 모델 프로필이 흡수한다.
+ *
+ * 스트리밍으로 받으며, 연결 실패·시간 초과·스트림 끊김·재시도 가능한 HTTP 상태는 설정의 retry 만큼 다시 보낸다.
+ * 재시도하면 처음부터 다시 받으므로, 받는 쪽은 retry 이벤트에서 그때까지 받은 조각을 버려야 한다.
+ */
+import { SettingsError, type ResolvedModel } from "../config/load.js";
+import type { ModelProfile, Settings } from "../config/schema.js";
+import { ModelError } from "./errors.js";
+import type { ChatMessage, ChatOptions, ChatRequest, ChatResponse, ModelProvider, ToolCall, ToolDefinition } from "./types.js";
+
+export interface ProviderConfig {
+  baseUrl: string;
+  model: string;
+  apiKey?: string | undefined;
+  profile: ModelProfile;
+  timeouts: Settings["timeouts"];
+  retry: Settings["retry"];
+}
+
+export interface ProviderDeps {
+  fetch?: typeof fetch;
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+}
+
+export function createProvider(
+  resolved: ResolvedModel,
+  settings: Settings,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  deps: ProviderDeps = {},
+): OpenAICompatibleProvider {
+  const { connection, profile } = resolved;
+  let apiKey: string | undefined;
+  if (connection.apiKeyEnv !== undefined) {
+    apiKey = env[connection.apiKeyEnv];
+    if (apiKey === undefined || apiKey === "") {
+      throw new SettingsError("모델 연결", [`${connection.id}: 환경변수 ${connection.apiKeyEnv} 에 인증 키가 없습니다`]);
+    }
+  }
+  return new OpenAICompatibleProvider(
+    { baseUrl: connection.baseUrl, model: connection.model, apiKey, profile, timeouts: settings.timeouts, retry: settings.retry },
+    deps,
+  );
+}
+
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new ModelError("aborted", "취소됨"));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(new ModelError("aborted", "취소됨"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+interface WireToolCall {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+}
+
+type WireMessage =
+  | { role: "system" | "user"; content: string }
+  | { role: "assistant"; content: string; tool_calls?: WireToolCall[]; reasoning?: string }
+  | { role: "tool"; tool_call_id: string; content: string };
+
+export function toWireMessages(messages: readonly ChatMessage[], keepReasoning: boolean): WireMessage[] {
+  return messages.map((m): WireMessage => {
+    switch (m.role) {
+      case "system":
+      case "user":
+        return { role: m.role, content: m.content };
+      case "tool":
+        return { role: "tool", tool_call_id: m.toolCallId, content: m.content };
+      case "assistant": {
+        const wire: WireMessage = { role: "assistant", content: m.content };
+        if (m.toolCalls !== undefined && m.toolCalls.length > 0) {
+          wire.tool_calls = m.toolCalls.map((c) => ({
+            id: c.id,
+            type: "function",
+            function: { name: c.name, arguments: c.arguments },
+          }));
+        }
+        if (keepReasoning && m.reasoning !== undefined && m.reasoning !== "") wire.reasoning = m.reasoning;
+        return wire;
+      }
+    }
+  });
+}
+
+function toWireTools(tools: readonly ToolDefinition[]): unknown[] {
+  return tools.map((t) => ({
+    type: "function",
+    function: { name: t.name, description: t.description, parameters: t.parameters },
+  }));
+}
+
+interface Accumulator {
+  content: string;
+  reasoning: string;
+  calls: Map<number, { id: string; name: string; arguments: string }>;
+  finishReason: string | null;
+  usage: ChatResponse["usage"];
+}
+
+export class OpenAICompatibleProvider implements ModelProvider {
+  private readonly fetchImpl: typeof fetch;
+  private readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
+  private readonly url: string;
+
+  constructor(
+    readonly config: ProviderConfig,
+    deps: ProviderDeps = {},
+  ) {
+    this.fetchImpl = deps.fetch ?? fetch;
+    this.sleep = deps.sleep ?? abortableSleep;
+    this.url = `${config.baseUrl.replace(/\/+$/, "")}/chat/completions`;
+  }
+
+  async chat(request: ChatRequest, options: ChatOptions = {}): Promise<ChatResponse> {
+    const body = this.buildBody(request);
+    const { attempts, baseDelayMs, maxDelayMs } = this.config.retry;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.send(body, options);
+      } catch (error) {
+        const e = error instanceof ModelError ? error : new ModelError("network", String(error), undefined, { cause: error });
+        if (!e.retryable || attempt >= attempts || options.signal?.aborted === true) throw e;
+        const delayMs = Math.min(baseDelayMs * 2 ** (attempt - 1), maxDelayMs);
+        options.onEvent?.({ type: "retry", attempt, delayMs, reason: e.message });
+        await this.sleep(delayMs, options.signal);
+      }
+    }
+  }
+
+  buildBody(request: ChatRequest): Record<string, unknown> {
+    const { profile } = this.config;
+    const level = request.reasoning ?? profile.reasoning.default;
+    const levelParams = profile.reasoning.levels[level];
+    if (levelParams === undefined) {
+      throw new ModelError("unsupported_reasoning", `이 모델 프로필은 추론 강도 '${level}' 을(를) 지원하지 않습니다`);
+    }
+    const body: Record<string, unknown> = {
+      ...profile.params,
+      ...levelParams,
+      model: this.config.model,
+      stream: true,
+      stream_options: { include_usage: true },
+      messages: toWireMessages(request.messages, profile.keepReasoning),
+    };
+    if (request.tools !== undefined && request.tools.length > 0) body["tools"] = toWireTools(request.tools);
+    if (request.jsonOutput === true) body["response_format"] = { type: "json_object" };
+    return body;
+  }
+
+  private async send(body: Record<string, unknown>, options: ChatOptions): Promise<ChatResponse> {
+    const { connectMs, idleMs, totalMs } = this.config.timeouts;
+    const controller = new AbortController();
+    let timedOut: string | undefined;
+    const expire = (what: string) => (): void => {
+      timedOut = what;
+      controller.abort();
+    };
+    const onAbort = (): void => controller.abort();
+    if (options.signal?.aborted === true) throw new ModelError("aborted", "취소됨");
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+
+    const total = setTimeout(expire(`전체 시간(${totalMs}ms)`), totalMs);
+    const connect = setTimeout(expire(`연결(${connectMs}ms)`), connectMs);
+    let idle: ReturnType<typeof setTimeout> | undefined;
+    const resetIdle = (): void => {
+      clearTimeout(idle);
+      idle = setTimeout(expire(`응답 간격(${idleMs}ms)`), idleMs);
+    };
+    const classify = (error: unknown, fallback: "network" | "stream_interrupted"): ModelError => {
+      if (options.signal?.aborted === true) return new ModelError("aborted", "취소됨");
+      if (timedOut !== undefined) return new ModelError("timeout", `${timedOut} 초과`);
+      if (error instanceof ModelError) return error;
+      const cause = error instanceof Error && error.cause instanceof Error ? `: ${error.cause.message}` : "";
+      const message = fallback === "network" ? `모델 서버에 연결할 수 없습니다 (${this.url})${cause}` : `응답 스트림이 끊겼습니다${cause}`;
+      return new ModelError(fallback, message, undefined, { cause: error });
+    };
+
+    try {
+      const headers: Record<string, string> = { "content-type": "application/json", accept: "text/event-stream" };
+      if (this.config.apiKey !== undefined) headers["authorization"] = `Bearer ${this.config.apiKey}`;
+      let response: Response;
+      try {
+        response = await this.fetchImpl(this.url, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+          signal: controller.signal,
+        });
+      } catch (error) {
+        throw classify(error, "network");
+      }
+      clearTimeout(connect);
+      if (!response.ok) {
+        const text = await response.text().catch(() => "");
+        throw new ModelError("http", `모델 서버 오류 HTTP ${response.status}: ${text.slice(0, 300)}`, response.status);
+      }
+      if (response.body === null) throw new ModelError("bad_response", "응답 본문이 없습니다");
+      resetIdle();
+      try {
+        return await this.readStream(response.body, options, resetIdle);
+      } catch (error) {
+        throw classify(error, "stream_interrupted");
+      }
+    } finally {
+      clearTimeout(total);
+      clearTimeout(connect);
+      clearTimeout(idle);
+      options.signal?.removeEventListener("abort", onAbort);
+    }
+  }
+
+  private async readStream(
+    body: ReadableStream<Uint8Array>,
+    options: ChatOptions,
+    onChunk: () => void,
+  ): Promise<ChatResponse> {
+    const reader = body.getReader();
+    const decoder = new TextDecoder();
+    const acc: Accumulator = { content: "", reasoning: "", calls: new Map(), finishReason: null, usage: undefined };
+    let buffer = "";
+    let done = false;
+    while (!done) {
+      const { value, done: ended } = await reader.read();
+      if (ended) break;
+      onChunk();
+      buffer += decoder.decode(value, { stream: true });
+      let newline: number;
+      while (!done && (newline = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, newline).replace(/\r$/, "");
+        buffer = buffer.slice(newline + 1);
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (data === "[DONE]") done = true;
+        else if (data !== "") this.applyChunk(data, acc, options);
+      }
+    }
+    if (done) await reader.cancel().catch(() => undefined);
+    if (!done && acc.finishReason === null) {
+      throw new ModelError("stream_interrupted", "응답 스트림이 끝 표시 없이 끊겼습니다");
+    }
+    const toolCalls: ToolCall[] = [...acc.calls.entries()]
+      .sort(([a], [b]) => a - b)
+      .map(([index, c]) => ({ id: c.id !== "" ? c.id : `call_${index}`, name: c.name, arguments: c.arguments }));
+    return {
+      content: acc.content,
+      reasoning: acc.reasoning,
+      toolCalls,
+      finishReason: acc.finishReason,
+      usage: acc.usage,
+    };
+  }
+
+  private applyChunk(data: string, acc: Accumulator, options: ChatOptions): void {
+    let chunk: Record<string, unknown>;
+    try {
+      chunk = JSON.parse(data) as Record<string, unknown>;
+    } catch {
+      throw new ModelError("bad_response", `해석할 수 없는 응답 조각: ${data.slice(0, 200)}`);
+    }
+    const error = chunk["error"] as { message?: unknown } | undefined;
+    if (error !== undefined) {
+      throw new ModelError("http", `모델 서버 오류: ${typeof error.message === "string" ? error.message : JSON.stringify(error)}`);
+    }
+    const usage = chunk["usage"] as { prompt_tokens?: number; completion_tokens?: number } | null | undefined;
+    if (usage !== null && usage !== undefined) {
+      acc.usage = { promptTokens: usage.prompt_tokens ?? 0, completionTokens: usage.completion_tokens ?? 0 };
+    }
+    const choices = chunk["choices"] as Array<Record<string, unknown>> | undefined;
+    const choice = choices?.[0];
+    if (choice === undefined) return;
+    const delta = (choice["delta"] ?? {}) as Record<string, unknown>;
+
+    const content = delta["content"];
+    if (typeof content === "string" && content !== "") {
+      acc.content += content;
+      options.onEvent?.({ type: "content", delta: content });
+    }
+    // Ollama·최신 vLLM 은 reasoning, 이전 vLLM 은 reasoning_content
+    const reasoning = delta["reasoning"] ?? delta["reasoning_content"];
+    if (typeof reasoning === "string" && reasoning !== "") {
+      acc.reasoning += reasoning;
+      options.onEvent?.({ type: "reasoning", delta: reasoning });
+    }
+    const toolCalls = delta["tool_calls"] as Array<Record<string, unknown>> | undefined;
+    for (const call of toolCalls ?? []) {
+      const index = typeof call["index"] === "number" ? call["index"] : acc.calls.size;
+      const entry = acc.calls.get(index) ?? { id: "", name: "", arguments: "" };
+      if (typeof call["id"] === "string" && call["id"] !== "") entry.id = call["id"];
+      const fn = (call["function"] ?? {}) as Record<string, unknown>;
+      if (typeof fn["name"] === "string" && fn["name"] !== "") entry.name = fn["name"];
+      const args = fn["arguments"];
+      if (typeof args === "string") entry.arguments += args;
+      else if (args !== undefined && args !== null) entry.arguments += JSON.stringify(args);
+      acc.calls.set(index, entry);
+    }
+    if (typeof choice["finish_reason"] === "string") acc.finishReason = choice["finish_reason"];
+  }
+}

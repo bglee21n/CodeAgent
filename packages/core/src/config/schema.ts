@@ -1,0 +1,99 @@
+/**
+ * 사용자 설정의 스키마(PRD 7.6, 1단계 구현 계획 M1).
+ * 1단계는 사용자 범위 설정 파일 하나다. 2단계 설정 화면도 같은 스키마를 쓴다.
+ */
+import { z } from "zod";
+
+export const REASONING_LEVELS = ["off", "low", "medium", "high"] as const;
+export const ReasoningLevelSchema = z.enum(REASONING_LEVELS);
+export type ReasoningLevel = z.infer<typeof ReasoningLevelSchema>;
+
+/** 요청 본문에 그대로 더하는 값(예: temperature, reasoning_effort). */
+const RequestParamsSchema = z.record(z.string(), z.unknown());
+
+export const ModelProfileSchema = z
+  .strictObject({
+    description: z.string().optional(),
+    /** 에이전트가 한 작업에 쓰는 컨텍스트 예산(토큰). 넘으면 압축한다(PRD 6장, 7.7). */
+    contextBudget: z.int().positive(),
+    /** 한 작업의 최대 단계 수 */
+    maxSteps: z.int().positive(),
+    /** native: 모델의 도구 호출 / json_text: JSON 텍스트를 받아 검증(PRD 15.2) */
+    toolCallMode: z.enum(["native", "json_text"]),
+    /** 도구 호출 형식이 틀렸을 때 오류를 붙여 다시 묻는 횟수 */
+    toolCallRetries: z.int().min(0).max(10),
+    /** 공통 추론 강도 → 이 모델의 요청 파라미터(PRD 15.6). levels 에 없는 단계는 고를 수 없다. */
+    reasoning: z
+      .strictObject({
+        default: ReasoningLevelSchema,
+        levels: z.partialRecord(ReasoningLevelSchema, RequestParamsSchema),
+      })
+      .refine((r) => r.levels[r.default] !== undefined, {
+        message: "default 단계가 levels 에 없습니다",
+        path: ["default"],
+      }),
+    /** 추론 내용을 다음 턴에 넣을지(PRD 5장). 기본은 넣지 않는다. */
+    keepReasoning: z.boolean(),
+    params: RequestParamsSchema.default({}),
+  });
+export type ModelProfile = z.infer<typeof ModelProfileSchema>;
+
+export const ModelConnectionSchema = z.strictObject({
+  id: z.string().regex(/^[a-z0-9][a-z0-9._-]*$/, "소문자·숫자·._- 만 씁니다"),
+  label: z.string().optional(),
+  /** OpenAI 호환 API 주소(…/v1). 개발 중에는 로컬 Ollama, 반입 뒤에는 모델 서버. */
+  baseUrl: z.url({ protocol: /^https?$/ }),
+  model: z.string().min(1),
+  profile: z.string().min(1),
+  /** 외부(상용) 공급자인지. 5단계 상용 모델 정책의 기준이 된다. */
+  external: z.boolean(),
+  /** 인증 키를 담은 환경변수 이름. 키 값 자체는 설정에 쓰지 않는다. */
+  apiKeyEnv: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).optional(),
+});
+export type ModelConnection = z.infer<typeof ModelConnectionSchema>;
+
+export const LanguageProfileSchema = z.strictObject({
+  /** 이 언어로 판정하는 파일 이름(글롭) */
+  detect: z.array(z.string().min(1)).min(1),
+  /** 검증 명령(테스트·빌드·린트, PRD 7.4) */
+  verifyCommands: z.array(z.string().min(1)),
+  /** 보호 파일(두 모드 모두 승인, PRD 7.4) */
+  protectedFiles: z.array(z.string().min(1)),
+});
+export type LanguageProfile = z.infer<typeof LanguageProfileSchema>;
+
+export const SettingsSchema = z
+  .strictObject({
+    version: z.literal(1),
+    defaultModel: z.string().min(1),
+    models: z.array(ModelConnectionSchema).min(1),
+    profiles: z.record(z.string(), ModelProfileSchema),
+    timeouts: z.strictObject({
+      /** 요청을 보내고 응답 머리를 받을 때까지 */
+      connectMs: z.int().positive(),
+      /** 스트리밍 중 조각 사이 최대 간격 */
+      idleMs: z.int().positive(),
+      /** 요청 하나의 전체 시간 */
+      totalMs: z.int().positive(),
+    }),
+    retry: z.strictObject({
+      attempts: z.int().min(1).max(10),
+      baseDelayMs: z.int().min(0),
+      maxDelayMs: z.int().min(0),
+    }),
+    languages: z.record(z.string(), LanguageProfileSchema),
+  })
+  .superRefine((s, ctx) => {
+    const ids = new Set<string>();
+    s.models.forEach((m, i) => {
+      if (ids.has(m.id)) ctx.addIssue({ code: "custom", path: ["models", i, "id"], message: `모델 id 중복: ${m.id}` });
+      ids.add(m.id);
+      if (s.profiles[m.profile] === undefined) {
+        ctx.addIssue({ code: "custom", path: ["models", i, "profile"], message: `없는 프로필: ${m.profile}` });
+      }
+    });
+    if (!ids.has(s.defaultModel)) {
+      ctx.addIssue({ code: "custom", path: ["defaultModel"], message: `models 에 없는 모델: ${s.defaultModel}` });
+    }
+  });
+export type Settings = z.infer<typeof SettingsSchema>;
