@@ -43,7 +43,7 @@ export { applyEdit, type EditResult } from "./fs/edit.js";
 export { GRADES, type Classification, type Grade } from "./policy/grades.js";
 export { fail, type AgentTool, type ToolContext, type ToolResult } from "./tools/types.js";
 export { FILE_TOOLS, editFileTool, findFilesTool, readFileTool, searchTextTool, writeFileTool } from "./tools/file-tools.js";
-export type { FilesSettings } from "./config/schema.js";
+export type { FilesSettings, ShellSettings } from "./config/schema.js";
 
 export type {
   ChatMessage,
@@ -56,3 +56,9 @@ export type {
   ToolDefinition,
   Usage,
 } from "./model/types.js";
+export * from "./shell/ps-parser.js";
+export * from "./shell/classify.js";
+export * from "./shell/commands.js";
+export * from "./shell/runner.js";
+export * from "./shell/job.js";
+export * from "./tools/shell-tool.js";

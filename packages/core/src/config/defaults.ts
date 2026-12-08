@@ -79,6 +79,21 @@ export const DEFAULT_SETTINGS = {
     newFileEncoding: "utf8",
     newFileEol: "lf",
   },
+  shell: {
+    executable: "powershell.exe",
+    defaultTimeoutMs: 300000,
+    maxTimeoutMs: 1800000,
+    maxOutputBytes: 60000,
+    envAllow: [
+      "SystemRoot", "SystemDrive", "windir", "ComSpec", "PATH", "PATHEXT", "TEMP", "TMP", "OS",
+      "USERPROFILE", "USERNAME", "USERDOMAIN", "COMPUTERNAME", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA",
+      "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "CommonProgramFiles",
+      "CommonProgramFiles(x86)", "CommonProgramW6432", "PUBLIC", "ALLUSERSPROFILE", "PROCESSOR_ARCHITECTURE",
+      "PROCESSOR_IDENTIFIER", "NUMBER_OF_PROCESSORS", "PSModulePath", "JAVA_HOME", "MAVEN_HOME", "M2_HOME",
+      "GRADLE_HOME", "GRADLE_USER_HOME", "NVM_HOME", "NVM_SYMLINK", "VIRTUAL_ENV", "CONDA_PREFIX", "LANG", "TZ",
+    ],
+    envSet: { GIT_PAGER: "cat", PAGER: "cat", GIT_TERMINAL_PROMPT: "0", NO_COLOR: "1" },
+  },
   languages: {
     node: {
       detect: ["package.json"],

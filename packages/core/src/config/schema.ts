@@ -81,6 +81,21 @@ export const FilesSettingsSchema = z.strictObject({
 });
 export type FilesSettings = z.infer<typeof FilesSettingsSchema>;
 
+export const ShellSettingsSchema = z.strictObject({
+  /** 명령을 실행·파싱하는 PowerShell */
+  executable: z.string().min(1),
+  /** 명령 하나의 기본·최대 시간 */
+  defaultTimeoutMs: z.int().positive(),
+  maxTimeoutMs: z.int().positive(),
+  /** 모델에게 돌려줄 출력의 최대 바이트(넘으면 앞뒤 절반씩만 남긴다) */
+  maxOutputBytes: z.int().positive(),
+  /** 자식 프로세스에 넘길 환경변수(대소문자 무시). 나머지는 넘기지 않는다(비밀값 차단). */
+  envAllow: z.array(z.string().min(1)),
+  /** 자식 프로세스에 덧씌울 환경변수 */
+  envSet: z.record(z.string(), z.string()),
+});
+export type ShellSettings = z.infer<typeof ShellSettingsSchema>;
+
 export const SettingsSchema = z
   .strictObject({
     version: z.literal(1),
@@ -102,6 +117,7 @@ export const SettingsSchema = z
     }),
     languages: z.record(z.string(), LanguageProfileSchema),
     files: FilesSettingsSchema,
+    shell: ShellSettingsSchema,
   })
   .superRefine((s, ctx) => {
     const ids = new Set<string>();

@@ -2,11 +2,18 @@ import type { Settings } from "../config/schema.js";
 import type { ProjectFs } from "../fs/project-fs.js";
 import type { ToolSpec } from "../model/tools.js";
 import type { Classification } from "../policy/grades.js";
+import type { CommandParser } from "../shell/ps-parser.js";
 
 export interface ToolContext {
   fs: ProjectFs;
   settings: Settings;
   signal?: AbortSignal;
+  /** 이 프로젝트의 검증 명령(감지된 언어 프로필에서) */
+  verifyCommands?: readonly string[];
+  /** 셸 명령 파서. 없으면 설정의 PowerShell 로 만든다 */
+  commandParser?: CommandParser;
+  /** 셸 명령의 실시간 출력 */
+  onOutput?: (text: string) => void;
 }
 
 export interface ToolResult {
@@ -24,7 +31,7 @@ export interface ToolResult {
  * classify 는 파일을 바꾸지 않는다.
  */
 export interface AgentTool<I = unknown> extends ToolSpec<I> {
-  classify(input: I, ctx: ToolContext): Classification;
+  classify(input: I, ctx: ToolContext): Classification | Promise<Classification>;
   run(input: I, ctx: ToolContext): Promise<ToolResult>;
 }
 
