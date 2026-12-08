@@ -43,7 +43,7 @@ export { applyEdit, type EditResult } from "./fs/edit.js";
 export { GRADES, type Classification, type Grade } from "./policy/grades.js";
 export { fail, type AgentTool, type ToolContext, type ToolResult } from "./tools/types.js";
 export { FILE_TOOLS, editFileTool, findFilesTool, readFileTool, searchTextTool, writeFileTool } from "./tools/file-tools.js";
-export type { FilesSettings, PolicySettings, ShellSettings } from "./config/schema.js";
+export type { CheckpointSettings, FilesSettings, PolicySettings, ShellSettings } from "./config/schema.js";
 
 export type {
   ChatMessage,
@@ -65,3 +65,5 @@ export * from "./tools/shell-tool.js";
 export * from "./policy/table.js";
 export * from "./policy/protected.js";
 export * from "./policy/gate.js";
+export * from "./checkpoint/git.js";
+export * from "./checkpoint/store.js";

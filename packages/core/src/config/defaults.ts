@@ -98,6 +98,10 @@ export const DEFAULT_SETTINGS = {
     defaultMode: "approve",
     protectedFiles: ["AGENTS.md", ".vscode/**", ".gitattributes", ".gitmodules"],
   },
+  checkpoint: {
+    enabled: true,
+    maxFileBytes: 10485760,
+  },
   languages: {
     node: {
       detect: ["package.json"],

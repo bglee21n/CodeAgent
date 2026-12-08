@@ -104,6 +104,14 @@ export const PolicySettingsSchema = z.strictObject({
 });
 export type PolicySettings = z.infer<typeof PolicySettingsSchema>;
 
+export const CheckpointSettingsSchema = z.strictObject({
+  /** 파일을 바꿀 수 있는 도구 앞에서 체크포인트를 만든다(PRD 15.4) */
+  enabled: z.boolean(),
+  /** 이보다 큰 파일은 체크포인트에 넣지 않는다(복원되지 않는다) */
+  maxFileBytes: z.int().positive(),
+});
+export type CheckpointSettings = z.infer<typeof CheckpointSettingsSchema>;
+
 export const SettingsSchema = z
   .strictObject({
     version: z.literal(1),
@@ -127,6 +135,7 @@ export const SettingsSchema = z
     files: FilesSettingsSchema,
     shell: ShellSettingsSchema,
     policy: PolicySettingsSchema,
+    checkpoint: CheckpointSettingsSchema,
   })
   .superRefine((s, ctx) => {
     const ids = new Set<string>();
