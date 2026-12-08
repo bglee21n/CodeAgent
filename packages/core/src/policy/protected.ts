@@ -9,6 +9,8 @@ import type { Classification } from "./grades.js";
  *
  * 규칙: "/" 가 없는 패턴은 어느 폴더의 같은 이름에도 맞는다(서브 프로젝트의 package.json).
  * "/" 가 있으면 루트 기준 경로이고, 서브 프로젝트 아래에서도 맞도록 "** /" 를 앞에 붙인 패턴도 본다.
+ * 어느 쪽이든 그 경로 아래(폴더 안의 파일)도 지킨다 — 끝의 "/" 는 있어도 없어도 같다(2단계 M16 에서 고침:
+ * AGENTS.md 의 `dist/` 가 폴더 안 파일을 지키지 못했다).
  */
 export class ProtectedFiles {
   private readonly matchers: ((path: string) => boolean)[];
@@ -18,9 +20,11 @@ export class ProtectedFiles {
     this.patterns = [...new Set(patterns)];
     const options = { dot: true, nocase: platform === "win32" };
     this.matchers = this.patterns.flatMap((pattern) => {
-      const p = pattern.replace(/\\/g, "/").replace(/^\.\//, "");
-      if (!p.includes("/")) return [picomatch(p, { ...options, basename: true })];
-      return [picomatch(p, options), picomatch(`**/${p}`, options)];
+      const p = pattern.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+      if (p === "") return [];
+      // 경로를 지키면 그 아래도 지킨다(AGENTS.md 의 `dist/`·`legacy` 처럼 폴더를 적은 경우)
+      if (!p.includes("/")) return [picomatch(p, { ...options, basename: true }), picomatch(`**/${p}/**`, options)];
+      return [picomatch(p, options), picomatch(`**/${p}`, options), picomatch(`${p}/**`, options), picomatch(`**/${p}/**`, options)];
     });
   }
 

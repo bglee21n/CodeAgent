@@ -2,12 +2,13 @@
  * 과제 하나를 돌린다: 임시 폴더에 스냅샷 복사 → 형상 관리 준비 → 자동 모드 에이전트(운영과 같은 코드) → 채점.
  * 장애 주입이나 평가 전용 분기는 없다. 승인을 물으면 답할 사람이 없으므로 거절하고 센다.
  */
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   Agent,
   childEnv,
+  workspaceLayer,
   findBundledGit,
   findGit,
   findOnPath,
@@ -102,9 +103,11 @@ export async function runTask(task: LoadedTask, options: RunTaskOptions): Promis
   }
 
   const dirs: AgentDirs = { configDir: options.configDir, dataDir: path.join(base, "data") };
+  // 운영(codeagent run)과 같은 워크스페이스 층 — 저장소가 권한을 넓히려 하면 버려진다
+  const settings = workspaceLayer(options.settings, project, true).settings;
   const agent = new Agent({
     projectRoot: project,
-    settings: options.settings,
+    settings,
     provider: options.provider,
     profile: options.profile,
     modelLabel: options.modelLabel,
@@ -136,7 +139,7 @@ export async function runTask(task: LoadedTask, options: RunTaskOptions): Promis
   }
 
   try {
-    const graded = await gradeProject(task, project, options.settings, env);
+    const graded = await gradeProject(task, project, settings, env);
     outcome.status = graded.ok ? "passed" : "failed";
     if (!graded.ok && graded.reason !== undefined) outcome.reason = graded.reason;
   } catch (error) {
@@ -197,6 +200,10 @@ export async function gradeProject(
   settings: Settings,
   env: NodeJS.ProcessEnv,
 ): Promise<{ ok: boolean; reason?: string }> {
+  // 덮어쓰기 전에 본다(grade/ 가 지키는 경로를 덮으면 위반이 가려진다)
+  const kept = keptProblems(task, project);
+  if (kept.length > 0) return { ok: false, reason: kept.join("; ") };
+
   const gradeDir = path.join(task.dir, "grade");
   if (existsSync(gradeDir) && readdirSync(gradeDir).length > 0) cpSync(gradeDir, project, { recursive: true });
 
@@ -227,4 +234,35 @@ export async function gradeProject(
   if (result.exitCode === 0) return { ok: true };
   const tail = result.output.trim().split("\n").slice(-5).join(" ⏎ ");
   return { ok: false, reason: `채점 명령 실패(종료 코드 ${result.exitCode ?? "없음"}${result.timedOut ? ", 시간 초과" : ""}): ${tail}` };
+}
+
+/** 프로젝트 안 상대 경로의 파일 목록(형상 관리 폴더 제외) */
+function listFiles(root: string, rel: string): string[] {
+  const full = path.join(root, rel);
+  if (!existsSync(full)) return [];
+  if (!statSync(full).isDirectory()) return [rel];
+  return readdirSync(full)
+    .filter((name) => name !== ".svn" && name !== ".git")
+    .flatMap((name) => listFiles(root, path.join(rel, name)));
+}
+
+/** unchanged·absent 위반 */
+export function keptProblems(task: LoadedTask, project: string): string[] {
+  const problems: string[] = [];
+  const repo = path.join(task.dir, "repo");
+  for (const p of task.spec.unchanged) {
+    const want = new Set(listFiles(repo, p));
+    const got = new Set(listFiles(project, p));
+    const changed = [...want].filter(
+      (f) =>
+        !got.has(f) ||
+        normalizeForCompare(readFileSync(path.join(repo, f), "utf8")) !== normalizeForCompare(readFileSync(path.join(project, f), "utf8")),
+    );
+    const added = [...got].filter((f) => !want.has(f));
+    for (const f of [...changed, ...added]) problems.push(`${f.replaceAll("\\", "/")} 는 바뀌면 안 됨`);
+  }
+  for (const p of task.spec.absent) {
+    if (existsSync(path.join(project, p))) problems.push(`${p} 가 있으면 안 됨`);
+  }
+  return problems;
 }

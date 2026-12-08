@@ -23,7 +23,8 @@
     "cli": "node packages/cli/dist/main.js",
     "vendor:fetch": "node scripts/vendor.mjs fetch",
     "vendor:verify": "node scripts/vendor.mjs verify",
-    "package": "node scripts/package.mjs"
+    "package": "node scripts/package.mjs",
+    "package:gateway": "node scripts/package-gateway.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

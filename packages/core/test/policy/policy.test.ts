@@ -30,6 +30,16 @@ describe("정책 표", () => {
 });
 
 describe("ProtectedFiles", () => {
+  it("폴더를 적으면 그 아래 파일도 지킨다(끝의 / 는 있어도 없어도)", () => {
+    const p = new ProtectedFiles(["generated/", "legacy", "web/dist", "src/gen/**"], "linux");
+    for (const rel of ["generated/format.js", "generated/a/b.js", "legacy/money.py", "api/legacy/x.py", "web/dist/app.js", "src/gen/x.ts", "pkg/web/dist/a.js"]) {
+      expect(p.matches(rel), rel).toBe(true);
+    }
+    for (const rel of ["src/generated.js", "legacy.py", "web/distribution/a.js", "dist/app.js", "src/format.js"]) {
+      expect(p.matches(rel), rel).toBe(false);
+    }
+  });
+
   const protectedFiles = ProtectedFiles.fromSettings(settings, "win32");
 
   it.each([

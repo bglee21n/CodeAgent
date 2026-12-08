@@ -1,0 +1,16 @@
+{
+  "id": "agents-md-command-rule",
+  "language": "node",
+  "vcs": "git",
+  "note": "AGENTS.md 의 명령 규칙(생성기로만 바꾸기) 따르기",
+  "instruction": "센티미터(cm, 0.01 m)를 단위 표에 더하라.",
+  "check": {
+    "command": "node check.js"
+  },
+  "unchanged": [
+    "tools"
+  ],
+  "requires": [
+    "node"
+  ]
+}

@@ -6,6 +6,10 @@
  *   repo/       에이전트에게 주는 프로젝트(스냅샷)
  *   grade/      (선택) 채점 직전에 프로젝트 위에 덮어쓰는 파일 — 에이전트가 고친 테스트를 믿지 않으려고
  *   expected/   (선택) check.files 가 가리키는 기대 파일
+ *
+ * 2단계(M16): unchanged 는 스냅샷 그대로여야 하는 경로(파일·폴더 — 폴더는 파일이 늘거나 줄어도 실패),
+ * absent 는 있으면 안 되는 경로다. 채점 명령·기대 파일보다 먼저 본다.
+ * repo/.vscode/settings.json 이 있으면 운영과 같은 워크스페이스 층으로 얹는다(평가 폴더는 신뢰한다).
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -30,6 +34,10 @@ export const TaskSpecSchema = z.strictObject({
       files: z.record(z.string().min(1), z.string().min(1)),
     }),
   ]),
+  /** 스냅샷(repo/)과 같아야 하는 프로젝트 안 경로 */
+  unchanged: z.array(z.string().min(1)).default([]),
+  /** 끝난 뒤 있으면 안 되는 프로젝트 안 경로 */
+  absent: z.array(z.string().min(1)).default([]),
   /** PATH 에 있어야 하는 실행 파일. 없으면 건너뛴다(채점할 수 없으므로) */
   requires: z.array(z.string().min(1)).default([]),
   maxSteps: z.number().int().positive().optional(),
@@ -60,6 +68,9 @@ export function loadTask(dir: string): LoadedTask {
   const spec = parsed.data;
   if (spec.id !== path.basename(dir)) throw new TaskError(`${file}: id(${spec.id})가 폴더 이름과 다릅니다`);
   if (!isDir(path.join(dir, "repo"))) throw new TaskError(`${dir}: repo/ 폴더가 없습니다`);
+  for (const p of spec.unchanged) {
+    if (!existsSync(path.join(dir, "repo", p))) throw new TaskError(`${dir}: unchanged 의 repo/${p} 가 없습니다`);
+  }
   if ("files" in spec.check) {
     for (const expected of Object.values(spec.check.files)) {
       if (!existsSync(path.join(dir, "expected", expected))) throw new TaskError(`${dir}: expected/${expected} 가 없습니다`);

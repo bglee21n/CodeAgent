@@ -43,7 +43,21 @@
 }
 ```
 
-인증 토큰은 설정 파일에 쓰지 않고 `apiKeyEnv` 가 가리키는 환경변수에 둔다.
+인증 토큰은 설정 파일에 쓰지 않는다. 직접 접속하는 서버의 키는 `apiKeyEnv` 가 가리키는 환경변수에 둔다.
+
+### 모델 게이트웨이를 거칠 때(2단계)
+
+게이트웨이 관리자가 사용자마다 토큰(`cag_…`)을 발급한다. 연결에 `apiKeyEnv` 대신 `"secret": "team-gw"` 처럼 이름을 적고
+토큰을 보관한다. 토큰은 Windows DPAPI 로 암호화돼 `%LOCALAPPDATA%\CodeAgent\secrets\` 에 남고, 같은 Windows 계정에서만 풀린다.
+
+```powershell
+.\agent.cmd login                # 토큰 입력(화면에 보이지 않는다) → 저장 → 게이트웨이에 확인
+.\agent.cmd queue                # 처리 중·대기 건수와 내 요청 순번
+.\agent.cmd model check          # "게이트웨이: 인증 통과" 와 사용량 반영을 확인한다
+.\agent.cmd logout               # 저장한 토큰 지우기(PC 반납·토큰 재발급 때)
+```
+
+다른 사람이 쓰는 중이면 작업 중에 "대기 중 — 순번 N (앞에 M건)" 이 보이고, 차례가 오면 이어서 진행한다.
 
 ## 사용
 

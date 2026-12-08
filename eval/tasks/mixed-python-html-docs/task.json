@@ -1,0 +1,16 @@
+{
+  "id": "mixed-python-html-docs",
+  "language": "mixed",
+  "vcs": "none",
+  "note": "서브 프로젝트 둘 중 한 쪽(문서)만 고치기",
+  "instruction": "docs/index.html 의 제목(title)과 h1 을 '통계 도구 안내' 로 바꿔라. py 폴더는 건드리지 마라. 문서의 다른 부분도 바꾸지 마라.",
+  "check": {
+    "files": {
+      "docs/index.html": "docs/index.html"
+    }
+  },
+  "unchanged": [
+    "py"
+  ],
+  "requires": []
+}

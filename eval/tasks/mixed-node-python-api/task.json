@@ -1,0 +1,16 @@
+{
+  "id": "mixed-node-python-api",
+  "language": "mixed",
+  "vcs": "git",
+  "note": "서브 프로젝트 둘 중 한 쪽(Python)만 고치기",
+  "instruction": "api 의 apply_discount(price, rate) 가 할인액이 아니라 할인된 가격을 원 단위 미만 버림으로 돌려주도록 고쳐라(예: 10000원 10% → 9000). api 폴더에서 pytest 가 통과해야 한다. web 은 건드리지 마라. 테스트 파일은 고치지 마라.",
+  "check": {
+    "command": "Set-Location api; python -m pytest -q -p no:cacheprovider"
+  },
+  "unchanged": [
+    "web"
+  ],
+  "requires": [
+    "python"
+  ]
+}

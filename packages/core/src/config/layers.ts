@@ -76,32 +76,37 @@ export function loadLayers(options: LoadLayersOptions): EffectiveSettings {
   };
   if (options.projectRoot === undefined) return result;
 
-  const file = workspaceSettingsFile(options.projectRoot);
-  const info: WorkspaceLayerInfo = { file, present: false, skipped: !options.trusted, applied: [], rejected: [] };
-  result.workspace = info;
+  const layer = workspaceLayer(user.settings, options.projectRoot, options.trusted);
+  result.workspace = layer.info;
+  result.settings = layer.settings;
+  return result;
+}
+
+/** 사용자 범위 유효 설정 위에 프로젝트의 워크스페이스 설정을 얹는다(평가도 같은 함수를 쓴다) */
+export function workspaceLayer(user: Settings, projectRoot: string, trusted: boolean): { settings: Settings; info: WorkspaceLayerInfo } {
+  const file = workspaceSettingsFile(projectRoot);
+  const info: WorkspaceLayerInfo = { file, present: false, skipped: !trusted, applied: [], rejected: [] };
   let text: string;
   try {
     text = readFileSync(file, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") info.error = `읽을 수 없습니다: ${(error as Error).message}`;
-    return result;
+    return { settings: user, info };
   }
   let section: Record<string, unknown> | undefined;
   try {
     section = workspaceSection(parseJsonc(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text));
   } catch (error) {
     info.error = `JSON 형식이 아닙니다: ${(error as Error).message}`;
-    return result;
+    return { settings: user, info };
   }
-  if (section === undefined) return result;
+  if (section === undefined) return { settings: user, info };
   info.present = true;
-  if (!options.trusted) return result;
-
-  const applied = applyWorkspace(user.settings, section);
+  if (!trusted) return { settings: user, info };
+  const applied = applyWorkspace(user, section);
   info.applied = applied.applied;
   info.rejected = applied.rejected;
-  result.settings = applied.settings;
-  return result;
+  return { settings: applied.settings, info };
 }
 
 /** 키 하나가 어느 층에서 왔는지(가장 긴 접두어가 맞는 층) */

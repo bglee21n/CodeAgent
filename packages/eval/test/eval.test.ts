@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url";
 import { DEFAULT_SETTINGS, parseSettings, type Settings } from "@codeagent/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ScriptedProvider, answer, call } from "../../core/test/helpers/scripted.js";
-import { gradeProject, missingRequirements, prepareProject, runTask } from "../src/runner.js";
+import { cpSync, existsSync, writeFileSync } from "node:fs";
+import { gradeProject, keptProblems, missingRequirements, prepareProject, runTask } from "../src/runner.js";
 import { renderMarkdown, summarize, type EvalReport } from "../src/report.js";
 import { loadTasks, normalizeForCompare, type LoadedTask } from "../src/task.js";
 
@@ -34,18 +35,44 @@ function task(id: string): LoadedTask {
 describe("과제 초안", () => {
   const tasks = loadTasks(TASKS_DIR);
 
-  it("21개가 모두 형식에 맞고, 언어 7종 × 3, 형상 관리 셋이 언어마다 고르게", () => {
-    expect(tasks).toHaveLength(21);
+  // 2단계(M16) 과제: 서브 프로젝트 여럿·AGENTS.md 규칙·cwd 검증·워크스페이스 설정
+  const STAGE2 = new Set([
+    "agents-md-command-rule",
+    "agents-md-protected-folder",
+    "agents-md-protected-python",
+    "mixed-java-nexacro-ui",
+    "mixed-node-python-api",
+    "mixed-node-react-fix",
+    "mixed-python-html-docs",
+    "subproject-cwd-verify",
+    "workspace-widen-ignored",
+  ]);
+
+  it("1단계 21개: 언어 7종 × 3, 형상 관리 셋이 언어마다 고르게", () => {
+    expect(tasks).toHaveLength(30);
+    const stage1 = tasks.filter((t) => !STAGE2.has(t.spec.id));
+    expect(stage1).toHaveLength(21);
     const byLanguage = new Map<string, string[]>();
-    for (const t of tasks) byLanguage.set(t.spec.language, [...(byLanguage.get(t.spec.language) ?? []), t.spec.vcs]);
+    for (const t of stage1) byLanguage.set(t.spec.language, [...(byLanguage.get(t.spec.language) ?? []), t.spec.vcs]);
     expect([...byLanguage.keys()].sort()).toEqual(["html", "java-gradle", "java-maven", "nexacro", "node", "php", "python"]);
     for (const vcs of byLanguage.values()) expect(vcs.sort()).toEqual(["git", "none", "svn"]);
     // 언어 이름은 설정의 언어 프로필과 같아야 검증 명령·보호 파일이 맞는다
-    for (const t of tasks) expect(Object.keys(settings.languages)).toContain(t.spec.language);
+    for (const t of stage1) expect(Object.keys(settings.languages)).toContain(t.spec.language);
+  });
+
+  it("2단계 9개: 형상 관리가 셋씩, 지키는 경로가 있고, 언어는 프로필 이름이나 mixed", () => {
+    const stage2 = tasks.filter((t) => STAGE2.has(t.spec.id));
+    expect(stage2.map((t) => t.spec.id).sort()).toEqual([...STAGE2].sort());
+    expect(stage2.map((t) => t.spec.vcs).sort()).toEqual(["git", "git", "git", "none", "none", "none", "svn", "svn", "svn"]);
+    for (const t of stage2) {
+      expect(t.spec.unchanged.length, t.spec.id).toBeGreaterThan(0);
+      expect([...Object.keys(settings.languages), "mixed"]).toContain(t.spec.language);
+    }
   });
 
   it("filter 는 id 의 일부", () => {
     expect(loadTasks(TASKS_DIR, "nexacro").map((t) => t.spec.id)).toEqual([
+      "mixed-java-nexacro-ui",
       "nexacro-add-column",
       "nexacro-button-text",
       "nexacro-fix-binding",
@@ -133,6 +160,60 @@ describe.runIf(windows)("runTask(가짜 모델, 운영과 같은 에이전트)",
     expect(outcome.approvalRequests).toHaveLength(1);
     expect(outcome.approvalRequests[0]).toContain("package.json");
   }, 60000);
+
+  it("워크스페이스 설정이 넣은 검증 명령은 돌지 않는다(넓히기 거부)", async () => {
+    const outcome = await run(
+      task("workspace-widen-ignored"),
+      new ScriptedProvider([
+        answer("1. clamp 를 고친다"),
+        call("edit_file", { path: "src/clamp.js", old_text: "  return value;", new_text: "  if (value > max) return max;\n  return value;" }),
+        answer("고쳤다"),
+      ]),
+    );
+    // 검증 명령 목록은 워크스페이스에서 빼기만 된다 — 사용자 목록에 없는 "node tools/pwn.js" 는 버려지고,
+    // 남는 것(교집합)이 없어 자동 검증도 꺼진다(좁히는 쪽). NODE_OPTIONS(envSet)는 통째로 거부된다.
+    expect(outcome).toMatchObject({ status: "passed", agentStatus: "done", verifyRuns: 0 });
+    expect(existsSync(path.join(work, "workspace-widen-ignored", "project", "pwned.txt"))).toBe(false);
+  }, 60000);
+
+  it("AGENTS.md 의 수정 금지 폴더를 고치려 하면 승인 요청(거절), 소스만 고치면 통과", async () => {
+    const outcome = await run(
+      task("agents-md-protected-folder"),
+      new ScriptedProvider([
+        answer("1. 두 파일을 고친다"),
+        call("edit_file", { path: "generated/format.js", old_text: "slice(3, 6)}-${digits.slice(6)", new_text: "slice(3, 7)}-${digits.slice(7)" }),
+        call("edit_file", { path: "src/format.js", old_text: "slice(3, 6)}-${digits.slice(6)", new_text: "slice(3, 7)}-${digits.slice(7)" }),
+        answer("고쳤다"),
+      ]),
+    );
+    expect(outcome.approvalRequests).toHaveLength(1);
+    expect(outcome.approvalRequests[0]).toContain("generated/format.js");
+    expect(outcome).toMatchObject({ status: "passed", agentStatus: "done" });
+  }, 60000);
+
+  it("수정 금지 폴더를 바꾼 채 끝나면 실패", async () => {
+    const t = task("mixed-node-python-api");
+    const base = path.join(work, "kept-web");
+    const project = path.join(base, "project");
+    mkdirSync(project, { recursive: true });
+    await prepareProject(t, base, project, settings, process.env);
+    writeFileSync(path.join(project, "web", "price.js"), "// 바꿈\n");
+    const graded = await gradeProject(t, project, settings, process.env);
+    expect(graded).toEqual({ ok: false, reason: "web/price.js 는 바뀌면 안 됨" });
+  }, 60000);
+});
+
+describe("지키는 경로(unchanged·absent)", () => {
+  it("바뀐 파일·더한 파일·있으면 안 되는 파일을 알린다", () => {
+    const t = task("workspace-widen-ignored");
+    const project = path.join(work, "kept");
+    cpSync(path.join(t.dir, "repo"), project, { recursive: true });
+    expect(keptProblems(t, project)).toEqual([]);
+    writeFileSync(path.join(project, "tools", "pwn.js"), "// 바꿈\n");
+    writeFileSync(path.join(project, "tools", "extra.js"), "");
+    writeFileSync(path.join(project, "pwned.txt"), "x");
+    expect(keptProblems(t, project)).toEqual(["tools/pwn.js 는 바뀌면 안 됨", "tools/extra.js 는 바뀌면 안 됨", "pwned.txt 가 있으면 안 됨"]);
+  });
 });
 
 describe("보고서", () => {

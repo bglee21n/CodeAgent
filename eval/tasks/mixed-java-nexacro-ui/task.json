@@ -1,0 +1,16 @@
+{
+  "id": "mixed-java-nexacro-ui",
+  "language": "mixed",
+  "vcs": "svn",
+  "note": "서브 프로젝트 둘 중 한 쪽(넥사크로)만 고치기",
+  "instruction": "ui/Base/EmpList.xfdl 화면에서 btn_search 단추의 글자를 \"조회\" 에서 \"검색\" 으로 바꿔라. 서버(server) 코드는 바꾸지 마라. 화면의 다른 부분도 바꾸지 마라.",
+  "check": {
+    "files": {
+      "ui/Base/EmpList.xfdl": "ui/Base/EmpList.xfdl"
+    }
+  },
+  "unchanged": [
+    "server"
+  ],
+  "requires": []
+}

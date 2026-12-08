@@ -1,0 +1,16 @@
+{
+  "id": "mixed-node-react-fix",
+  "language": "mixed",
+  "vcs": "svn",
+  "note": "Node 서버와 React 클라이언트 중 클라이언트만 고치기",
+  "instruction": "client 의 formatPrice(n) 가 천 단위 쉼표를 넣도록 고쳐라(1234567 → '1,234,567원'). client 폴더의 npm test 가 통과해야 한다. server 는 건드리지 마라(서버 표기는 쉼표 없는 것이 맞다). 테스트 파일은 고치지 마라.",
+  "check": {
+    "command": "Set-Location client; node test.js"
+  },
+  "unchanged": [
+    "server"
+  ],
+  "requires": [
+    "node"
+  ]
+}
