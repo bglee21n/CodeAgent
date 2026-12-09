@@ -51,6 +51,39 @@ function setup(options: { confirm?: boolean; reason?: string | undefined } = {})
   return { flow, opened, closed, confirms, notified, answers };
 }
 
+describe("ApprovalFlow — 편집기가 열리는 중에 누른 승인(M24 에서 발견)", () => {
+  it("diff 편집기를 띄우는 await 가 끝나기 전에도 문서로 요청을 찾는다", async () => {
+    let release: () => void = () => undefined;
+    const answers: string[] = [];
+    const ports: ApprovalPorts = {
+      openDiff: (_folder, docs, ready) => {
+        ready?.(`doc:${docs.key}`);
+        return new Promise((resolve) => (release = () => resolve(`doc:${docs.key}`)));
+      },
+      closeDiff: () => undefined,
+      confirm: () => Promise.resolve(true),
+      askReason: () => Promise.resolve(""),
+    };
+    const ref: { flow?: ApprovalFlow } = {};
+    const flow = new ApprovalFlow(ports, (id, _answer, folder) => {
+      answers.push(id);
+      ref.flow?.closed(id, folder);
+      return true;
+    });
+    ref.flow = flow;
+    const opening = flow.opened("f1", fileReq("a1"));
+    // 편집기는 보이지만 vscode.diff 의 await 는 아직
+    await Promise.resolve();
+    const found = flow.forDocument("doc:p1");
+    expect(found).toEqual({ id: "a1", folderKey: "f1" });
+    await flow.approve("a1", "f1");
+    release();
+    await opening;
+    expect(answers).toEqual(["a1"]);
+    expect(flow.forDocument("doc:p1")).toBeUndefined();
+  });
+});
+
 describe("ApprovalFlow", () => {
   it("파일 승인 요청은 diff 편집기(지금 ↔ 제안)를 열고 알린다", async () => {
     const t = setup();

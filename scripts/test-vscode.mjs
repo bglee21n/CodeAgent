@@ -2,6 +2,7 @@
 /**
  * 확장 시험(3단계 계획 M24): 설치된 VS Code(Code.exe)로 확장을 개발 모드로 띄워 packages/vscode/e2e/suite.cjs 를 돌린다.
  *   npm run build:vscode && npm run test:vscode
+ *   npm run test:vscode -- --extension <설치된 확장 폴더>   반입 모의 설치본을 그대로 시험(VSIX 를 설치한 폴더)
  * VS Code 를 내려받지 않는다(2026-12-09 결정) — CODEAGENT_VSCODE 또는 흔한 설치 위치에서 찾는다.
  * 사용자 데이터·확장 폴더·CODEAGENT_HOME 은 임시 폴더로 격리하고, 모델은 이 스크립트가 띄운 가짜 서버다.
  */
@@ -13,7 +14,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const ext = path.join(repo, "packages", "vscode");
+const at = process.argv.indexOf("--extension");
+const ext = at > 0 && process.argv[at + 1] !== undefined ? path.resolve(process.argv[at + 1]) : path.join(repo, "packages", "vscode");
+const suite = path.join(repo, "packages", "vscode", "e2e", "suite.cjs");
 
 const candidates = [
   process.env.CODEAGENT_VSCODE,
@@ -69,14 +72,14 @@ writeFileSync(
 const env = { ...process.env, CODEAGENT_HOME: home };
 for (const key of Object.keys(env)) if (key.startsWith("ELECTRON_") || key.startsWith("VSCODE_")) delete env[key];
 
-console.log(`VS Code: ${code}\n임시 폴더: ${base}`);
+console.log(`VS Code: ${code}\n확장: ${ext}\n임시 폴더: ${base}`);
 const started = Date.now();
 const child = spawn(
   code,
   [
     project,
     `--extensionDevelopmentPath=${ext}`,
-    `--extensionTestsPath=${path.join(ext, "e2e", "suite.cjs")}`,
+    `--extensionTestsPath=${suite}`,
     `--user-data-dir=${path.join(base, "user-data")}`,
     `--extensions-dir=${path.join(base, "extensions")}`,
     "--disable-extensions",

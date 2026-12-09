@@ -24,10 +24,15 @@ class VscodePorts implements ApprovalPorts {
     private readonly flowRef: { flow?: ApprovalFlow },
   ) {}
 
-  async openDiff(_folderKey: string, d: { key: string; path: string; before: string; after: string; title: string }): Promise<string> {
+  async openDiff(
+    _folderKey: string,
+    d: { key: string; path: string; before: string; after: string; title: string },
+    ready?: (documentId: string) => void,
+  ): Promise<string> {
     const left = this.docs.put(PROPOSED_SCHEME, `${d.key}-before`, d.path, d.before);
     const right = this.docs.put(PROPOSED_SCHEME, `${d.key}-after`, d.path, d.after);
     this.pairs.set(right.toString(), left);
+    ready?.(right.toString());
     await vscode.commands.executeCommand("vscode.diff", left, right, d.title, { preview: true });
     return right.toString();
   }

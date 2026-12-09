@@ -64,7 +64,7 @@ exports.run = async function run() {
     assert.match(proposed.getText(), /^hi/);
     assert.equal(fs.readFileSync(file, "utf8"), "hello\n", "승인 전에 쓰면 안 됩니다");
     await vscode.commands.executeCommand("codeagent.approveProposal", proposed.uri);
-    finished = await done;
+    finished = await Promise.race([done, new Promise((_, reject) => setTimeout(() => reject(new Error("작업이 60초 안에 끝나지 않았습니다(승인이 전달되지 않았을 수 있음)")), 60000))]);
     assert.equal(finished.result?.status, "done", JSON.stringify(finished));
     assert.equal(fs.readFileSync(file, "utf8"), "hi\n");
     const kinds = api.chat.viewFor(folder).state.snapshot().entries.map((e) => e.kind);

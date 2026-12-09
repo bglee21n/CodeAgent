@@ -51,8 +51,11 @@ export interface DiffDocs {
 }
 
 export interface ApprovalPorts {
-  /** diff 편집기를 연다. 돌려준 값은 그 편집기의 오른쪽(제안) 문서 식별자 */
-  openDiff(folderKey: string, docs: DiffDocs): Promise<string>;
+  /**
+   * diff 편집기를 연다. 돌려준 값은 그 편집기의 오른쪽(제안) 문서 식별자.
+   * ready 는 편집기를 띄우기 **전에** 그 식별자로 부른다 — 편집기가 보이자마자 누른 ✓ 가 요청을 찾게(M24 에서 발견한 경합)
+   */
+  openDiff(folderKey: string, docs: DiffDocs, ready?: (documentId: string) => void): Promise<string>;
   /** 연 diff 편집기를 닫고 가상 문서를 버린다 */
   closeDiff(documentId: string): void;
   /** 승인/거절/diff 보기 알림(답하지 않아도 된다) */
@@ -104,7 +107,9 @@ export class ApprovalFlow {
     const entry = this.find(id, folderKey);
     if (entry === undefined || !isFileApproval(entry.request)) return false;
     const p = entry.request.proposal;
-    const documentId = await this.ports.openDiff(entry.folderKey, { key: entry.key, path: p.path, before: p.before, after: p.after, title: diffTitle(p) });
+    const documentId = await this.ports.openDiff(entry.folderKey, { key: entry.key, path: p.path, before: p.before, after: p.after, title: diffTitle(p) }, (id) => {
+      if (this.find(entry.request.id, entry.folderKey) === entry) entry.documentId = id;
+    });
     // 여는 동안 답이 왔으면 바로 닫는다
     if (this.find(id, entry.folderKey) !== entry) {
       this.ports.closeDiff(documentId);
