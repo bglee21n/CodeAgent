@@ -31,12 +31,27 @@ const STATUS_LABEL: Readonly<Record<string, string>> = {
 };
 
 /** 작업 이벤트를 터미널에 그린다. 셸 출력 조각은 줄 단위로 모아 낸다. */
+/** 외부 전송 크기(M33) */
+export function formatBytes(bytes: number): string {
+  return bytes < 1024 ? `${bytes}B` : `${(bytes / 1024).toFixed(1)}KB`;
+}
+
+/** 가린 종류별 수(M33): "assignment 1, known_secret 2" */
+export function describeRedacted(redacted: Partial<Record<string, number>>): string {
+  return Object.entries(redacted)
+    .filter(([, n]) => (n ?? 0) > 0)
+    .map(([kind, n]) => `${kind} ${String(n)}`)
+    .join(", ");
+}
+
 export class TaskRenderer {
   private readonly partial = new Map<string, string>();
   /** 출력을 흘려 보여 준 호출 — 결과에서는 첫 줄(요약)만 낸다 */
   private readonly streamed = new Set<string>();
   /** 대기 순번은 바뀔 때만 그린다(게이트웨이가 몇 초마다 같은 순번을 다시 보낸다) */
   private queueShown: string | undefined;
+  /** 외부 전송(M33)을 한 번 그렸다 */
+  private externalShown = false;
 
   constructor(private readonly io: CliIo) {}
 
@@ -105,6 +120,12 @@ export class TaskRenderer {
         return; // 묻는 쪽(createCliModelFailure)이 그린다
       case "model_resumed":
         io.out("  ▶ 다시 시도합니다");
+        return;
+      case "external_send":
+        // 외부(상용) 공급자로 보냈다(M33): 첫 전송과 가린 것이 있을 때만 그린다(모든 기록은 작업 로그에)
+        if (this.externalShown && event.total === 0) return;
+        this.externalShown = true;
+        io.out(`  ↗ 외부 모델로 보냄 ${formatBytes(event.bytes)}${event.total > 0 ? ` · 비밀값 가림 ${event.total}건(${describeRedacted(event.redacted)})` : " · 가린 값 없음"}`);
         return;
       case "model_retry":
         io.out(`  ${event.format ? "형식 오류로 다시 묻기" : "재시도"} ${event.attempt}회: ${event.reason}`);

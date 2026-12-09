@@ -127,6 +127,8 @@ export class ChatState {
   private viewing: string | undefined;
   private header: ChatHeader | undefined;
   private queue: { position: number; ahead: number } | undefined;
+  /** 이 작업에서 외부 전송(M33)을 한 번 그렸다 */
+  private externalShown = false;
   private history: TaskSummary[] | undefined;
   private seq = 0;
   /** 지금 흘려 쓰는 모델 출력 항목 */
@@ -180,6 +182,7 @@ export class ChatState {
     this.busy = true;
     this.viewing = undefined;
     this.queue = undefined;
+    this.externalShown = false;
     this.streaming = { phase: "act" };
     this.changed();
   }
@@ -249,6 +252,18 @@ export class ChatState {
       case "model_resumed":
         this.info("모델 호출을 다시 시도합니다.");
         return;
+      case "external_send": {
+        // 외부(상용) 공급자로 보냈다(M33): 첫 전송과 가린 것이 있을 때만(모든 기록은 작업 로그에)
+        if (this.externalShown && event.total === 0) return;
+        this.externalShown = true;
+        const kb = event.bytes < 1024 ? `${event.bytes}B` : `${(event.bytes / 1024).toFixed(1)}KB`;
+        const kinds = Object.entries(event.redacted)
+          .filter(([, n]) => (n ?? 0) > 0)
+          .map(([k, n]) => `${k} ${String(n)}`)
+          .join(", ");
+        this.info(`외부 모델로 보냄 ${kb}${event.total > 0 ? ` · 비밀값 가림 ${event.total}건(${kinds})` : " · 가린 값 없음"}`);
+        return;
+      }
       case "model_retry":
         this.info(`모델 응답 재시도 ${event.attempt}회: ${event.reason}`, "warn");
         return;

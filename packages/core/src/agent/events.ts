@@ -44,6 +44,8 @@ export type TaskEvent =
   | { type: "model_retry"; reason: string; attempt: number; format: boolean }
   /** 게이트웨이 대기 순번. position 0 = 대기가 끝나 처리 시작 */
   | { type: "model_queue"; position: number; ahead: number }
+  /** 외부(상용) 공급자로 보냈다(5단계 M33): 본문 크기·가린 수(종류별). 가린 값 자체는 싣지 않는다 */
+  | { type: "external_send"; bytes: number; redacted: Partial<Record<string, number>>; total: number }
   /** 모델 서버 장애로 일시 정지했다(PRD 7.7). 대화·체크포인트는 그대로 — 사용자가 다시 시도하거나 중지한다 */
   | { type: "model_paused"; code: string; message: string; pause: number }
   | { type: "model_resumed"; pause: number }

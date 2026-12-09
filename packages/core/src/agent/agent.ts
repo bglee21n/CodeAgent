@@ -1,4 +1,5 @@
 import path from "node:path";
+import { containsRedactionMark } from "../model/redact.js";
 import { findBundledGit } from "../checkpoint/git.js";
 import { CheckpointStore, needsCheckpoint } from "../checkpoint/store.js";
 import { AGENTS_MD_FILE_CHARS, AGENTS_MD_TOTAL_CHARS, type ModelProfile, type ReasoningLevel, type Settings } from "../config/schema.js";
@@ -39,11 +40,16 @@ import type { TaskEvent, TaskStatus } from "./events.js";
 import { newTaskId, TaskLog } from "./log.js";
 import { ACT_INSTRUCTION, PLAN_INSTRUCTION, projectContext, SYSTEM_PROMPT } from "./prompt.js";
 
+/** 가림 표시가 든 도구 호출에 돌려주는 말(5단계 M33) */
+export const REDACTED_ARGUMENT =
+  "인자에 [가림:…] 표시가 있습니다. 외부 모델로 보낼 때 비밀값을 가린 자리라 실제 값이 아닙니다 — 그 값을 쓰거나 고치는 일은 하지 말고, 사람이 직접 넣어야 한다고 답에 적으세요. 가린 줄을 건드리지 않는 범위로 수정하세요.";
+
 /**
  * 에이전트 루프(1단계 계획 M7): 목표 → 계획 → 도구 실행 → 결과 확인 → 반복 → 완료 판단.
  * 수정이 있으면 끝내기 전에 언어 프로필의 검증 명령을 돌리고, 실패하면 로그를 붙여 다시 시킨다.
  */
 /** 작업 중 바꿀 수 있는 모델 연결(3단계 M21) */
+
 export interface LiveModel {
   provider: ModelProvider;
   profile: ModelProfile;
@@ -496,11 +502,20 @@ export class Agent {
       return { result, ran: true };
     };
 
-    const modelOptions = (): { signal?: AbortSignal; onEvent: (e: ModelEvent) => void } => ({
+    /** 외부 공급자로 보내며 가린 수(5단계 M33). 0 보다 크면 가림 표시가 든 도구 호출을 거부한다 */
+    let redactedSent = 0;
+    const onExternalSend = (e: Extract<ModelEvent, { type: "external_send" }>): void => {
+      redactedSent += e.total;
+      emit({ type: "external_send", bytes: e.bytes, redacted: e.redacted, total: e.total });
+    };
+    const modelOptions = (): { signal?: AbortSignal; onEvent: (e: ModelEvent) => void; secrets: readonly string[] } => ({
       ...(signal === undefined ? {} : { signal }),
+      // 외부 공급자면 작업 로그 마스킹과 같은 목록(모델 키·등록 도구·MCP 비밀값)을 정확 일치로 가린다
+      secrets: log.secretValues,
       onEvent: (e: ModelEvent) => {
         if (e.type === "content" || e.type === "reasoning") emit({ type: "model_delta", channel: e.type, text: e.delta });
         else if (e.type === "queue") emit({ type: "model_queue", position: e.position, ahead: e.ahead });
+        else if (e.type === "external_send") onExternalSend(e);
         else emit({ type: "model_retry", reason: e.reason, attempt: e.attempt, format: e.type === "format_retry" });
       },
     });
@@ -514,7 +529,13 @@ export class Agent {
             { role: "user", content: summaryPrompt(body, maxChars) },
           ],
         },
-        signal === undefined ? {} : { signal },
+        {
+          ...(signal === undefined ? {} : { signal }),
+          secrets: log.secretValues,
+          onEvent: (e: ModelEvent) => {
+            if (e.type === "external_send") onExternalSend(e);
+          },
+        },
       ));
       return response.content;
     };
@@ -686,8 +707,15 @@ export class Agent {
           if (turn.message.content.trim() !== "") emit({ type: "assistant", text: turn.message.content.trim() });
           for (const call of turn.calls) {
             const tool = toolMap.get(call.name);
+            // 외부로 보내며 가린 값을 모델이 그대로 쓰려 한다 — 찾을 내용이 안 맞거나 표시 글자가 파일에 들어간다(M33)
+            const masked = redactedSent > 0 && containsRedactionMark(call.input);
+            if (masked) emit({ type: "tool_result", callId: call.id, tool: call.name, ok: false, output: REDACTED_ARGUMENT });
             const { result, ran } =
-              tool === undefined ? { result: fail(`없는 도구: ${call.name}`), ran: false } : await execute(tool, call.input, call.id);
+              tool === undefined
+                ? { result: fail(`없는 도구: ${call.name}`), ran: false }
+                : masked
+                  ? { result: fail(REDACTED_ARGUMENT), ran: false }
+                  : await execute(tool, call.input, call.id);
             if (ran) for (const f of result.changedFiles ?? []) editsSinceVerify.add(f);
             current.push({ role: "tool", toolCallId: call.id, name: call.name, content: result.output });
           }

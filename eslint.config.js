@@ -38,6 +38,16 @@ export default tseslint.config(
       ],
     },
   },
+  // 외부 전송 비밀값 필터(5단계 M33)·허용 판정은 순수 함수 — 파일·네트워크·프로세스를 모른다(관문 external.ts 도 마찬가지)
+  {
+    files: ["packages/core/src/model/redact.ts", "packages/core/src/model/external.ts"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        { patterns: [{ group: ["node:*", "!node:buffer"], message: "비밀값 필터는 파일·네트워크를 모르는 순수 함수다" }] },
+      ],
+    },
+  },
   // 확장은 코어를 import 하지 않는다(별도 프로세스, protocol 메시지로만). core/·model/ 은 VS Code 없이 시험한다
   {
     files: ["packages/vscode/src/**/*.ts"],

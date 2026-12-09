@@ -14,7 +14,9 @@ export type ModelErrorCode =
   /** 프로필에 없는 추론 강도 */
   | "unsupported_reasoning"
   /** 재시도 후에도 도구 호출 형식이 틀림 */
-  | "tool_format";
+  | "tool_format"
+  /** 외부로 보내기 전 비밀값 필터 실패 — 보내지 않았다(5단계 M33) */
+  | "redaction_failed";
 
 const RETRYABLE: ReadonlySet<ModelErrorCode> = new Set(["network", "timeout", "stream_interrupted"]);
 

@@ -47,6 +47,11 @@ export class TaskLog {
     this.file = path.join(dir, `${taskId}.jsonl`);
   }
 
+  /** 가리는 값 목록(외부 전송 비밀값 필터도 같은 목록을 쓴다, 5단계 M33) */
+  get secretValues(): readonly string[] {
+    return this.secrets;
+  }
+
   /** 작업 중 모델을 바꾸면 새 연결의 비밀값도 가린다 */
   addSecrets(values: readonly string[]): void {
     for (const v of values) if (!this.secrets.includes(v)) this.secrets.push(v);

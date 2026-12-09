@@ -651,7 +651,7 @@ describe.runIf(process.platform === "win32")("모델 서버 장애 일시 정지
     expect((await client.finished(first.taskId)).result?.status).toBe("done");
     const again: TaskStartResult = await client.conn.sendRequest(Methods.taskStart, { goal: "답하라", model: "cloud", plan: false, mode: "auto" });
     expect((await client.finished(again.taskId)).result?.status).toBe("done");
-    expect(asked).toEqual([`cloud@${new URL(model.url).origin}:false`, `cloud@${new URL(model.url).origin}:false`]);
+    expect(asked).toEqual([`cloud@${new URL(model.url).origin}:true`, `cloud@${new URL(model.url).origin}:true`]);
     expect(model.requests).toHaveLength(2);
   }, 60000);
 

@@ -12,6 +12,7 @@
  *   - 그 뒤 조각 사이: idleMs
  * 503·429 의 Retry-After 는 재시도 간격으로 따른다(queueMs 를 넘지 않게).
  */
+import { bodyBytes, guardExternal } from "./external.js";
 import { SettingsError, type ResolvedModel } from "../config/load.js";
 import type { ModelProfile, Settings } from "../config/schema.js";
 import { agentDirs } from "../paths.js";
@@ -26,6 +27,8 @@ export interface ProviderConfig {
   profile: ModelProfile;
   timeouts: Settings["timeouts"];
   retry: Settings["retry"];
+  /** 외부(상용) 공급자 — 보내기 전 비밀값 필터 관문(model/external.ts)을 지난다(5단계 M33) */
+  external?: boolean;
 }
 
 export interface ProviderDeps {
@@ -66,7 +69,7 @@ export function createProvider(
     }
   }
   return new OpenAICompatibleProvider(
-    { baseUrl: connection.baseUrl, model: connection.model, apiKey, profile, timeouts: settings.timeouts, retry: settings.retry },
+    { baseUrl: connection.baseUrl, model: connection.model, apiKey, profile, timeouts: settings.timeouts, retry: settings.retry, external: connection.external },
     deps,
   );
 }
@@ -194,7 +197,15 @@ export class OpenAICompatibleProvider implements ModelProvider {
   }
 
   async chat(request: ChatRequest, options: ChatOptions = {}): Promise<ChatResponse> {
-    const body = this.buildBody(request);
+    let body: Record<string, unknown>;
+    if (this.config.external === true) {
+      // 외부 공급자: 비밀값을 가린 본문만 보낸다(필터가 실패하면 redaction_failed 로 보내지 않는다)
+      const guarded = guardExternal(request, [...(options.secrets ?? []), ...this.secrets]);
+      body = this.buildBody(guarded.request);
+      options.onEvent?.({ type: "external_send", bytes: bodyBytes(body), redacted: guarded.counts, total: guarded.total });
+    } else {
+      body = this.buildBody(request);
+    }
     const { attempts, baseDelayMs, maxDelayMs } = this.config.retry;
     for (let attempt = 1; ; attempt++) {
       try {

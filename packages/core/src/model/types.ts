@@ -49,11 +49,15 @@ export type ModelEvent =
   | { type: "retry"; attempt: number; delayMs: number; reason: string }
   /** 게이트웨이 대기 순번(PRD 15.1 queue/status). position 0 은 대기가 끝나 처리가 시작됐다는 뜻 */
   | { type: "queue"; position: number; ahead: number }
-  | { type: "format_retry"; attempt: number; reason: string };
+  | { type: "format_retry"; attempt: number; reason: string }
+  /** 외부(상용) 공급자로 보냈다(5단계 M33): 본문 크기와 가린 수(종류별). 가린 값은 싣지 않는다 */
+  | { type: "external_send"; bytes: number; redacted: Partial<Record<string, number>>; total: number };
 
 export interface ChatOptions {
   signal?: AbortSignal;
   onEvent?: (event: ModelEvent) => void;
+  /** 외부 공급자로 보낼 때 정확히 일치하면 가릴 값(작업 로그 마스킹 목록과 같다, 5단계 M33) */
+  secrets?: readonly string[];
 }
 
 export interface ModelProvider {

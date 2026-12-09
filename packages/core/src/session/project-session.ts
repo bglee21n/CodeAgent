@@ -62,7 +62,7 @@ export interface ExternalConsentRequest {
   model: string;
   /** 공급자 주소(origin) */
   provider: string;
-  /** 외부 전송 비밀값 필터가 켜져 있는지(M33 전에는 false) */
+  /** 외부 전송 비밀값 필터가 켜져 있는지(M33 부터 늘 켜짐 — 끄는 설정이 없다) */
   redaction: boolean;
 }
 export type ExternalConsentHandler = (request: ExternalConsentRequest, signal?: AbortSignal) => Promise<boolean>;
@@ -191,7 +191,7 @@ export class ProjectSession {
       throw new SettingsError("모델 선택", [`${model.connection.id}: 이 프로젝트에서 외부 모델로 처음 보내려면 확인이 필요한데 물을 화면이 없습니다(대화형 터미널이나 VS Code 에서 한 번 시작하세요)`]);
     }
     const ok = await ask(
-      { projectRoot: this.options.projectRoot, modelId: model.connection.id, model: model.connection.model, provider: providerOrigin(model.connection), redaction: false },
+      { projectRoot: this.options.projectRoot, modelId: model.connection.id, model: model.connection.model, provider: providerOrigin(model.connection), redaction: true },
       signal,
     );
     if (!ok) throw new SettingsError("모델 선택", [`${model.connection.id}: 외부 모델로 보내는 것을 확인하지 않아 작업을 시작하지 않았습니다`]);
