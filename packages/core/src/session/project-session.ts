@@ -3,7 +3,7 @@
  * CLI(`codeagent run`)와 확장용 코어 서버가 같은 조립을 쓴다. 신뢰 여부·비밀값 읽기·승인자는 부르는 쪽이 넘긴다
  * (CLI 는 신뢰 목록·DPAPI·터미널, 서버는 Workspace Trust·SecretStorage·승인 화면).
  */
-import { Agent, type TaskResult } from "../agent/agent.js";
+import { Agent, type BeforeWrite, type TaskResult } from "../agent/agent.js";
 import type { TaskEvent } from "../agent/events.js";
 import { newTaskId } from "../agent/log.js";
 import { loadLayers, workspaceSettingsFile, type EffectiveSettings } from "../config/layers.js";
@@ -34,6 +34,8 @@ export interface ProjectSessionOptions {
   watchIntervalMs?: number;
   gitExe?: string;
   commandParser?: CommandParser;
+  /** 파일 도구가 쓰기 직전 편집기 상태를 묻는다(확장 모드, 3단계 M23). CLI 는 없다 */
+  beforeWrite?: BeforeWrite;
 }
 
 export interface SettingsReload {
@@ -247,6 +249,7 @@ export class ProjectSession {
       ...(request.maxSteps === undefined ? {} : { maxSteps: request.maxSteps }),
       ...(this.options.gitExe === undefined ? {} : { gitExe: this.options.gitExe }),
       ...(this.options.commandParser === undefined ? {} : { commandParser: this.options.commandParser }),
+      ...(this.options.beforeWrite === undefined ? {} : { beforeWrite: this.options.beforeWrite }),
     });
     const modeFixed = request.mode !== undefined || this.selection.mode !== undefined;
     return { taskId: newTaskId(), goal: request.goal, agent, model, mode, modeFixed };

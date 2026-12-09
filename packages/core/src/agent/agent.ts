@@ -45,6 +45,9 @@ export interface LiveModel {
   reasoning?: ReasoningLevel;
 }
 
+/** 파일 도구가 쓰기 직전 화면에 묻는 결과(3단계 M23): 저장하지 않은 편집기 변경이 있으면 보류하고 묻는다 */
+export type BeforeWrite = (request: { taskId: string; paths: string[] }, signal?: AbortSignal) => Promise<{ proceed: true } | { proceed: false; reason: string }>;
+
 export interface AgentOptions {
   projectRoot: string;
   settings: Settings;
@@ -72,6 +75,8 @@ export interface AgentOptions {
   /** 로그에서 가릴 값(API 키 등) */
   secrets?: readonly string[];
   onEvent?: (event: TaskEvent) => void;
+  /** 파일 도구가 쓰기 직전(체크포인트 전)에 부른다. 없으면(CLI) 묻지 않는다 */
+  beforeWrite?: BeforeWrite;
 }
 
 export interface TaskResult {
@@ -232,6 +237,7 @@ export class Agent {
       ...(signal === undefined ? {} : { signal }),
       ...(o.commandParser === undefined ? {} : { commandParser: o.commandParser }),
       ...(vcs === undefined ? {} : { vcs }),
+      readHashes: new Map<string, string>(),
     };
     this.liveCtx = ctx;
     const tools: AgentTool[] = [...FILE_TOOLS, runCommandTool, ...(vcs === undefined ? [] : VCS_TOOLS)] as AgentTool[];
@@ -347,6 +353,16 @@ export class Agent {
         const why = auth.feedback === undefined ? "" : ` 이유: ${auth.feedback}`;
         const who = auth.by === "policy" ? "정책이 이 도구 호출을 막았다." : "사용자가 이 도구 호출을 거절했다.";
         return { result: fail(`${who}${why} 다른 방법을 찾거나, 필요하면 답으로 사용자에게 물어라.`), ran: false };
+      }
+      // 편집기에서 고치는 중(저장 안 함)인 파일이면 보류하고 묻는다(PRD 7.7). 덮어쓰는 선택지는 없다
+      const paths = auth.classification.paths ?? [];
+      if (o.beforeWrite !== undefined && tool.proposal !== undefined && paths.length > 0) {
+        const answer = await o.beforeWrite({ taskId, paths }, signal).catch((error: unknown) => ({ proceed: false as const, reason: `편집기 상태를 확인하지 못했습니다: ${String(error)}` }));
+        if (!answer.proceed) {
+          emit({ type: "tool_denied", callId, tool: tool.name, by: "user", feedback: answer.reason });
+          checkCancel();
+          return { result: fail(`${answer.reason} 이 파일은 고치지 말고, 필요하면 답으로 사용자에게 알려라.`), ran: false };
+        }
       }
       if (needsCheckpoint(auth.classification.grade)) await snapshot(`단계 ${steps}: ${tool.name}`);
       checkCancel();

@@ -70,6 +70,8 @@ import {
   PROTOCOL_VERSION,
   QueueStatusParamsSchema,
   SecretGetResultSchema,
+  EditorConfirmOverwriteResultSchema,
+  EditorDirtyFilesResultSchema,
   TaskCancelParamsSchema,
   TaskHistoryParamsSchema,
   TaskLogParamsSchema,
@@ -87,6 +89,8 @@ import {
   type ModelSummary,
   type QueueStatusResult,
   type SecretGetParams,
+  type EditorConfirmOverwriteParams,
+  type EditorDirtyFilesParams,
   type SettingsSummary,
   type TaskEventParams,
   type TaskFinishedParams,
@@ -254,6 +258,7 @@ export class CoreServer {
         };
         void this.connection.sendNotification(Methods.configChanged, notice);
       },
+      ...(params.capabilities.editor === true ? { beforeWrite: this.beforeWrite } : {}),
       ...(this.options.gitExe === undefined ? {} : { gitExe: this.options.gitExe }),
       ...(this.options.watchIntervalMs === undefined ? {} : { watchIntervalMs: this.options.watchIntervalMs }),
     });
@@ -281,6 +286,34 @@ export class CoreServer {
       if (value !== null && value !== "") this.secretCache.set(name, value);
     }
   }
+
+  /**
+   * 파일 도구가 쓰기 직전(3단계 M23, PRD 7.7): 편집기에서 저장하지 않은 변경이 있는 파일이면 보류하고 묻는다.
+   * 답은 저장 후 진행 / 에이전트 수정 취소 둘뿐 — 저장하지 않은 내용을 덮어쓰는 선택지는 없다.
+   */
+  private readonly beforeWrite = async (request: { taskId: string; paths: string[] }, signal?: AbortSignal): Promise<{ proceed: true } | { proceed: false; reason: string }> => {
+    const dirtyParams: EditorDirtyFilesParams = { paths: request.paths };
+    const dirty = EditorDirtyFilesResultSchema.safeParse(await this.connection.sendRequest(Methods.editorDirtyFiles, dirtyParams));
+    if (!dirty.success) return { proceed: false, reason: `editor/dirtyFiles 응답이 잘못됐습니다: ${describeIssues(dirty.error)}` };
+    if (dirty.data.dirty.length === 0) return { proceed: true };
+    const source = new CancellationTokenSource();
+    const onAbort = (): void => source.cancel();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      const confirmParams: EditorConfirmOverwriteParams = { taskId: request.taskId, paths: dirty.data.dirty };
+      const raw: unknown = await this.connection.sendRequest(Methods.editorConfirmOverwrite, confirmParams, source.token);
+      const answer = EditorConfirmOverwriteResultSchema.safeParse(raw);
+      if (answer.success && answer.data.choice === "saved") {
+        // 저장했다고 답했어도 다시 본다 — 여전히 수정 중이면 진행하지 않는다
+        const again = EditorDirtyFilesResultSchema.safeParse(await this.connection.sendRequest(Methods.editorDirtyFiles, dirtyParams));
+        if (again.success && again.data.dirty.length === 0) return { proceed: true };
+        return { proceed: false, reason: `편집기에 아직 저장하지 않은 변경이 있습니다: ${dirty.data.dirty.join(", ")}.` };
+      }
+      return { proceed: false, reason: `사용자가 편집기에서 고치는 중인 파일이라 에이전트 수정을 취소했습니다: ${dirty.data.dirty.join(", ")}.` };
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+    }
+  };
 
   private readonly approve: Approver = async (request, signal): Promise<ApprovalAnswer> => {
     const source = new CancellationTokenSource();

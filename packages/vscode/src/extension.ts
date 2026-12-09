@@ -4,6 +4,7 @@
  */
 import * as vscode from "vscode";
 import { DiffApprovals } from "./approval-ui.js";
+import { confirmOverwrite, dirtyFiles } from "./host/editor.js";
 import { Secrets } from "./host/secrets.js";
 import { SettingsPanel } from "./settings/panel.js";
 import { ChatView } from "./chat-view.js";
@@ -36,6 +37,9 @@ export function activate(context: vscode.ExtensionContext): CodeAgentApi {
       approve: (params, token) => (ref.chat === undefined ? Promise.resolve({ approved: false }) : ref.chat.approve(folder, params, token)),
       // 비밀값은 SecretStorage 에서만(코어는 메모리에만 둔다)
       secrets: (params) => secrets.get(params, () => sessions.existing(folder)?.current()),
+      // 사용자 동시 편집(M23): 저장하지 않은 편집기 변경이 있는 파일은 보류하고 묻는다
+      dirtyFiles: (params) => dirtyFiles(folder, params),
+      confirmOverwrite: (params, token) => confirmOverwrite(folder, params, token),
     }),
     listeners: (folder) => (ref.chat === undefined ? {} : ref.chat.listenersFor(folder)),
   });

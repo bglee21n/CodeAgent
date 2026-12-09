@@ -2,6 +2,7 @@
  * 기본 파일 도구(PRD 7.3): 읽기, 파일 찾기, 내용 검색, 검색·치환 편집, 새 파일 쓰기.
  * 경로는 모두 ProjectFs 로 해석한다(프로젝트 밖·금지 이름·.agentignore 차단).
  */
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createTwoFilesPatch } from "diff";
@@ -33,6 +34,24 @@ function readDecoded(file: ResolvedPath, ctx: ToolContext): DecodedText | ToolRe
   if (decoded.binary) return fail(`바이너리 파일이라 읽지 않습니다: ${file.rel}`);
   return decoded;
 }
+
+function hashOf(bytes: Buffer): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+/** 읽은 시점의 내용을 기억한다(read_file·편집·쓰기 뒤) */
+function remember(ctx: ToolContext, file: ResolvedPath, bytes: Buffer): void {
+  ctx.readHashes?.set(file.rel, hashOf(bytes));
+}
+
+/** 읽은 뒤 사용자·다른 프로그램이 바꿨으면 편집하지 않는다(PRD 7.7) */
+function changedSinceRead(ctx: ToolContext, file: ResolvedPath): boolean {
+  const known = ctx.readHashes?.get(file.rel);
+  if (known === undefined || !existsSync(file.abs)) return false;
+  return hashOf(readFileSync(file.abs)) !== known;
+}
+
+export const CHANGED_SINCE_READ = "읽은 뒤 파일이 바뀌었습니다(사용자가 고쳤거나 다른 명령이 바꿈). read_file 로 다시 읽고 지금 내용에 맞춰 고쳐라";
 
 function isResult(value: DecodedText | ToolResult): value is ToolResult {
   return "ok" in value;
@@ -68,6 +87,7 @@ export const readFileTool: AgentTool<z.infer<typeof ReadInput>> = {
     }
     const decoded = readDecoded(file, ctx);
     if (isResult(decoded)) return decoded;
+    remember(ctx, file, readFileSync(file.abs));
     const lines = decoded.text.split("\n");
     if (lines.length > 1 && lines.at(-1) === "") lines.pop();
     const start = (input.offset ?? 1) - 1;
@@ -221,6 +241,7 @@ function prepareEdit(input: z.infer<typeof EditInput>, ctx: ToolContext): Prepar
     return failed(pathError(error));
   }
   if (!existsSync(file.abs)) return failed(fail(`파일이 없습니다: ${file.rel}. 새 파일은 write_file 로 만드세요.`));
+  if (changedSinceRead(ctx, file)) return failed(fail(`${file.rel}: ${CHANGED_SINCE_READ}`));
   const decoded = readDecoded(file, ctx);
   if (isResult(decoded)) return failed(decoded);
   if (decoded.encoding === "unknown") return failed(fail(`인코딩을 판정할 수 없어 수정하지 않습니다: ${file.rel}`));
@@ -257,6 +278,7 @@ export const editFileTool: AgentTool<z.infer<typeof EditInput>> = {
     const prepared = prepareEdit(input, ctx);
     if (!prepared.ok) return prepared.result;
     writeFileSync(prepared.file.abs, prepared.bytes);
+    remember(ctx, prepared.file, prepared.bytes);
     return {
       ok: true,
       output: `${prepared.summary}\n${clip(prepared.diff, MAX_DIFF_CHARS)}`,
@@ -315,6 +337,7 @@ export const writeFileTool: AgentTool<z.infer<typeof WriteInput>> = {
     if (!prepared.ok) return prepared.result;
     mkdirSync(path.dirname(prepared.file.abs), { recursive: true });
     writeFileSync(prepared.file.abs, prepared.bytes, { flag: "wx" });
+    remember(ctx, prepared.file, prepared.bytes);
     return { ok: true, output: prepared.summary, diff: prepared.diff, changedFiles: [prepared.file.rel] };
   },
 };

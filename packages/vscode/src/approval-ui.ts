@@ -8,6 +8,7 @@
 import type { ApprovalRequest } from "@codeagent/protocol";
 import * as vscode from "vscode";
 import type { ApprovalUi, ChatView } from "./chat-view.js";
+import { dirtyIn } from "./host/editor.js";
 import { ApprovalFlow, type ApprovalPorts, type FileApproval } from "./model/approval-flow.js";
 import { PROPOSED_SCHEME, type VirtualDocs } from "./virtual-docs.js";
 
@@ -108,6 +109,11 @@ export class DiffApprovals implements ApprovalUi, vscode.Disposable {
 
   show(folder: vscode.WorkspaceFolder, request: ApprovalRequest): void {
     void this.flow.show(request.id, folder.uri.toString());
+  }
+
+  /** 셸 명령 승인 카드의 "저장하지 않은 파일 N개" 경고(M23 — 명령이 바꿀 파일은 미리 알 수 없다) */
+  dirtyCount(folder: vscode.WorkspaceFolder): number {
+    return dirtyIn(folder).length;
   }
 
   confirmApprove(folder: vscode.WorkspaceFolder, id: string): Promise<boolean> {

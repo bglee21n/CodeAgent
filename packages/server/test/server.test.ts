@@ -487,6 +487,57 @@ async function fakeGateway(): Promise<string> {
   return `http://127.0.0.1:${(gateway.address() as AddressInfo).port}/v1`;
 }
 
+describe.runIf(process.platform === "win32")("사용자 동시 편집(M23)", () => {
+  const editorHost = (dirty: string[], choice: "saved" | "cancel", log: string[]) => (conn: MessageConnection): void => {
+    let saved = false;
+    conn.onRequest(Methods.editorDirtyFiles, (p: { paths: string[] }) => {
+      log.push(`dirty:${p.paths.join(",")}`);
+      return { dirty: saved ? [] : p.paths.filter((x) => dirty.includes(x)) };
+    });
+    conn.onRequest(Methods.editorConfirmOverwrite, (p: { paths: string[] }) => {
+      log.push(`confirm:${p.paths.join(",")}`);
+      saved = choice === "saved";
+      return { choice };
+    });
+  };
+
+  it("수정 중 파일: 취소하면 쓰지 않는다", async () => {
+    model = await startFakeServer(say("1. a.txt 를 고친다"), editCall(), say("두었습니다."));
+    writeSettings(model.url);
+    const log: string[] = [];
+    const client = connect(editorHost(["a.txt"], "cancel", log));
+    await initialize(client, { capabilities: { editor: true } });
+    const started: TaskStartResult = await client.conn.sendRequest(Methods.taskStart, { goal: "hello 를 hi 로", mode: "auto" });
+    await client.finished(started.taskId);
+    expect(log).toEqual(["dirty:a.txt", "confirm:a.txt"]);
+    expect(readFileSync(path.join(project, "a.txt"), "utf8")).toBe("hello\n");
+  }, 60000);
+
+  it("수정 중 파일: 저장 후 진행이면 다시 확인하고 쓴다", async () => {
+    model = await startFakeServer(say("1. a.txt 를 고친다"), editCall(), say("고쳤습니다."));
+    writeSettings(model.url);
+    const log: string[] = [];
+    const client = connect(editorHost(["a.txt"], "saved", log));
+    await initialize(client, { capabilities: { editor: true } });
+    const started: TaskStartResult = await client.conn.sendRequest(Methods.taskStart, { goal: "hello 를 hi 로", mode: "auto" });
+    await client.finished(started.taskId);
+    expect(log).toEqual(["dirty:a.txt", "confirm:a.txt", "dirty:a.txt"]);
+    expect(readFileSync(path.join(project, "a.txt"), "utf8")).toBe("hi\n");
+  }, 60000);
+
+  it("editor 능력이 없으면(CLI 와 같다) 묻지 않는다", async () => {
+    model = await startFakeServer(say("1. a.txt 를 고친다"), editCall(), say("고쳤습니다."));
+    writeSettings(model.url);
+    const log: string[] = [];
+    const client = connect(editorHost(["a.txt"], "cancel", log));
+    await initialize(client);
+    const started: TaskStartResult = await client.conn.sendRequest(Methods.taskStart, { goal: "hello 를 hi 로", mode: "auto" });
+    await client.finished(started.taskId);
+    expect(log).toEqual([]);
+    expect(readFileSync(path.join(project, "a.txt"), "utf8")).toBe("hi\n");
+  }, 60000);
+});
+
 describe("설정 화면·로그인·템플릿(M22)", () => {
   it("config/describe·validate·update: 워크스페이스에서 넓히는 값은 막고, 사용자 범위는 파일에 쓴다", async () => {
     model = await startFakeServer(say("끝"));

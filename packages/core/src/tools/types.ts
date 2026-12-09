@@ -19,6 +19,11 @@ export interface ToolContext {
   commandParser?: CommandParser;
   /** 형상 관리 작업 사본(없으면 형상 관리 도구가 꺼진다) */
   vcs?: VcsAdapter;
+  /**
+   * 파일 도구가 읽은 시점의 내용 해시(PRD 7.7, 3단계 M23). 편집 직전에 다시 비교해 달라졌으면 편집하지 않고
+   * 다시 읽으라고 돌려준다. 없으면(init 처럼 한 번 쓰는 곳) 확인하지 않는다.
+   */
+  readHashes?: Map<string, string>;
   /** 셸 명령의 실시간 출력 */
   onOutput?: (text: string) => void;
 }

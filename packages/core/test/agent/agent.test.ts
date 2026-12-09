@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { Agent, type AgentOptions } from "../../src/agent/agent.js";
@@ -282,6 +282,72 @@ describe.runIf(windows)("에이전트 루프(가짜 모델)", () => {
     const { a } = agent(provider, { plan: false, maxSteps: 3 });
     const result = await a.run("읽기만 반복");
     expect(result).toMatchObject({ status: "max_steps", steps: 3 });
+  }, 60000);
+
+  it("사용자 동시 편집(M23): 편집기에서 고치는 중이면 보류하고 묻는다 — 취소하면 쓰지 않고 이유를 모델에게", async () => {
+    project = tempProject({ "a.txt": "hello\n" });
+    const provider = new ScriptedProvider([
+      call("edit_file", { path: "a.txt", old_text: "hello", new_text: "bye" }),
+      answer("a.txt 는 사용자가 고치는 중이라 두었다"),
+    ]);
+    const asked: { taskId: string; paths: string[] }[] = [];
+    const { a, events } = agent(provider, {
+      plan: false,
+      beforeWrite: (request) => {
+        asked.push(request);
+        return Promise.resolve({ proceed: false, reason: "사용자가 편집기에서 고치는 중인 파일이라 에이전트 수정을 취소했습니다: a.txt." });
+      },
+    });
+    const result = await a.run("a.txt 를 고쳐라");
+    expect(result.status).toBe("done");
+    expect(asked[0]?.paths).toEqual(["a.txt"]);
+    expect(readFileSync(path.join(project.root, "a.txt"), "utf8")).toBe("hello\n");
+    const toolMessage = provider.requests[1]?.messages.find((m): m is Extract<ChatMessage, { role: "tool" }> => m.role === "tool");
+    expect(toolMessage?.content).toContain("고치는 중");
+    expect(events.some((e) => e.type === "tool_denied" && e.by === "user")).toBe(true);
+    // 체크포인트도 만들지 않는다(쓰기 전 확인이 먼저)
+    expect(events.some((e) => e.type === "checkpoint" && e.label.includes("edit_file"))).toBe(false);
+  }, 60000);
+
+  it("사용자 동시 편집(M23): 저장 후 진행이면 그대로 쓴다, 읽기 도구는 묻지 않는다", async () => {
+    project = tempProject({ "a.txt": "hello\n" });
+    const provider = new ScriptedProvider([
+      call("read_file", { path: "a.txt" }),
+      call("edit_file", { path: "a.txt", old_text: "hello", new_text: "bye" }),
+      answer("고쳤다"),
+    ]);
+    const asked: string[][] = [];
+    const { a } = agent(provider, {
+      plan: false,
+      beforeWrite: (request) => {
+        asked.push(request.paths);
+        return Promise.resolve({ proceed: true });
+      },
+    });
+    await a.run("a.txt 를 고쳐라");
+    expect(asked).toEqual([["a.txt"]]);
+    expect(readFileSync(path.join(project.root, "a.txt"), "utf8")).toBe("bye\n");
+  }, 60000);
+
+  it("읽은 뒤 바뀐 파일(M23): 편집하지 않고 다시 읽으라고 돌려주고, 다시 읽은 뒤에는 고친다", async () => {
+    project = tempProject({ "a.txt": "hello\n" });
+    const root = project.root;
+    const provider = new ScriptedProvider([
+      call("read_file", { path: "a.txt" }),
+      // 모델이 생각하는 사이 사용자가 파일을 고쳤다
+      (): ChatResponse => {
+        writeFileSync(path.join(root, "a.txt"), "hello world\n");
+        return { content: "", reasoning: "", toolCalls: [{ id: "x1", name: "edit_file", arguments: JSON.stringify({ path: "a.txt", old_text: "hello", new_text: "bye" }) }], finishReason: "tool_calls", usage: undefined };
+      },
+      call("read_file", { path: "a.txt" }),
+      call("edit_file", { path: "a.txt", old_text: "hello world", new_text: "bye world" }),
+      answer("다시 읽고 고쳤다"),
+    ]);
+    const { a } = agent(provider, { plan: false });
+    await a.run("a.txt 를 고쳐라");
+    const tools = provider.requests[2]?.messages.filter((m): m is Extract<ChatMessage, { role: "tool" }> => m.role === "tool") ?? [];
+    expect(tools.at(-1)?.content).toContain("읽은 뒤 파일이 바뀌었습니다");
+    expect(readFileSync(path.join(root, "a.txt"), "utf8")).toBe("bye world\n");
   }, 60000);
 
   it("모델 오류는 failed 로 끝난다", async () => {
