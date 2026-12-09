@@ -8,3 +8,4 @@ coverage/
 release/
 packages/vscode/out/
 packages/vscode/dist-webview/
+.gradle/

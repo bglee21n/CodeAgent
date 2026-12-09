@@ -1,0 +1,11 @@
+import { check, read, section, tags } from "./nx.mjs";
+const xml = read("Base/EmpList.xfdl");
+const p = [];
+const layout = section(xml, "Layout") ?? "";
+if (!tags(layout, "Edit").some((e) => e.id === "edt_phone")) p.push("Layout 에 Edit edt_phone 없음");
+const binds = tags(section(xml, "Bind") ?? "", "BindItem");
+if (!binds.some((b) => b.compid === "edt_phone" && b.propid === "value" && b.datasetid === "ds_emp" && b.columnid === "PHONE")) p.push("edt_phone → ds_emp.PHONE 바인딩 없음");
+if (!binds.some((b) => b.compid === "edt_name" && b.columnid === "EMP_NAME")) p.push("edt_name 바인딩이 바뀌었다");
+const ids = binds.map((b) => b.id);
+if (new Set(ids).size !== ids.length) p.push(`BindItem id 중복: ${ids.join(",")}`);
+check(p);

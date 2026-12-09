@@ -43,9 +43,9 @@ async function runReal(folder) {
     const core = await api.chat.ensureCore(v);
     console.log(`    모델 ${core.info.settings.defaultModel}, 모드 ${core.info.selection.mode ?? core.info.settings.defaultMode}`);
   });
-  await step("실제 모델로 작업: diff 승인 → 검증 → 완료", async () => {
+  /** 작업 하나: diff 는 승인, 그 밖의 명령 승인은 거절하며 끝까지 */
+  const runApproving = async (goal) => {
     const done = api.chat.waitFinished(folder);
-    const goal = "calc.js 의 add 함수가 두 수를 빼고 있다. 더하도록 고쳐라. npm test 가 통과해야 한다.";
     assert.ok(await api.chat.startTask(goal, folder), "작업을 시작하지 못했습니다");
     let settled = false;
     let approvedDiffs = 0;
@@ -68,18 +68,27 @@ async function runReal(folder) {
       }
       await new Promise((r) => setTimeout(r, 200));
     }
-    result = (await done).result;
-    const entries = v.state.snapshot().entries;
-    const kinds = entries.map((e) => e.kind);
-    console.log(`    상태 ${result?.status}, ${result?.steps}단계, diff 승인 ${approvedDiffs}회, 명령 거절 ${rejected}회, 검증 ${kinds.filter((k) => k === "verify").length}회`);
-    console.log(`    요약: ${String(result?.summary ?? "").split("\n")[0].slice(0, 160)}`);
-    assert.equal(result?.status, "done", JSON.stringify(result));
+    const finished = (await done).result;
+    const verifies = v.state.snapshot().entries.filter((e) => e.kind === "verify");
+    console.log(`    상태 ${finished?.status}, ${finished?.steps}단계, diff 승인 ${approvedDiffs}회, 명령 거절 ${rejected}회, 검증 ${verifies.length}회`);
+    console.log(`    요약: ${String(finished?.summary ?? "").split("\n")[0].slice(0, 160)}`);
+    assert.equal(finished?.status, "done", JSON.stringify(finished));
     assert.ok(approvedDiffs >= 1, "diff 승인이 한 번도 없었습니다");
+    return { result: finished, verifies };
+  };
+  await step("실제 모델로 작업: diff 승인 → 검증 → 완료", async () => {
+    ({ result } = await runApproving("calc.js 의 add 함수가 두 수를 빼고 있다. 더하도록 고쳐라. npm test 가 통과해야 한다."));
     assert.match(fs.readFileSync(file, "utf8"), /a\s*\+\s*b/);
   });
   await step("되돌리기", async () => {
     await api.chat.sessionsFor(folder).current().checkpointRestore(result.startCheckpoint);
     assert.match(fs.readFileSync(file, "utf8"), /a\s*-\s*b/);
+  });
+  await step("실제 모델로 넥사크로 화면(4단계 M31): diff 승인 → 넥사크로 린트 검증", async () => {
+    const xfdl = path.join(folder.uri.fsPath, "ui", "Base", "EmpList.xfdl");
+    const { verifies } = await runApproving('ui/Base/EmpList.xfdl 화면에서 btn_search 단추의 글자를 "조회" 에서 "검색" 으로 바꿔라. 다른 부분은 바꾸지 마라.');
+    assert.match(fs.readFileSync(xfdl, "utf8"), /id="btn_search"[^>]*text="검색"/);
+    assert.ok(verifies.some((e) => e.command === "nexacro-lint"), `넥사크로 린트 검증이 없습니다: ${JSON.stringify(verifies.map((e) => e.command))}`);
   });
 }
 
@@ -177,6 +186,43 @@ exports.run = async function run() {
     assert.match(edit, /src\/lib\.ts 에 새 오류/);
   });
 
+  await step("규칙 후보 카드(4단계 M30): 작업 뒤 후보 → 반영 → diff 승인 → AGENTS.md", async () => {
+    const agentsMd = path.join(folder.uri.fsPath, "AGENTS.md");
+    assert.equal(fs.existsSync(agentsMd), false);
+    const done = api.chat.waitFinished(folder);
+    assert.ok(await api.chat.startTask("[rule] a.txt 를 읽어라. 앞으로 커밋 메시지는 한국어로 쓴다.", folder), "작업을 시작하지 못했습니다");
+    const ruleDone = await Promise.race([done, new Promise((_, reject) => setTimeout(() => reject(new Error("규칙 작업이 60초 안에 끝나지 않았습니다")), 60000))]);
+    assert.equal(ruleDone.result?.status, "done", JSON.stringify(ruleDone));
+    const v = api.chat.viewFor(folder);
+    // 후보는 task/finished 다음에 rule_candidates 이벤트로 온다
+    const card = await waitFor("규칙 후보 카드", () => v.state.snapshot().entries.find((e) => e.kind === "rules"));
+    assert.equal(card.items.length, 1, JSON.stringify(card));
+    const item = card.items[0];
+    assert.equal(item.rule, "커밋 메시지는 한국어로 쓴다");
+    assert.equal(item.file, "AGENTS.md");
+    assert.equal(item.newFile, true);
+    assert.equal(item.state, "pending");
+    // 카드의 "반영" 단추와 같은 메시지
+    const applying = api.chat.onMessage({ type: "ruleApply", entry: card.id, candidate: item.id });
+    const proposed = await waitFor("AGENTS.md diff 승인 편집기", () => {
+      const doc = vscode.window.activeTextEditor?.document;
+      return doc?.uri.scheme === "codeagent-proposed" ? doc : undefined;
+    });
+    assert.match(proposed.getText(), /- 커밋 메시지는 한국어로 쓴다/);
+    assert.equal(fs.existsSync(agentsMd), false, "승인 전에 쓰면 안 됩니다");
+    const approval = v.state.snapshot().entries.find((e) => e.kind === "approval" && e.tool === "write_file");
+    assert.equal(approval?.grade, "write_protected", JSON.stringify(approval));
+    await vscode.commands.executeCommand("codeagent.approveProposal", proposed.uri);
+    await applying;
+    const after = v.state.snapshot().entries.find((e) => e.id === card.id).items[0];
+    assert.equal(after.state, "applied", JSON.stringify(after));
+    assert.ok(after.checkpoint, "반영 전 체크포인트가 카드에 없습니다");
+    assert.match(fs.readFileSync(agentsMd, "utf8"), /^## .+\n\n- 커밋 메시지는 한국어로 쓴다\n$/);
+    // 카드의 "반영 전으로 되돌리기"가 쓰는 체크포인트(확인 창은 건너뛰고 같은 코어 요청)
+    await api.chat.sessionsFor(folder).current().checkpointRestore(after.checkpoint);
+    assert.equal(fs.existsSync(agentsMd), false, "되돌린 뒤에도 AGENTS.md 가 남았습니다");
+  });
+
   await step("저장하지 않은 편집기 파일 수(셸 명령 승인 카드 경고)", async () => {
     const doc = await vscode.workspace.openTextDocument(file);
     const editor = await vscode.window.showTextDocument(doc);
@@ -196,5 +242,22 @@ exports.run = async function run() {
   await step("설정 화면 열기", async () => {
     await vscode.commands.executeCommand("codeagent.openSettings");
     await waitFor("설정 패널", () => vscode.window.tabGroups.all.flatMap((g) => g.tabs).some((t) => t.label.includes("설정")));
+  });
+
+  await step("설정 화면의 4단계 항목: 도구·MCP 서버·LSP·규칙 후보·넥사크로 패턴", async () => {
+    const fields = await waitFor("설정 항목", () => api.settings.described?.fields);
+    const field = (key) => {
+      const f = fields.find((x) => x.key === key);
+      assert.ok(f, `설정 화면에 ${key} 가 없습니다`);
+      return f;
+    };
+    // 사용자 범위에만: 도구 등록·MCP 서버·규칙 자동 반영. 워크스페이스는 끄기·켜고 끄기만
+    for (const key of ["tools.registered", "mcp.servers", "agentsMd.autoApplyAdditions", "agentsMd.ruleTriggers", "lsp.waitMs"]) {
+      assert.equal(field(key).userEditable, true, key);
+      assert.equal(field(key).workspaceEditable, false, key);
+    }
+    for (const key of ["tools.disabled", "mcp.disabled", "lsp.diagnosticsAfterEdit"]) assert.equal(field(key).workspaceEditable, true, key);
+    const patterns = api.settings.templates?.patterns ?? [];
+    for (const name of ["transaction", "dataset-loop", "grid-bind"]) assert.ok(patterns.some((p) => p.name === name), `넥사크로 패턴 ${name} 이 없습니다`);
   });
 };

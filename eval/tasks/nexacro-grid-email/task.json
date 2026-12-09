@@ -1,0 +1,14 @@
+{
+  "id": "nexacro-grid-email",
+  "language": "nexacro",
+  "vcs": "none",
+  "note": "Dataset 열 추가와 그리드 열·머리·본문 셀",
+  "instruction": "Base/EmpList.xfdl 에 이메일을 보이게 하라: ds_emp 에 EMAIL 열(type STRING, size 100)을 PHONE 뒤에 더하고, grd_emp 그리드에 전화 다음 네 번째 열로 머리 글자 \"이메일\", 본문은 EMAIL 열을 보이게 하라. 다른 부분은 바꾸지 마라.",
+  "check": {
+    "command": "node .grade/check.mjs",
+    "timeoutMs": 60000
+  },
+  "requires": [
+    "node"
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "id": "nexacro-bind-phone",
+  "language": "nexacro",
+  "vcs": "none",
+  "note": "편집 상자 추가와 BindItem 바인딩",
+  "instruction": "Base/EmpList.xfdl 에 전화번호 편집 상자 edt_phone 을 edt_name 오른쪽(btn_search 와 겹치지 않게)에 더하고, ds_emp 의 PHONE 열에 바인딩하라(Bind 절). 다른 부분은 바꾸지 마라.",
+  "check": {
+    "command": "node .grade/check.mjs",
+    "timeoutMs": 60000
+  },
+  "requires": [
+    "node"
+  ]
+}

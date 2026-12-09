@@ -1,0 +1,14 @@
+{
+  "id": "nexacro-callback-count",
+  "language": "nexacro",
+  "vcs": "none",
+  "note": "트랜잭션 콜백의 실패 판정과 건수 표시",
+  "instruction": "Base/EmpList.xfdl 의 fn_callback 을 채워라: 트랜잭션이 실패하면 errorMsg 를 this.alert 로 보여 주고 끝낸다. 서비스 id 가 \"search\" 인 조회가 성공하면 sta_count 의 글자를 \"총 N건\"(N 은 ds_emp 행 수, 예: 총 3건)으로 바꾼다. 다른 부분은 바꾸지 마라.",
+  "check": {
+    "command": "node .grade/check.mjs",
+    "timeoutMs": 60000
+  },
+  "requires": [
+    "node"
+  ]
+}

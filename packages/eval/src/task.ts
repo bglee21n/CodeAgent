@@ -10,6 +10,9 @@
  * 2단계(M16): unchanged 는 스냅샷 그대로여야 하는 경로(파일·폴더 — 폴더는 파일이 늘거나 줄어도 실패),
  * absent 는 있으면 안 되는 경로다. 채점 명령·기대 파일보다 먼저 본다.
  * repo/.vscode/settings.json 이 있으면 운영과 같은 워크스페이스 층으로 얹는다(평가 폴더는 신뢰한다).
+ *
+ * 4단계(M31): userSettings 는 평가용 사용자 설정 조각이다 — 사용자 범위에만 있는 설정(등록 도구·MCP 서버)을
+ * 과제가 쓰게 한다. 평가 하네스에만 있고 운영 설정 층과 무관하다. 글 값의 "{taskDir}" 은 과제 폴더 절대 경로로 바꾼다.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -43,6 +46,8 @@ export const TaskSpecSchema = z.strictObject({
   maxSteps: z.number().int().positive().optional(),
   /** 무엇을 보는 과제인지 한 줄 */
   note: z.string().optional(),
+  /** 평가용 사용자 설정 조각(사용자 설정 위에 합친다, M31) */
+  userSettings: z.record(z.string(), z.unknown()).optional(),
 });
 export type TaskSpec = z.infer<typeof TaskSpecSchema>;
 
@@ -87,6 +92,16 @@ export function loadTasks(root: string, filter?: string): LoadedTask[] {
     .sort()
     .map((name) => loadTask(path.join(root, name)))
     .filter((t) => filter === undefined || t.spec.id.includes(filter));
+}
+
+/** 조각의 글 값에서 "{taskDir}" 을 바꾼다 */
+export function expandTaskDir(value: unknown, taskDir: string): unknown {
+  if (typeof value === "string") return value.replaceAll("{taskDir}", taskDir);
+  if (Array.isArray(value)) return value.map((v) => expandTaskDir(v, taskDir));
+  if (typeof value === "object" && value !== null) {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, expandTaskDir(v, taskDir)]));
+  }
+  return value;
 }
 
 function isDir(p: string): boolean {

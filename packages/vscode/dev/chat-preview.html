@@ -42,5 +42,23 @@ const state = {
     ] } };
 if (params.get("busy") === "0") { state.chat.busy = false; delete state.chat.queue; state.chat.entries = state.chat.entries.filter((e) => e.kind !== "approval"); }
 if (params.get("empty") === "1") { state.chat = { busy: false, entries: [] }; }
+// 규칙 후보 카드(4단계 M30): ?rules=1 — 대기·충돌·상한·공통·처리된 상태와 자동 반영분
+if (params.get("rules") === "1") {
+  state.chat.busy = false; delete state.chat.queue;
+  state.chat.entries = state.chat.entries.filter((e) => e.kind !== "approval");
+  const c = (id, rule, extra) => ({ id, sentence: `앞으로 ${rule}`, rule, file: "api/AGENTS.md", heading: "코딩 규칙", newHeading: false, newFile: false, common: false, state: "pending", ...extra });
+  state.chat.entries.push({ kind: "rules", id: "r1", taskId: "t1", error: "rules[2].scope: 범위가 아닙니다(web2)",
+    applied: [{ rule: "System.out.println 대신 Logger 를 쓴다", file: "api/AGENTS.md", diff: "--- a/api/AGENTS.md\n+++ b/api/AGENTS.md\n@@ -3,2 +3,3 @@\n ## 코딩 규칙\n - 서비스는 인터페이스로 나눈다\n+- System.out.println 대신 Logger 를 쓴다", checkpoint: "cp1" }],
+    items: [
+      c("k1", "SQL 은 바인드 변수로만 쓴다"),
+      c("k2", "커밋 메시지는 한국어로 쓴다", { heading: "공통 규칙", common: true, newHeading: true }),
+      c("k3", "날짜는 yyyy-MM-dd 로 통일한다", { conflict: "- 날짜는 yyyy/MM/dd 로 쓴다" }),
+      c("k4", "테스트에는 경계값 케이스를 넣는다 — 매우 긴 규칙 문장이 좁은 사이드바에서 어떻게 줄바꿈되는지 보려고 일부러 길게 적었다", { overLimit: true, newFile: true, file: "web/very/deep/sub/project/path/AGENTS.md" }),
+      c("k5", "주석은 한국어로 단다", { state: "working" }),
+      c("k6", "빈 catch 를 두지 않는다", { state: "applied", note: "api/AGENTS.md", checkpoint: "cp2" }),
+      c("k7", "탭 대신 공백 4칸", { state: "dismissed" }),
+      c("k8", "로그에 비밀값을 남기지 않는다", { state: "rejected" }),
+    ] });
+}
 window.postMessage(state, "*");
 </script></body></html>

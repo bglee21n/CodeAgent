@@ -99,7 +99,7 @@ describe("ChatState", () => {
     expect(entry).toMatchObject({ kind: "rules", taskId: "t1", items: [{ id: "c1", state: "pending" }], applied: [{ rule: "로그 금지", diff: "+- 로그 금지" }] });
     const id = entry?.id ?? "";
     s.setRule(id, "c1", "working");
-    expect(s.setRule(id, "c1", "applied", "AGENTS.md")).toMatchObject({ state: "applied", note: "AGENTS.md" });
+    expect(s.setRule(id, "c1", "applied", "AGENTS.md", "cp1")).toMatchObject({ state: "applied", note: "AGENTS.md", checkpoint: "cp1" });
     expect(s.setRule(id, "없음", "dismissed")).toBeUndefined();
     // 빈 후보 알림은 그리지 않는다
     const before = s.snapshot().entries.length;

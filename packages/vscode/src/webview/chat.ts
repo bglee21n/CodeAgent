@@ -170,6 +170,10 @@ function renderEntry(e: Entry, readOnly: boolean): HTMLElement {
         } else if (r.state !== "pending") {
           const label = { working: "반영 중 — diff 승인을 기다립니다", applied: "반영함", rejected: "반영하지 않음(승인 거절)", duplicate: "이미 있는 규칙", failed: "반영 실패", dismissed: "버림" }[r.state];
           item.append(el("div", "state", r.note === undefined ? label : `${label}: ${r.note}`));
+          const checkpoint = r.checkpoint;
+          if (r.state === "applied" && checkpoint !== undefined && !readOnly) {
+            item.append(button("반영 전으로 되돌리기", () => send({ type: "restore", checkpoint }), "btn secondary"));
+          }
         }
         box.append(item);
       }

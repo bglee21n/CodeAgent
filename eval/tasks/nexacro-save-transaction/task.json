@@ -1,0 +1,14 @@
+{
+  "id": "nexacro-save-transaction",
+  "language": "nexacro",
+  "vcs": "none",
+  "note": "저장 단추와 트랜잭션 호출(바뀐 행만 보내기)",
+  "instruction": "Base/EmpList.xfdl 에 \"저장\" 단추 btn_save 를 btn_search 오른쪽에 더하고, 누르면 ds_emp 의 바뀐 행만 서비스 svc::emp/save.do 로 보내는 트랜잭션(서비스 id \"save\", 콜백 fn_callback)을 부르게 하라. 받는 데이터셋은 없다. 다른 부분은 바꾸지 마라.",
+  "check": {
+    "command": "node .grade/check.mjs",
+    "timeoutMs": 60000
+  },
+  "requires": [
+    "node"
+  ]
+}

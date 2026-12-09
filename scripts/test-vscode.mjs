@@ -3,13 +3,13 @@
  * 확장 시험(3단계 계획 M24): 설치된 VS Code(Code.exe)로 확장을 개발 모드로 띄워 packages/vscode/e2e/suite.cjs 를 돌린다.
  *   npm run build:vscode && npm run test:vscode
  *   npm run test:vscode -- --extension <설치된 확장 폴더>   반입 모의 설치본을 그대로 시험(VSIX 를 설치한 폴더)
- *   npm run test:vscode -- --real   가짜 서버 없이 기본 모델(로컬 Ollama)로 작은 버그 하나(diff 승인·검증·되돌리기)
+ *   npm run test:vscode -- --real   가짜 서버 없이 기본 모델(로컬 Ollama)로 작은 버그 하나(diff 승인·검증·되돌리기)와 넥사크로 화면 하나(린트 검증)
  * VS Code 를 내려받지 않는다(2026-12-09 결정) — CODEAGENT_VSCODE 또는 흔한 설치 위치에서 찾는다.
  * 사용자 데이터·확장 폴더·CODEAGENT_HOME 은 임시 폴더로 격리하고, 모델은 이 스크립트가 띄운 가짜 서버다.
  */
 import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -53,8 +53,12 @@ const lspScript = [
   call("l4", "edit_file", { path: "src/lib.ts", old_text: "return `hi ${name}`;", new_text: "return name * 2;" }),
   sse({ content: "확인했습니다." }, "stop"),
 ];
+// 세 번째 작업(지시에 [rule], 4단계 M30): 계획 → 끝. 끝난 뒤 규칙 후보 추출 요청에는 JSON 하나
+const ruleScript = [sse({ content: "1. a.txt 를 읽는다" }, "stop"), sse({ content: "읽었습니다." }, "stop")];
+const ruleAnswer = sse({ content: JSON.stringify({ rules: [{ sentence: 1, persistent: true, scope: ".", heading: "커밋 규칙", rule: "커밋 메시지는 한국어로 쓴다", conflict: "" }] }) }, "stop");
 let served = 0;
 let lspServed = 0;
+let ruleServed = 0;
 const model = createServer((req, res) => {
   const chunks = [];
   req.on("data", (c) => chunks.push(c));
@@ -63,8 +67,15 @@ const model = createServer((req, res) => {
       res.writeHead(404).end();
       return;
     }
-    const lsp = Buffer.concat(chunks).toString("utf8").includes("[lsp]");
-    const body = lsp ? lspScript[Math.min(lspServed++, lspScript.length - 1)] : script[Math.min(served, script.length - 1)];
+    const text = Buffer.concat(chunks).toString("utf8");
+    const lsp = text.includes("[lsp]");
+    const body = text.includes('\\"persistent\\"')
+      ? ruleAnswer
+      : text.includes("[rule]")
+        ? ruleScript[Math.min(ruleServed++, ruleScript.length - 1)]
+        : lsp
+          ? lspScript[Math.min(lspServed++, lspScript.length - 1)]
+          : script[Math.min(served, script.length - 1)];
     served++;
     res.writeHead(200, { "content-type": "text/event-stream" }).end(body);
   });
@@ -83,6 +94,8 @@ if (real) {
   writeFileSync(path.join(project, "calc.js"), "function add(a, b) {\n  return a - b;\n}\n\nmodule.exports = { add };\n");
   writeFileSync(path.join(project, "test.js"), 'const assert = require("node:assert");\nconst { add } = require("./calc.js");\nassert.strictEqual(add(2, 3), 5);\nconsole.log("ok");\n');
   writeFileSync(path.join(project, "package.json"), `${JSON.stringify({ name: "calc", version: "1.0.0", scripts: { test: "node test.js" } }, null, 2)}\n`);
+  // 넥사크로 화면(4단계 M31): 평가 과제 nexacro-button-text 의 스냅샷을 ui/ 서브 프로젝트로
+  cpSync(path.join(repo, "eval", "tasks", "nexacro-button-text", "repo"), path.join(project, "ui"), { recursive: true });
   writeFileSync(path.join(home, "config", "settings.json"), "{}\n");
 } else {
   writeFileSync(path.join(project, "a.txt"), "hello\n");

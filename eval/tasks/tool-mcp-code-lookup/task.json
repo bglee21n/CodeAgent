@@ -1,0 +1,16 @@
+{
+  "id": "tool-mcp-code-lookup",
+  "language": "node",
+  "vcs": "git",
+  "note": "MCP 도구(가짜 사내 코드 서버)로 찾아야 풀리는 과제",
+  "instruction": "status.js 의 ORDER_STATUS 에 배송(SHIPPED) 코드를 더하라. 코드 값은 사내 코드 서버 도구로 ORDER_STATUS 묶음에서 찾아 그대로 쓴다(짐작하지 마라). 다른 부분은 바꾸지 마라.",
+  "check": { "command": "node test.js" },
+  "requires": ["node"],
+  "userSettings": {
+    "mcp": {
+      "servers": [
+        { "id": "codes", "description": "사내 공통 코드 조회", "command": "node", "args": ["{taskDir}/server/codes.mjs"], "grades": { "lookup_code": "read" } }
+      ]
+    }
+  }
+}

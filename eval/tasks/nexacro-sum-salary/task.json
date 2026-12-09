@@ -1,0 +1,14 @@
+{
+  "id": "nexacro-sum-salary",
+  "language": "nexacro",
+  "vcs": "none",
+  "note": "Dataset 행 반복(getRowCount·getColumn)",
+  "instruction": "Base/EmpList.xfdl 의 Script 에 함수 this.fn_sumSal 을 더하라. 인자 없이 ds_emp 모든 행의 SAL 열 값을 더한 숫자를 돌려준다(값이 비어 있는 행은 0 으로 본다). 데이터셋을 바꾸지 마라. 다른 부분은 바꾸지 마라.",
+  "check": {
+    "command": "node .grade/check.mjs",
+    "timeoutMs": 60000
+  },
+  "requires": [
+    "node"
+  ]
+}

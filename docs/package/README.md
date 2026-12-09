@@ -10,7 +10,8 @@
 | `node.exe` | Node.js 런타임(버전은 `MANIFEST.json` 의 `components.node`) |
 | `app/codeagent.mjs` | 코어·CLI·평가 하네스와 의존 패키지를 한 파일로 묶은 번들 |
 | `mingit/` | 체크포인트용 Git(MinGit). 시스템 Git 이 없어도 체크포인트가 동작한다. |
-| `eval/tasks/` | 평가 과제(언어 7종 × 3) |
+| `eval/tasks/` | 평가 과제 37개(언어 7종 × 3, 2단계 9개, 4단계 넥사크로 5개·도구 2개) |
+| `eval/settings/` | 평가 비교용 사용자 설정 조각(`--settings`) — 기준선 조건, 넥사크로 린트 끔 |
 | `CHECKLIST.md` | 반입 후 점검 목록 — 처음 실행할 때 따라 하고 결과를 적는다 |
 | `licenses/` | Node.js·MinGit·묶인 npm 패키지의 라이선스 |
 | `MANIFEST.json` | 버전·커밋·파일별 SHA-256 |
@@ -74,3 +75,19 @@
 - 체크포인트와 작업 로그는 `%LOCALAPPDATA%\CodeAgent\projects\<프로젝트 ID>\` 에 남는다. 프로젝트 폴더에는 아무것도 만들지 않는다.
 - 평가 보고서는 `%LOCALAPPDATA%\CodeAgent\eval\` 에 `.json`·`.md` 로 남는다.
 - 평가 채점 명령은 PATH 의 `node`·`python`·`mvn`·`gradle`·`php` 를 쓴다. 없는 도구의 과제는 건너뛴다.
+
+## 4단계 기능
+
+```powershell
+.\agent.cmd nexacro index --docs D:\nexacro-docs --examples D:\good-screens   # 넥사크로 문서·예제 검색 색인(사용자 데이터 폴더)
+.\agent.cmd nexacro search "Dataset 행 추가"                                     # 색인 확인
+.\agent.cmd nexacro lint D:\work\ui\Base                                          # 화면 결정론적 검사(오류면 종료 코드 1)
+.\agent.cmd mcp list                                                              # 설정한 MCP 서버의 도구·등급
+.\agent.cmd login --secret <이름>                                                  # MCP 서버 secretEnv 토큰
+.\agent.cmd login --tool <이름>                                                    # 등록 도구(http) 토큰
+.\agent.cmd eval --filter nexacro --settings eval\settings\nexacro-no-lint.json    # 린트 끈 비교
+```
+
+- 넥사크로 색인이 있으면 넥사크로 프로젝트 작업에 `search_nexacro_docs` 도구가 실린다. 색인 파일 자체는 패키지에 넣지 않는다.
+- 등록 도구(`tools.registered`)·MCP 서버(`mcp.servers`)·규칙 자동 반영(`agentsMd.autoApplyAdditions`)은 사용자 설정에만 쓸 수 있다.
+- 지시문에 "앞으로·항상·절대…" 같은 표현이 있으면 작업이 끝난 뒤 AGENTS.md 규칙 후보를 묻는다(CLI 는 터미널에서 실행할 때만, 반영은 diff 승인).

@@ -6,9 +6,9 @@ import { DEFAULT_SETTINGS, buildNexacroIndex, parseSettings, type Settings } fro
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ScriptedProvider, answer, call } from "../../core/test/helpers/scripted.js";
 import { cpSync, existsSync, writeFileSync } from "node:fs";
-import { gradeProject, keptProblems, missingRequirements, prepareProject, runTask } from "../src/runner.js";
+import { gradeProject, keptProblems, missingRequirements, prepareProject, runTask, withUserFragment } from "../src/runner.js";
 import { renderMarkdown, summarize, type EvalReport } from "../src/report.js";
-import { loadTasks, normalizeForCompare, type LoadedTask } from "../src/task.js";
+import { expandTaskDir, loadTasks, normalizeForCompare, type LoadedTask } from "../src/task.js";
 
 const TASKS_DIR = fileURLToPath(new URL("../../../eval/tasks", import.meta.url));
 const windows = process.platform === "win32";
@@ -47,10 +47,20 @@ describe("과제 초안", () => {
     "subproject-cwd-verify",
     "workspace-widen-ignored",
   ]);
+  // 4단계(M31) 과제: API 를 새로 써야 하는 넥사크로 화면, 등록 도구·MCP 도구가 있어야 풀리는 과제
+  const STAGE4 = new Set([
+    "nexacro-bind-phone",
+    "nexacro-callback-count",
+    "nexacro-grid-email",
+    "nexacro-save-transaction",
+    "nexacro-sum-salary",
+    "tool-mcp-code-lookup",
+    "tool-registered-ticket",
+  ]);
 
   it("1단계 21개: 언어 7종 × 3, 형상 관리 셋이 언어마다 고르게", () => {
-    expect(tasks).toHaveLength(30);
-    const stage1 = tasks.filter((t) => !STAGE2.has(t.spec.id));
+    expect(tasks).toHaveLength(37);
+    const stage1 = tasks.filter((t) => !STAGE2.has(t.spec.id) && !STAGE4.has(t.spec.id));
     expect(stage1).toHaveLength(21);
     const byLanguage = new Map<string, string[]>();
     for (const t of stage1) byLanguage.set(t.spec.language, [...(byLanguage.get(t.spec.language) ?? []), t.spec.vcs]);
@@ -70,12 +80,37 @@ describe("과제 초안", () => {
     }
   });
 
+  it("4단계 7개: 넥사크로 5개는 채점 스크립트(Script 를 가짜 폼에서 실행), 도구 과제는 사용자 설정 조각을 갖는다", () => {
+    const stage4 = tasks.filter((t) => STAGE4.has(t.spec.id));
+    expect(stage4.map((t) => t.spec.id).sort()).toEqual([...STAGE4].sort());
+    for (const t of stage4.filter((t) => t.spec.language === "nexacro")) {
+      expect(t.spec.check, t.spec.id).toMatchObject({ command: "node .grade/check.mjs" });
+      expect(existsSync(path.join(t.dir, "grade", ".grade", "nx.mjs")), t.spec.id).toBe(true);
+    }
+    for (const t of stage4.filter((t) => t.spec.id.startsWith("tool-"))) expect(t.spec.userSettings, t.spec.id).toBeDefined();
+    // 조각이 없는 과제는 사용자 설정 그대로
+    for (const t of tasks.filter((t) => !t.spec.id.startsWith("tool-"))) expect(t.spec.userSettings, t.spec.id).toBeUndefined();
+  });
+
+  it("사용자 설정 조각: {taskDir} 을 바꿔 합치고 같은 검증을 지난다", () => {
+    const t = task("tool-mcp-code-lookup");
+    const merged = withUserFragment(settings, expandTaskDir(t.spec.userSettings, t.dir), "t");
+    expect(merged.mcp.servers[0]?.args).toEqual([`${t.dir}/server/codes.mjs`]);
+    expect(merged.languages).toEqual(settings.languages);
+    expect(() => withUserFragment(settings, { mcp: { servers: [{ id: "Bad Id", command: "x" }] } }, "t")).toThrow(/mcp\.servers/);
+  });
+
   it("filter 는 id 의 일부", () => {
     expect(loadTasks(TASKS_DIR, "nexacro").map((t) => t.spec.id)).toEqual([
       "mixed-java-nexacro-ui",
       "nexacro-add-column",
+      "nexacro-bind-phone",
       "nexacro-button-text",
+      "nexacro-callback-count",
       "nexacro-fix-binding",
+      "nexacro-grid-email",
+      "nexacro-save-transaction",
+      "nexacro-sum-salary",
     ]);
   });
 
@@ -114,6 +149,34 @@ describe.runIf(windows)("runTask(가짜 모델, 운영과 같은 에이전트)",
     );
     expect(outcome).toMatchObject({ status: "passed", agentStatus: "done", verifyRuns: 1, approvalRequests: [] });
     expect(outcome.promptTokens).toBe(20);
+  }, 60000);
+
+  it("MCP 과제: 조각의 서버가 그 과제에서만 떠 도구로 코드를 찾는다(M31)", async () => {
+    const provider = new ScriptedProvider([
+      answer("1. 코드를 찾는다"),
+      call("codes__lookup_code", { group: "ORDER_STATUS", name: "SHIPPED" }),
+      call("edit_file", { path: "status.js", old_text: "  // TODO: 배송(SHIPPED) 코드\n", new_text: '  SHIPPED: "OS-7731",\n' }),
+      answer("더했다"),
+    ]);
+    const outcome = await run(task("tool-mcp-code-lookup"), provider);
+    expect(outcome, outcome.reason).toMatchObject({ status: "passed", approvalRequests: [] });
+    expect(JSON.stringify(provider.requests.at(-2)?.messages)).toContain("ORDER_STATUS.SHIPPED = OS-7731");
+    const other = new ScriptedProvider([answer("1. 본다"), answer("끝")]);
+    await run(task("node-sum-off-by-one"), other);
+    expect(other.requests.flatMap((r) => r.tools?.map((t) => t.name) ?? [])).not.toContain("codes__lookup_code");
+  }, 60000);
+
+  it("등록 도구 과제: command 도구로 이슈를 읽는다(M31)", async () => {
+    const provider = new ScriptedProvider([
+      answer("1. 이슈를 읽는다"),
+      call("ticket_info", { id: "OPS-12" }),
+      call("edit_file", { path: "price.js", old_text: "DISCOUNT_RATE = 0.1;", new_text: "DISCOUNT_RATE = 0.15;" }),
+      call("edit_file", { path: "price.js", old_text: "MIN_ORDER = 50000;", new_text: "MIN_ORDER = 30000;" }),
+      answer("고쳤다"),
+    ]);
+    const outcome = await run(task("tool-registered-ticket"), provider);
+    expect(outcome, outcome.reason).toMatchObject({ status: "passed", approvalRequests: [] });
+    expect(JSON.stringify(provider.requests.at(-3)?.messages)).toContain("DISCOUNT_RATE 를 0.15");
   }, 60000);
 
   it("넥사크로 색인을 주면 과제의 데이터 폴더에 넣어 검색 도구가 실린다(M29)", async () => {

@@ -13,6 +13,8 @@ import {
   findGit,
   findOnPath,
   findSvn,
+  mergeSettings,
+  parseSettings,
   runCommand,
   runProcess,
   saveNexacroIndex,
@@ -26,7 +28,7 @@ import {
   type TaskEvent,
   type TaskStatus,
 } from "@codeagent/core";
-import { normalizeForCompare, type LoadedTask } from "./task.js";
+import { expandTaskDir, normalizeForCompare, type LoadedTask } from "./task.js";
 
 export type OutcomeStatus = "passed" | "failed" | "skipped" | "error";
 
@@ -90,7 +92,15 @@ export async function runTask(task: LoadedTask, options: RunTaskOptions): Promis
     approvalRequests: [],
     verifyRuns: 0,
   };
-  const missing = missingRequirements(task, options.settings, env);
+  let userSettings = options.settings;
+  if (spec.userSettings !== undefined) {
+    try {
+      userSettings = withUserFragment(options.settings, expandTaskDir(spec.userSettings, path.resolve(task.dir)), `${spec.id}/task.json userSettings`);
+    } catch (error) {
+      return { ...outcome, reason: `설정 조각 오류: ${(error as Error).message}` };
+    }
+  }
+  const missing = missingRequirements(task, userSettings, env);
   if (missing.length > 0) {
     return { ...outcome, status: "skipped", reason: `실행 파일 없음: ${[...new Set(missing)].join(", ")}` };
   }
@@ -101,7 +111,7 @@ export async function runTask(task: LoadedTask, options: RunTaskOptions): Promis
   mkdirSync(project, { recursive: true });
   const started = Date.now();
   try {
-    await prepareProject(task, base, project, options.settings, env);
+    await prepareProject(task, base, project, userSettings, env);
   } catch (error) {
     return { ...outcome, reason: `준비 실패: ${(error as Error).message}` };
   }
@@ -109,7 +119,7 @@ export async function runTask(task: LoadedTask, options: RunTaskOptions): Promis
   const dirs: AgentDirs = { configDir: options.configDir, dataDir: path.join(base, "data") };
   if (options.nexacroIndex !== undefined) saveNexacroIndex(dirs.dataDir, options.nexacroIndex);
   // 운영(codeagent run)과 같은 워크스페이스 층 — 저장소가 권한을 넓히려 하면 버려진다
-  const settings = workspaceLayer(options.settings, project, true).settings;
+  const settings = workspaceLayer(userSettings, project, true).settings;
   const agent = new Agent({
     projectRoot: project,
     settings,
@@ -153,6 +163,11 @@ export async function runTask(task: LoadedTask, options: RunTaskOptions): Promis
   }
   outcome.durationMs = Date.now() - started;
   return outcome;
+}
+
+/** 사용자 설정 위에 평가용 조각을 합쳐 다시 검증한다(운영 설정 파일과 같은 합치기·검증) */
+export function withUserFragment(settings: Settings, fragment: unknown, source: string): Settings {
+  return parseSettings(mergeSettings(settings, fragment), source);
 }
 
 export async function prepareProject(

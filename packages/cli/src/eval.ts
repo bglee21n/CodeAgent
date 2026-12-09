@@ -1,7 +1,7 @@
 /**
  * codeagent eval — 평가 과제를 일괄 실행하고 보고서를 남긴다(PRD 15.8, 1단계 계획 M8).
  */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,6 +13,8 @@ import {
   buildNexacroIndex,
   createProvider,
   loadSettings,
+  mergeSettings,
+  parseSettings,
   newTaskId,
   resolveModel,
   settingsFile,
@@ -30,6 +32,7 @@ export const EVAL_USAGE = [
   "  --out <폴더>       보고서 폴더(기본: 데이터 폴더의 eval)",
   "  --keep             과제 작업 폴더를 지우지 않는다",
   "  --nexacro-docs <폴더> [--nexacro-examples <폴더>]  넥사크로 색인을 만들어 과제마다 넣는다(색인 있음·없음 비교)",
+  "  --settings <JSON>  사용자 설정 위에 합칠 조각(린트 있음·없음 같은 비교용, 사용자 설정 파일은 바꾸지 않는다)",
   "  --verbose          에이전트 진행을 모두 보여 준다",
   "  --list             과제 목록만 보여 준다",
 ].join("\n");
@@ -53,7 +56,7 @@ export function defaultTasksDir(env: NodeJS.ProcessEnv = process.env): string | 
 const MARK: Readonly<Record<TaskOutcome["status"], string>> = { passed: "통과", failed: "실패", skipped: "건너뜀", error: "오류" };
 
 export async function evalCommand(args: readonly string[], io: CliIo): Promise<number> {
-  const parsed = parseArgs(args, ["tasks", "filter", "model", "out", "nexacro-docs", "nexacro-examples"], ["keep", "verbose", "list"]);
+  const parsed = parseArgs(args, ["tasks", "filter", "model", "out", "nexacro-docs", "nexacro-examples", "settings"], ["keep", "verbose", "list"]);
   if (!parsed.ok || parsed.positionals.length > 0) {
     io.err(parsed.ok ? `알 수 없는 인자: ${parsed.positionals.join(" ")}` : parsed.error);
     io.err(EVAL_USAGE);
@@ -85,8 +88,20 @@ export async function evalCommand(args: readonly string[], io: CliIo): Promise<n
   try {
     const dirs = agentDirs();
     const loaded = loadSettings(settingsFile(dirs));
-    const resolved = resolveModel(loaded.settings, parsed.values.get("model"));
-    setup = { dirs, settings: loaded.settings, resolved, provider: createProvider(resolved, loaded.settings) };
+    let settings = loaded.settings;
+    const fragmentFile = parsed.values.get("settings");
+    if (fragmentFile !== undefined) {
+      let fragment: unknown;
+      try {
+        fragment = JSON.parse(readFileSync(fragmentFile, "utf8"));
+      } catch (error) {
+        io.err(`${fragmentFile}: ${(error as Error).message}`);
+        return 2;
+      }
+      settings = parseSettings(mergeSettings(settings, fragment), fragmentFile);
+    }
+    const resolved = resolveModel(settings, parsed.values.get("model"));
+    setup = { dirs, settings, resolved, provider: createProvider(resolved, settings) };
   } catch (error) {
     io.err(error instanceof SettingsError || error instanceof ModelError ? error.message : String(error));
     return 2;
@@ -112,6 +127,8 @@ export async function evalCommand(args: readonly string[], io: CliIo): Promise<n
   io.out(`평가 ${runId} — 과제 ${tasks.length}개, 모델 ${model}`);
   io.out(`  작업 폴더 ${workDir}`);
   if (nexacroLabel !== undefined) io.out(`  넥사크로 색인 ${nexacroLabel}`);
+  const fragmentLabel = parsed.values.get("settings");
+  if (fragmentLabel !== undefined) io.out(`  설정 조각 ${fragmentLabel}`);
 
   const renderer = parsed.flags.has("verbose") ? new TaskRenderer(io) : undefined;
   const startedAt = new Date().toISOString();
@@ -151,6 +168,7 @@ export async function evalCommand(args: readonly string[], io: CliIo): Promise<n
     profile: setup.resolved.connection.profile,
     codeagentVersion: VERSION,
     ...(nexacroLabel === undefined ? {} : { nexacroIndex: nexacroLabel }),
+    ...(fragmentLabel === undefined ? {} : { settingsFragment: path.basename(fragmentLabel) }),
     outcomes,
   };
   mkdirSync(outDir, { recursive: true });

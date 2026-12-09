@@ -1,0 +1,5 @@
+{
+  "shell": {
+    "envSet": { "GIT_PAGER": "cat", "PAGER": "cat", "GIT_TERMINAL_PROMPT": "0", "NO_COLOR": "1", "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1" }
+  }
+}

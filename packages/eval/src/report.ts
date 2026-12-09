@@ -12,6 +12,8 @@ export interface EvalReport {
   codeagentVersion: string;
   /** 넥사크로 색인을 넣은 실행이면 색인 출처(M29) */
   nexacroIndex?: string;
+  /** 평가 명령 --settings 로 합친 사용자 설정 조각(M31) */
+  settingsFragment?: string;
   outcomes: TaskOutcome[];
 }
 
@@ -78,6 +80,7 @@ export function renderMarkdown(report: EvalReport): string {
     `- 실행: ${report.runId} (${report.startedAt} ~ ${report.finishedAt})`,
     `- 프로필: ${report.profile}, codeagent ${report.codeagentVersion}`,
     ...(report.nexacroIndex === undefined ? [] : [`- 넥사크로 색인: ${report.nexacroIndex}`]),
+    ...(report.settingsFragment === undefined ? [] : [`- 설정 조각: ${report.settingsFragment}`]),
     `- 성공률(건너뜀 제외): **${pct(all.successRate)}** — 통과 ${all.passed}, 실패 ${all.failed}, 오류 ${all.errors}, 건너뜀 ${all.skipped} / 전체 ${all.total}`,
     `- 합계: ${sec(all.durationMs)}초, ${all.steps}단계, 토큰 ${all.promptTokens}+${all.completionTokens}, 승인 요청(거절) ${all.approvalRequests}건`,
     "",

@@ -336,7 +336,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
     try {
       const core = await this.ensureCore(v);
       const result = await core.request<RulesApplyResult>(Methods.rulesApply, { taskId: entry.taskId, candidateId, ...(toRoot ? { toRoot: true } : {}) });
-      v.state.setRule(entryId, candidateId, result.status, result.status === "applied" ? result.file : result.message);
+      v.state.setRule(entryId, candidateId, result.status, result.status === "applied" ? result.file : result.message, result.status === "applied" ? result.checkpoint : undefined);
     } catch (error) {
       v.state.setRule(entryId, candidateId, "failed", error instanceof Error ? error.message : String(error));
     }

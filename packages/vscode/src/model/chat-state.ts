@@ -69,6 +69,8 @@ export type RuleState = "pending" | "working" | ApplyRuleResult["status"] | "dis
 export interface RuleItem extends RuleCandidate {
   state: RuleState;
   note?: string;
+  /** 반영 전 체크포인트(반영했을 때만 — 카드의 "반영 전으로 되돌리기") */
+  checkpoint?: string;
 }
 
 export interface ChatHeader {
@@ -401,13 +403,15 @@ export class ChatState {
   }
 
   /** 규칙 후보 하나의 상태를 바꾼다(반영 요청 중·결과) */
-  setRule(entryId: string, candidateId: string, state: RuleState, note?: string): RuleItem | undefined {
+  setRule(entryId: string, candidateId: string, state: RuleState, note?: string, checkpoint?: string): RuleItem | undefined {
     const entry = this.find("rules", entryId);
     const item = entry?.items.find((i) => i.id === candidateId);
     if (item === undefined) return undefined;
     item.state = state;
     if (note === undefined) delete item.note;
     else item.note = note;
+    if (checkpoint === undefined) delete item.checkpoint;
+    else item.checkpoint = checkpoint;
     this.changed();
     return item;
   }

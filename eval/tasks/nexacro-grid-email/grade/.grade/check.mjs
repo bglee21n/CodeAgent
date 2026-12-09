@@ -1,0 +1,15 @@
+import { check, read, section, tags } from "./nx.mjs";
+const xml = read("Base/EmpList.xfdl");
+const p = [];
+const cols = tags(section(xml, "ColumnInfo") ?? "", "Column").map((c) => c.id);
+if (cols.join(",") !== "EMP_NO,EMP_NAME,PHONE,EMAIL") p.push(`ds_emp 열 순서: ${cols.join(",")}`);
+const email = tags(section(xml, "ColumnInfo") ?? "", "Column").find((c) => c.id === "EMAIL");
+if (email !== undefined && (email.type !== "STRING" || email.size !== "100")) p.push("EMAIL 열 type·size");
+const grid = section(xml, "Grid", "grd_emp") ?? "";
+if (tags(section(grid, "Columns") ?? "", "Column").length !== 4) p.push("그리드 열이 4개가 아니다");
+const head = tags(section(grid, "Band", "head") ?? "", "Cell");
+const body = tags(section(grid, "Band", "body") ?? "", "Cell");
+if (!head.some((c) => c.col === "3" && c.text === "이메일")) p.push("머리 셀(col 3, 이메일) 없음");
+if (!body.some((c) => c.col === "3" && c.text === "bind:EMAIL")) p.push("본문 셀(col 3, bind:EMAIL) 없음");
+if (!body.some((c) => c.col === "2" && c.text === "bind:PHONE")) p.push("전화 본문 셀이 바뀌었다");
+check(p);

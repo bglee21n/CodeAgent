@@ -1,0 +1,22 @@
+{
+  "id": "tool-registered-ticket",
+  "language": "node",
+  "vcs": "none",
+  "note": "등록 도구(command)로 이슈를 읽어야 풀리는 과제",
+  "instruction": "이슈 OPS-12 의 내용대로 price.js 를 고쳐라. 이슈 내용은 이슈 조회 도구로 읽는다.",
+  "check": { "command": "node test.js" },
+  "requires": ["node"],
+  "userSettings": {
+    "tools": {
+      "registered": [
+        {
+          "name": "ticket_info",
+          "description": "사내 이슈(티켓) 내용을 읽는다. id 는 OPS-12 같은 티켓 번호.",
+          "parameters": { "id": { "type": "string", "description": "티켓 번호", "required": true } },
+          "grade": "read",
+          "run": { "kind": "command", "executable": "node", "args": ["{taskDir}/server/ticket.mjs", "{id}"] }
+        }
+      ]
+    }
+  }
+}
