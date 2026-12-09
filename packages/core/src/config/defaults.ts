@@ -188,6 +188,7 @@ export const DEFAULT_SETTINGS = {
     nexacro: {
       detect: ["*.xprj"],
       verifyCommands: [],
+      verifyCheckers: ["nexacro-lint"],
       protectedFiles: [],
     },
     html: {

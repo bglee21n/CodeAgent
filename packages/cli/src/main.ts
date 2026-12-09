@@ -13,6 +13,7 @@ import { verifyInstallCommand } from "./install.js";
 import type { CliIo } from "./io.js";
 import { LOGIN_USAGE, QUEUE_USAGE, loginCommand, queueCommand, type SecretAsker } from "./login.js";
 import { MCP_USAGE, mcpCommand } from "./mcp.js";
+import { NEXACRO_USAGE, nexacroCommand } from "./nexacro.js";
 import { MODEL_CHECK_USAGE, modelCheck } from "./model-check.js";
 import { RUN_USAGE as RUN_HELP, runCommand } from "./run.js";
 
@@ -33,6 +34,7 @@ const USAGE = [
   "  paths [--project <폴더>]   설정·데이터 위치를 보여 준다",
   "  login|logout [--model <id> | --tool <이름> | --secret <이름>] 모델 게이트웨이·등록 도구·MCP 토큰 보관·삭제(DPAPI)",
   "  queue [--model <id>]       게이트웨이 대기 순번(처리 중·대기·내 요청)",
+  "  nexacro lint <파일·폴더…>   넥사크로 화면(.xfdl) 결정론적 검사(XML·id·바인딩·이벤트 함수)",
   "  mcp list|test <id>         MCP 서버를 띄워 도구·등급을 보여 준다(도구는 부르지 않는다)",
   "  model check [옵션]         모델 연결·도구 호출을 실제 서버로 확인한다",
   "                             --model <id> --mode native|json_text|both --reasoning <강도>",
@@ -108,6 +110,13 @@ export async function run(argv: readonly string[], io: CliIo, deps: MainDeps = {
       return 0;
     }
     return queueCommand(rest, io);
+  }
+  if (command === "nexacro") {
+    if (rest[0] === "--help" || rest[0] === "-h") {
+      io.out(NEXACRO_USAGE);
+      return 0;
+    }
+    return nexacroCommand(rest, io);
   }
   if (command === "mcp") {
     if (rest[0] === undefined || rest[0] === "--help" || rest[0] === "-h") {

@@ -19,11 +19,13 @@ import {
   summaryPrompt,
   type Summarizer,
 } from "../project/agents-md.js";
-import { detectSubprojects, displayPath, markerMatcher, ownersOf, type Subproject } from "../project/subprojects.js";
+import { detectSubprojects, displayPath, markerMatcher, ownerOf, ownersOf, type Subproject } from "../project/subprojects.js";
 import type { CommandParser } from "../shell/ps-parser.js";
 import { FILE_TOOLS } from "../tools/file-tools.js";
 import { McpHub } from "../mcp/hub.js";
 import { registeredSecretNames, registeredTools } from "../tools/registry.js";
+import { NEXACRO_LINT, isXfdl, runNexacroCheck } from "../nexacro/check.js";
+import { nexacroLintTool } from "../tools/nexacro-tools.js";
 import { afterEditNote, diagnosticsBefore, lspTools, type EditorLsp, type LspDiagnostic } from "../tools/lsp-tools.js";
 import { runCommandTool } from "../tools/shell-tool.js";
 import { fail, type AgentTool, type ToolContext, type ToolResult } from "../tools/types.js";
@@ -284,6 +286,8 @@ export class Agent {
       ...registeredTools(settings),
       ...mcp.tools,
       ...(o.lsp === undefined ? [] : lspTools(o.lsp, () => [...changed].sort())),
+      // 넥사크로 서브 프로젝트가 있을 때만(다른 언어 작업에 도구 정의를 늘리지 않는다, 4단계 M28)
+      ...(subprojects.some((sp) => sp.languages.includes("nexacro")) ? [nexacroLintTool] : []),
     ] as AgentTool[];
     const toolMap = new Map(tools.map((t) => [t.name, t]));
     const toolTokens = estimateTokens([{ role: "system", content: JSON.stringify(tools.map(toToolDefinition)) }]);
@@ -645,7 +649,7 @@ export class Agent {
         const failedPaths = new Set(lastFailures.map((f) => f.path));
         const targets = [
           ...new Set([...ownersOf(subprojects, editsSinceVerify), ...subprojects.filter((sp) => failedPaths.has(sp.path))]),
-        ].filter((sp) => sp.verifyCommands.length > 0);
+        ].filter((sp) => sp.verifyCommands.length > 0 || (sp.verifyCheckers ?? []).length > 0);
         if (editsSinceVerify.size === 0 || targets.length === 0) {
           // 검증이 실패한 뒤 고치지 않고 끝내면 성공이 아니다
           if (lastFailures.length > 0) {
@@ -669,6 +673,19 @@ export class Agent {
             if (!result.ok) {
               failures.push(`$ ${command}  (폴더 ${displayPath(sp.path)})\n${output}`);
               lastFailures.push({ path: sp.path, command });
+            }
+          }
+          // 내장 검사기(4단계 M28): 이번 작업에서 바뀐 이 서브 프로젝트의 xfdl, 작업 시작 내용과 비교해 새 오류만 실패
+          if ((sp.verifyCheckers ?? []).includes(NEXACRO_LINT)) {
+            const files = [...changed].filter((f) => isXfdl(f) && ownerOf(subprojects, f) === sp).sort();
+            const start = startCheckpoint;
+            const store = checkpoints;
+            const baseline = store !== undefined && start !== undefined ? (rel: string) => store.file(start, rel) : null;
+            const check = await runNexacroCheck(fs, files, baseline);
+            emit({ type: "verify", command: NEXACRO_LINT, cwd: sp.path, ok: check.ok, output: check.output, attempt: verifyAttempts });
+            if (!check.ok) {
+              failures.push(`[${NEXACRO_LINT}]  (폴더 ${displayPath(sp.path)})\n${check.output}`);
+              lastFailures.push({ path: sp.path, command: NEXACRO_LINT });
             }
           }
         }

@@ -17,6 +17,7 @@ import { FILE_TOOLS } from "../../src/tools/file-tools.js";
 import { runHttp } from "../../src/tools/http-tool.js";
 import { parameterSchema, registeredSecretNames, registeredTools, toAgentTool } from "../../src/tools/registry.js";
 import { lspTools } from "../../src/tools/lsp-tools.js";
+import { nexacroLintTool } from "../../src/tools/nexacro-tools.js";
 import { runCommandTool } from "../../src/tools/shell-tool.js";
 import { VCS_TOOLS } from "../../src/tools/vcs-tools.js";
 import { tempProject, type TempProject } from "../helpers/project.js";
@@ -55,7 +56,7 @@ describe("등록 도구 정의(설정 스키마)", () => {
 
   it("내장 도구 이름 목록이 실제 내장 도구와 같다", () => {
     const noLsp = { diagnostics: () => Promise.reject(new Error("x")), definition: () => Promise.reject(new Error("x")), references: () => Promise.reject(new Error("x")) };
-    const actual = [...FILE_TOOLS, runCommandTool, ...VCS_TOOLS, ...lspTools(noLsp, () => [])].map((t) => t.name).sort();
+    const actual = [...FILE_TOOLS, runCommandTool, ...VCS_TOOLS, ...lspTools(noLsp, () => []), nexacroLintTool].map((t) => t.name).sort();
     expect([...BUILTIN_TOOL_NAMES].sort()).toEqual(actual);
   });
 

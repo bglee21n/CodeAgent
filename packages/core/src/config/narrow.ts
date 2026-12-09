@@ -312,6 +312,18 @@ export function applyWorkspace(user: Settings, workspace: unknown): WorkspaceRes
           }
           section(`${top}.${name}`, languageValue, {
             protectedFiles: (key, v) => add(key, v, language.protectedFiles, (x) => (language.protectedFiles = x)),
+            // 내장 검사기도 빼기만(4단계 M28)
+            verifyCheckers: (key, v) => {
+              const current = language.verifyCheckers ?? [];
+              if (!isStringArray(v) && !(Array.isArray(v) && v.length === 0)) return reject(key, "문자열 목록이 아닙니다");
+              const unknown = v.filter((c) => !(current as string[]).includes(c));
+              if (unknown.length > 0) reject(key, `사용자 설정에 없는 검사기는 더할 수 없습니다: ${unknown.join(", ")}`);
+              const kept = current.filter((c) => v.includes(c));
+              if (kept.length !== current.length) {
+                language.verifyCheckers = kept;
+                applied.push(key);
+              }
+            },
             // 검증 명령은 승인 없이 돈다 — 저장소는 빼기만 할 수 있다
             verifyCommands: (key, v) => {
               if (!Array.isArray(v)) return reject(key, "목록이 아닙니다");

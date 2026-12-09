@@ -14,6 +14,7 @@ import type { ProjectFs } from "../fs/project-fs.js";
 export interface LanguageDetection {
   names: string[];
   verifyCommands: string[];
+  verifyCheckers: string[];
 }
 
 export interface Subproject {
@@ -22,6 +23,8 @@ export interface Subproject {
   languages: string[];
   /** 이 폴더에서 도는 검증 명령 */
   verifyCommands: string[];
+  /** 내장 검사기(4단계 M28, 있을 때만) */
+  verifyCheckers?: string[];
   /** 이 폴더에 AGENTS.md 가 있는지 */
   agentsMd: boolean;
 }
@@ -57,6 +60,7 @@ export function detectLanguages(dir: string, settings: Settings): LanguageDetect
   }
   const names: string[] = [];
   const verify: string[] = [];
+  const checkers: string[] = [];
   const hasFile = (globs: readonly string[]): boolean => {
     const match = matcherOf(globs);
     return entries.some((e) => match(e));
@@ -65,6 +69,7 @@ export function detectLanguages(dir: string, settings: Settings): LanguageDetect
     if (!hasFile(profile.detect)) continue;
     if (profile.ifDependency !== undefined && !hasDependency(dir, profile.ifDependency)) continue;
     names.push(name);
+    checkers.push(...(profile.verifyCheckers ?? []));
     for (const command of profile.verifyCommands) {
       if (typeof command === "string") {
         verify.push(command);
@@ -75,7 +80,7 @@ export function detectLanguages(dir: string, settings: Settings): LanguageDetect
       verify.push(command.run);
     }
   }
-  return { names, verifyCommands: [...new Set(verify)] };
+  return { names, verifyCommands: [...new Set(verify)], verifyCheckers: [...new Set(checkers)] };
 }
 
 /** npm init 이 넣는 자리표시 test 스크립트 */
@@ -143,6 +148,7 @@ export function detectSubprojects(fs: ProjectFs, settings: Settings): DetectResu
       path: dir,
       languages: detection.names,
       verifyCommands: detection.verifyCommands,
+      ...(detection.verifyCheckers.length === 0 ? {} : { verifyCheckers: detection.verifyCheckers }),
       agentsMd: existsSync(path.join(abs, "AGENTS.md")),
     });
   }

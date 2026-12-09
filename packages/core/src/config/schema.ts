@@ -71,6 +71,10 @@ export const VerifyCommandSchema = z.union([
 ]);
 export type VerifyCommand = z.infer<typeof VerifyCommandSchema>;
 
+/** 내장 검사기 이름(4단계 M28) */
+export const VERIFY_CHECKERS = ["nexacro-lint"] as const;
+export type VerifyChecker = (typeof VERIFY_CHECKERS)[number];
+
 export const LanguageProfileSchema = z.strictObject({
   /** 이 언어로 판정하는 파일 이름(글롭) */
   detect: z.array(z.string().min(1)).min(1),
@@ -78,6 +82,8 @@ export const LanguageProfileSchema = z.strictObject({
   ifDependency: z.string().min(1).optional(),
   /** 검증 명령(테스트·빌드·린트, PRD 7.4) */
   verifyCommands: z.array(VerifyCommandSchema),
+  /** 내장 검사기(4단계 M28). 셸을 거치지 않고 검증 단계에서 돈다 — 이번 작업에서 새로 생긴 진단만 실패 */
+  verifyCheckers: z.array(z.enum(VERIFY_CHECKERS)).optional(),
   /** 보호 파일(두 모드 모두 승인, PRD 7.4) */
   protectedFiles: z.array(z.string().min(1)),
 });
@@ -176,6 +182,7 @@ export const BUILTIN_TOOL_NAMES = [
   "diagnostics",
   "find_definition",
   "find_references",
+  "nexacro_lint",
 ] as const;
 
 /** 등록 도구의 인자 하나. JSON Schema 전체 대신 이것만 받는다(모델에 싣는 형식·검증이 내장 도구와 같아진다) */
