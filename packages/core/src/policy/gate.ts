@@ -127,7 +127,8 @@ export class PolicyGate {
 
   decide(classification: Classification): Decision {
     const effective = this.protectedFiles.apply(classification);
-    return { action: actionFor(effective.grade, this.currentMode), classification: effective };
+    const action = effective.alwaysAsk === true ? "ask" : actionFor(effective.grade, this.currentMode);
+    return { action, classification: effective };
   }
 
   setMode(mode: Mode): void {

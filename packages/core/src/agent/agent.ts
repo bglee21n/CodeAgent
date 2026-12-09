@@ -22,6 +22,7 @@ import {
 import { detectSubprojects, displayPath, markerMatcher, ownersOf, type Subproject } from "../project/subprojects.js";
 import type { CommandParser } from "../shell/ps-parser.js";
 import { FILE_TOOLS } from "../tools/file-tools.js";
+import { registeredSecretNames, registeredTools } from "../tools/registry.js";
 import { runCommandTool } from "../tools/shell-tool.js";
 import { fail, type AgentTool, type ToolContext, type ToolResult } from "../tools/types.js";
 import { VCS_TOOLS } from "../tools/vcs-tools.js";
@@ -77,6 +78,10 @@ export interface AgentOptions {
   onEvent?: (event: TaskEvent) => void;
   /** 파일 도구가 쓰기 직전(체크포인트 전)에 부른다. 없으면(CLI) 묻지 않는다 */
   beforeWrite?: BeforeWrite;
+  /** 등록 도구(http)의 토큰 읽기(4단계 M25). 읽은 값은 작업 로그에서 가린다 */
+  readSecret?: (name: string) => string | undefined;
+  /** 등록 도구(http)의 fetch(시험용) */
+  toolFetch?: typeof fetch;
 }
 
 export interface TaskResult {
@@ -170,7 +175,18 @@ export class Agent {
     const settings = o.settings;
     const fs = new ProjectFs(o.projectRoot, { files: settings.files });
     const project = projectDirs(o.dirs ?? agentDirs(), fs.root);
-    const log = new TaskLog(project.logs, taskId, [...(o.secrets ?? []), ...(this.live.provider.secrets ?? [])]);
+    // 등록 도구(http)의 토큰도 로그에서 가린다(값은 작업 시작 때 한 번 읽어 둔다)
+    const toolSecrets = new Map<string, string>();
+    for (const name of registeredSecretNames(settings)) {
+      let value: string | undefined;
+      try {
+        value = o.readSecret?.(name);
+      } catch {
+        value = undefined;
+      }
+      if (value !== undefined && value !== "") toolSecrets.set(name, value);
+    }
+    const log = new TaskLog(project.logs, taskId, [...(o.secrets ?? []), ...(this.live.provider.secrets ?? []), ...toolSecrets.values()]);
     this.liveLog = log;
     const emit = (event: TaskEvent): void => {
       if (event.type !== "model_delta" && event.type !== "tool_output") log.write({ event });
@@ -238,9 +254,12 @@ export class Agent {
       ...(o.commandParser === undefined ? {} : { commandParser: o.commandParser }),
       ...(vcs === undefined ? {} : { vcs }),
       readHashes: new Map<string, string>(),
+      readSecret: (name) => toolSecrets.get(name),
+      ...(o.toolFetch === undefined ? {} : { fetch: o.toolFetch }),
     };
     this.liveCtx = ctx;
-    const tools: AgentTool[] = [...FILE_TOOLS, runCommandTool, ...(vcs === undefined ? [] : VCS_TOOLS)] as AgentTool[];
+    // 등록 도구(M25)는 내장 도구 뒤에 붙인다. 도구 목록은 작업 중 고정(프리픽스 캐시 앞부분)
+    const tools: AgentTool[] = [...FILE_TOOLS, runCommandTool, ...(vcs === undefined ? [] : VCS_TOOLS), ...registeredTools(settings)] as AgentTool[];
     const toolMap = new Map(tools.map((t) => [t.name, t]));
     const toolTokens = estimateTokens([{ role: "system", content: JSON.stringify(tools.map(toToolDefinition)) }]);
 

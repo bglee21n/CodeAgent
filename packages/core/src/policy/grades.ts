@@ -8,4 +8,6 @@ export interface Classification {
   paths?: string[];
   /** 사용자에게 보여 줄 판정 이유 */
   reason?: string;
+  /** 등급과 무관하게 늘 승인을 받는다(등록 도구의 approval: always, 4단계 M25). 승인을 더하기만 한다 */
+  alwaysAsk?: boolean;
 }

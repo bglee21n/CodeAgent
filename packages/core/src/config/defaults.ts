@@ -114,6 +114,10 @@ export const DEFAULT_SETTINGS = {
   agentsMd: {
     keepHeadings: ["수정 금지", "금지 명령"],
   },
+  tools: {
+    registered: [],
+    disabled: [],
+  },
   languages: {
     node: {
       detect: ["package.json"],

@@ -84,6 +84,30 @@ describe("codeagent login · queue", () => {
     expect(result.out).toContain("저장하지 않음");
   });
 
+  it.runIf(process.platform === "win32")("login --tool: 등록 도구(http)의 secret 이름으로 보관하고 logout 으로 지운다", async () => {
+    mkdirSync(path.join(home, "config"), { recursive: true });
+    writeFileSync(
+      path.join(home, "config", "settings.json"),
+      JSON.stringify({
+        tools: {
+          registered: [
+            { name: "lookup", description: "사내 조회", grade: "network", run: { kind: "http", url: "http://intra.local/x", secret: "intra-api" } },
+            { name: "local", description: "명령", grade: "read", run: { kind: "command", executable: "x.exe", args: [] } },
+          ],
+        },
+      }),
+    );
+    expect((await cli(["login", "--tool", "nope"], "t")).code).toBe(2);
+    expect((await cli(["login", "--tool", "local"], "t")).out).toContain("토큰을 쓰지 않습니다");
+    expect((await cli(["login", "--tool", "lookup", "--model", "x"], "t")).code).toBe(2);
+    const saved = await cli(["login", "--tool", "lookup"], "tool-token-xyz");
+    expect(saved).toMatchObject({ code: 0 });
+    expect(saved.out).toContain("저장했습니다: intra-api");
+    expect(filesUnder(home).some((f) => f.includes("intra-api"))).toBe(true);
+    expect(filesUnder(home).every((f) => !readFileSync(f, "latin1").includes("tool-token-xyz"))).toBe(true);
+    expect((await cli(["logout", "--tool", "lookup"])).out).toContain("토큰을 지웠습니다: intra-api");
+  });
+
   it("queue 는 게이트웨이가 아닌 연결을 알려 준다", async () => {
     upstream = await startFakeServer(sse(delta({ content: "x" }, "stop"))); // GET 은 404(Ollama 처럼)
     writeSettings(upstream.url, {});

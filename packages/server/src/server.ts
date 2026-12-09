@@ -36,6 +36,7 @@ import {
   readTask,
   findBundledGit,
   probeGateway,
+  registeredSecretNames,
   projectDirs,
   type AgentDirs,
   type ApprovalAnswer,
@@ -276,7 +277,9 @@ export class CoreServer {
   /** 설정의 모델 연결이 쓰는 비밀값을 확장에서 받아 메모리에 둔다(작업 시작마다 — 그 사이 로그인했을 수 있다) */
   private async refreshSecrets(): Promise<void> {
     if (!this.hostSecrets || this.session === undefined) return;
-    const names = [...new Set(this.session.effective.settings.models.flatMap((m) => (m.secret === undefined ? [] : [m.secret])))];
+    const settings = this.session.effective.settings;
+    // 모델 연결과 등록 도구(http, 4단계 M25)의 토큰
+    const names = [...new Set([...settings.models.flatMap((m) => (m.secret === undefined ? [] : [m.secret])), ...registeredSecretNames(settings)])];
     if (names.length === 0) return;
     const request: SecretGetParams = { names };
     const parsed = SecretGetResultSchema.safeParse(await this.connection.sendRequest(Methods.secretGet, request));

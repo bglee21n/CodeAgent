@@ -62,6 +62,8 @@ export * from "./shell/commands.js";
 export * from "./shell/runner.js";
 export * from "./shell/job.js";
 export * from "./tools/shell-tool.js";
+export * from "./tools/registry.js";
+export * from "./tools/command-tool.js";
 export * from "./policy/table.js";
 export * from "./policy/protected.js";
 export * from "./policy/gate.js";

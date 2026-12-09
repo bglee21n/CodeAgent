@@ -23,7 +23,7 @@ import {
 import { parseArgs } from "./args.js";
 import type { CliIo } from "./io.js";
 
-export const LOGIN_USAGE = "사용법: codeagent login [--model <id>] | codeagent logout [--model <id>]";
+export const LOGIN_USAGE = "사용법: codeagent login [--model <id> | --tool <이름>] | codeagent logout [--model <id> | --tool <이름>]";
 export const QUEUE_USAGE = "사용법: codeagent queue [--model <id>]";
 
 /** 화면에 보이지 않게 한 줄을 받는다 */
@@ -52,11 +52,20 @@ function secretName(io: CliIo, connection: ModelConnection): string | undefined 
 }
 
 export async function loginCommand(command: "login" | "logout", args: readonly string[], io: CliIo, deps: LoginDeps): Promise<number> {
-  const parsed = parseArgs(args, ["model"]);
+  const parsed = parseArgs(args, ["model", "tool"]);
   if (!parsed.ok || parsed.positionals.length > 0) {
     io.err(parsed.ok ? `모르는 인자: ${parsed.positionals.join(" ")}` : parsed.error);
     io.err(LOGIN_USAGE);
     return 2;
+  }
+  const toolName = parsed.values.get("tool");
+  if (toolName !== undefined) {
+    if (parsed.values.has("model")) {
+      io.err("--model 과 --tool 은 함께 쓰지 않습니다");
+      io.err(LOGIN_USAGE);
+      return 2;
+    }
+    return toolLogin(command, toolName, io, deps);
   }
   const resolved = resolveConnection(io, parsed.values.get("model"));
   if (resolved === undefined) return 2;
@@ -89,6 +98,49 @@ export async function loginCommand(command: "login" | "logout", args: readonly s
 
   // 저장한 토큰으로 게이트웨이에 한 번 물어 본다(모델은 부르지 않는다)
   return showQueue(io, resolved, { quietNotGateway: true });
+}
+
+/** 등록 도구(http, 4단계 M25)의 토큰. 도구 정의의 secret 이름으로 보관한다(확인 요청은 보내지 않는다) */
+async function toolLogin(command: "login" | "logout", toolName: string, io: CliIo, deps: LoginDeps): Promise<number> {
+  let name: string | undefined;
+  try {
+    const tool = loadSettings(settingsFile(agentDirs())).settings.tools.registered.find((t) => t.name === toolName);
+    if (tool === undefined) {
+      io.err(`사용자 설정에 등록 도구 ${toolName} 이(가) 없습니다`);
+      return 2;
+    }
+    if (tool.run.kind !== "http" || tool.run.secret === undefined) {
+      io.err(`등록 도구 ${toolName} 은(는) 토큰을 쓰지 않습니다(run.kind 가 http 이고 run.secret 이 있어야 합니다)`);
+      return 2;
+    }
+    name = tool.run.secret;
+  } catch (error) {
+    io.err(error instanceof Error ? error.message : String(error));
+    return 2;
+  }
+  const store = deps.store ?? new SecretStore(secretsDir(agentDirs()));
+  try {
+    if (command === "logout") {
+      io.out(store.remove(name) ? `토큰을 지웠습니다: ${name}` : `저장된 토큰이 없습니다: ${name}`);
+      return 0;
+    }
+    io.out(`등록 도구 ${toolName} 의 토큰을 넣으세요. 입력은 화면에 보이지 않습니다.`);
+    const token = (await deps.askSecret("토큰: ", io.signal)).trim();
+    if (token === "") {
+      io.err("토큰을 받지 못했습니다(저장하지 않음)");
+      return 1;
+    }
+    if (/\s/.test(token)) {
+      io.err("토큰에 공백이 있습니다(저장하지 않음)");
+      return 1;
+    }
+    store.set(name, token);
+    io.out(`저장했습니다: ${name}`);
+    return 0;
+  } catch (error) {
+    io.err(error instanceof SecretError ? error.message : String(error));
+    return 1;
+  }
 }
 
 export async function queueCommand(args: readonly string[], io: CliIo): Promise<number> {

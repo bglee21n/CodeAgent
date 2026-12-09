@@ -13,6 +13,7 @@ import { SettingsWatcher } from "../config/watch.js";
 import { createProvider, type OpenAICompatibleProvider, type ProviderDeps } from "../model/openai.js";
 import { agentDirs, settingsFile, type AgentDirs } from "../paths.js";
 import type { Approver } from "../policy/gate.js";
+import { SecretStore, secretsDir } from "../secrets/store.js";
 import type { Mode } from "../policy/table.js";
 import type { CommandParser } from "../shell/ps-parser.js";
 
@@ -250,6 +251,8 @@ export class ProjectSession {
       ...(this.options.gitExe === undefined ? {} : { gitExe: this.options.gitExe }),
       ...(this.options.commandParser === undefined ? {} : { commandParser: this.options.commandParser }),
       ...(this.options.beforeWrite === undefined ? {} : { beforeWrite: this.options.beforeWrite }),
+      // 등록 도구의 토큰은 모델 연결과 같은 보관소에서(확장: SecretStorage, CLI: DPAPI)
+      readSecret: this.options.providerDeps?.readSecret ?? new SecretStore(secretsDir(this.dirs)).reader(),
     });
     const modeFixed = request.mode !== undefined || this.selection.mode !== undefined;
     return { taskId: newTaskId(), goal: request.goal, agent, model, mode, modeFixed };

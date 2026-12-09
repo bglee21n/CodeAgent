@@ -243,6 +243,15 @@ export function applyWorkspace(user: Settings, workspace: unknown): WorkspaceRes
         break;
       }
 
+      case "tools": {
+        // 도구 등록·등급은 사용자 범위에만(4단계 M25). 워크스페이스는 끄는 목록에 더하기만 한다
+        const t = settings.tools;
+        section(top, value, {
+          disabled: (key, v) => add(key, v, t.disabled, (x) => (t.disabled = x)),
+        });
+        break;
+      }
+
       case "profiles":
         if (!isRecord(value)) {
           reject(top, "객체가 아닙니다");

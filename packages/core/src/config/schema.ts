@@ -157,6 +157,83 @@ export const AgentsMdSettingsSchema = z.strictObject({
 });
 export type AgentsMdSettings = z.infer<typeof AgentsMdSettingsSchema>;
 
+/**
+ * 내장 도구 이름(4단계 M25). 등록 도구는 이 이름을 쓸 수 없다 — 시험이 실제 도구 목록과 맞춘다.
+ * 설정이 도구 모듈을 import 하지 않도록 여기에 둔다.
+ */
+export const BUILTIN_TOOL_NAMES = [
+  "read_file",
+  "find_files",
+  "search_text",
+  "edit_file",
+  "write_file",
+  "run_command",
+  "vcs_status",
+  "vcs_diff",
+  "vcs_log",
+  "vcs_revert",
+  "vcs_commit",
+] as const;
+
+/** 등록 도구의 인자 하나. JSON Schema 전체 대신 이것만 받는다(모델에 싣는 형식·검증이 내장 도구와 같아진다) */
+export const ToolParameterSchema = z.strictObject({
+  type: z.enum(["string", "number", "integer", "boolean"]),
+  description: z.string().optional(),
+  /** string 일 때 고를 수 있는 값 */
+  enum: z.array(z.string().min(1)).min(1).optional(),
+  /** 기본 true */
+  required: z.boolean().optional(),
+});
+export type ToolParameter = z.infer<typeof ToolParameterSchema>;
+
+export const TOOL_NAME = /^[a-z][a-z0-9_]{0,63}$/;
+const PARAM_NAME = /^[a-z][a-zA-Z0-9_]{0,63}$/;
+const SECRET_NAME = /^[a-z0-9][a-z0-9._-]*$/;
+
+export const RegisteredToolRunSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    /** 실행 파일을 셸 없이(인자 하나하나를 따로) 부른다. 작업 폴더는 프로젝트 루트 */
+    kind: z.literal("command"),
+    /** .bat·.cmd 는 받지 않는다 — cmd.exe 가 인자를 다시 해석해 인자 하나가 명령이 될 수 있다 */
+    executable: z
+      .string()
+      .min(1)
+      .refine((v) => !/\.(bat|cmd)$/i.test(v.trim()), { message: ".bat·.cmd 는 등록할 수 없습니다(cmd.exe 가 인자를 다시 해석한다) — 실행 파일(.exe)을 직접 적습니다" }),
+    /** 인자 틀. "{이름}" 은 입력 값, "{projectRoot}" 는 프로젝트 폴더. 값이 없는(선택) 인자가 든 항목은 뺀다 */
+    args: z.array(z.string()),
+    timeoutMs: z.int().positive().optional(),
+  }),
+  z.strictObject({
+    /** 입력을 JSON 본문으로 POST 한다. 주소는 여기 적은 것만(입력으로 바꿀 수 없다) */
+    kind: z.literal("http"),
+    url: z.url({ protocol: /^https?$/ }),
+    /** Authorization: Bearer 로 보낼 토큰의 이름(로그인 명령으로 보관한 비밀값) */
+    secret: z.string().regex(SECRET_NAME, "소문자·숫자·._- 만 씁니다").optional(),
+    timeoutMs: z.int().positive().optional(),
+  }),
+]);
+export type RegisteredToolRun = z.infer<typeof RegisteredToolRunSchema>;
+
+export const RegisteredToolSchema = z.strictObject({
+  name: z.string().regex(TOOL_NAME, "소문자로 시작하는 소문자·숫자·_ 만 씁니다"),
+  description: z.string().min(1),
+  parameters: z.record(z.string().regex(PARAM_NAME, "영문자로 시작하는 영문·숫자·_ 만 씁니다"), ToolParameterSchema).default({}),
+  /** 정책 등급(PRD 15.3). 등록만 하면 기존 모드 정책이 그대로 적용된다 */
+  grade: z.enum(["read", "write", "write_protected", "verify", "exec", "network", "destructive"]),
+  /** policy: 등급대로 / always: 늘 승인(승인을 더할 수만 있다) */
+  approval: z.enum(["policy", "always"]).default("policy"),
+  run: RegisteredToolRunSchema,
+});
+export type RegisteredTool = z.infer<typeof RegisteredToolSchema>;
+
+export const ToolsSettingsSchema = z.strictObject({
+  /** 사용자가 등록한 도구(PRD 7.3). 사용자 범위에만 — 워크스페이스는 disabled 로 끄기만 한다 */
+  registered: z.array(RegisteredToolSchema),
+  /** 끈 도구 이름(등록 도구) */
+  disabled: z.array(z.string().min(1)),
+});
+export type ToolsSettings = z.infer<typeof ToolsSettingsSchema>;
+
 export const SettingsSchema = z
   .strictObject({
     version: z.literal(1),
@@ -187,8 +264,32 @@ export const SettingsSchema = z
     checkpoint: CheckpointSettingsSchema,
     vcs: VcsSettingsSchema,
     agentsMd: AgentsMdSettingsSchema,
+    tools: ToolsSettingsSchema,
   })
   .superRefine((s, ctx) => {
+    const toolNames = new Set<string>();
+    s.tools.registered.forEach((t, i) => {
+      if ((BUILTIN_TOOL_NAMES as readonly string[]).includes(t.name)) {
+        ctx.addIssue({ code: "custom", path: ["tools", "registered", i, "name"], message: `내장 도구와 이름이 같습니다: ${t.name}` });
+      }
+      if (toolNames.has(t.name)) ctx.addIssue({ code: "custom", path: ["tools", "registered", i, "name"], message: `도구 이름 중복: ${t.name}` });
+      toolNames.add(t.name);
+      Object.entries(t.parameters).forEach(([name, p]) => {
+        if (p.enum !== undefined && p.type !== "string") {
+          ctx.addIssue({ code: "custom", path: ["tools", "registered", i, "parameters", name, "enum"], message: "enum 은 string 인자에만 씁니다" });
+        }
+      });
+      if (t.run.kind === "command") {
+        for (const arg of t.run.args) {
+          for (const m of arg.matchAll(/\{([^{}]*)\}/g)) {
+            const ref = m[1] ?? "";
+            if (ref !== "projectRoot" && t.parameters[ref] === undefined) {
+              ctx.addIssue({ code: "custom", path: ["tools", "registered", i, "run", "args"], message: `인자 틀의 {${ref}} 가 parameters 에 없습니다` });
+            }
+          }
+        }
+      }
+    });
     const ids = new Set<string>();
     s.models.forEach((m, i) => {
       if (ids.has(m.id)) ctx.addIssue({ code: "custom", path: ["models", i, "id"], message: `모델 id 중복: ${m.id}` });

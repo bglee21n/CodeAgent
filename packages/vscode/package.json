@@ -310,6 +310,14 @@
           },
           "markdownDescription": "AGENTS.md 에서 원문 그대로 둘 절 제목(더하기만). CodeAgent 는 이 키를 워크스페이스(.vscode/settings.json)에서만 읽고, 사용자 설정을 좁히는 쪽으로만 적용합니다. VS Code 사용자 설정의 값은 읽지 않습니다(사용자 범위는 %APPDATA%\\CodeAgent\\settings.json).",
           "scope": "resource"
+        },
+        "codeagent.tools.disabled": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "markdownDescription": "이 폴더에서 끌 등록 도구 이름(더하기만 — 도구 등록·등급은 사용자 설정에서만). CodeAgent 는 이 키를 워크스페이스(.vscode/settings.json)에서만 읽고, 사용자 설정을 좁히는 쪽으로만 적용합니다. VS Code 사용자 설정의 값은 읽지 않습니다(사용자 범위는 %APPDATA%\\CodeAgent\\settings.json).",
+          "scope": "resource"
         }
       }
     }

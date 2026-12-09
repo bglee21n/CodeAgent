@@ -24,6 +24,10 @@ export interface ToolContext {
    * 다시 읽으라고 돌려준다. 없으면(init 처럼 한 번 쓰는 곳) 확인하지 않는다.
    */
   readHashes?: Map<string, string>;
+  /** 등록 도구(http)의 토큰을 비밀값 이름으로 꺼낸다(4단계 M25). 없으면 토큰이 필요한 도구는 실패한다 */
+  readSecret?: (name: string) => string | undefined;
+  /** 등록 도구(http)가 쓰는 fetch(시험용). 없으면 전역 fetch */
+  fetch?: typeof fetch;
   /** 셸 명령의 실시간 출력 */
   onOutput?: (text: string) => void;
 }
