@@ -37,6 +37,7 @@ import {
   findBundledGit,
   probeGateway,
   registeredSecretNames,
+  type EditorLsp,
   mcpSecretNames,
   projectDirs,
   type AgentDirs,
@@ -48,6 +49,10 @@ import {
   type ToolContext,
 } from "@codeagent/core";
 import {
+  EditorLspDiagnosticsResultSchema,
+  EditorLspLocationsResultSchema,
+  type EditorLspDiagnosticsParams,
+  type EditorLspPositionParams,
   ApprovalResponseSchema,
   AuthCheckParamsSchema,
   ConfigUpdateParamsSchema,
@@ -261,6 +266,7 @@ export class CoreServer {
         void this.connection.sendNotification(Methods.configChanged, notice);
       },
       ...(params.capabilities.editor === true ? { beforeWrite: this.beforeWrite } : {}),
+      ...(params.capabilities.lsp === true ? { lsp: this.lsp } : {}),
       ...(this.options.gitExe === undefined ? {} : { gitExe: this.options.gitExe }),
       ...(this.options.watchIntervalMs === undefined ? {} : { watchIntervalMs: this.options.watchIntervalMs }),
     });
@@ -317,6 +323,35 @@ export class CoreServer {
     } finally {
       signal?.removeEventListener("abort", onAbort);
     }
+  };
+
+  /** 편집기 언어 기능(4단계 M27): editor/lsp* 요청. 작업 취소는 요청 취소로 넘긴다 */
+  private async lspRequest<T>(method: string, params: unknown, schema: { safeParse(v: unknown): { success: true; data: T } | { success: false; error: z.ZodError } }, signal?: AbortSignal): Promise<T> {
+    const source = new CancellationTokenSource();
+    const onAbort = (): void => source.cancel();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      const parsed = schema.safeParse(await this.connection.sendRequest(method, params, source.token));
+      if (!parsed.success) throw new Error(`${method} 응답이 잘못됐습니다: ${describeIssues(parsed.error)}`);
+      return parsed.data;
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+    }
+  }
+
+  private readonly lsp: EditorLsp = {
+    diagnostics: (request, signal) => {
+      const params: EditorLspDiagnosticsParams = request;
+      return this.lspRequest(Methods.editorLspDiagnostics, params, EditorLspDiagnosticsResultSchema, signal);
+    },
+    definition: (request, signal) => {
+      const params: EditorLspPositionParams = request;
+      return this.lspRequest(Methods.editorLspDefinition, params, EditorLspLocationsResultSchema, signal);
+    },
+    references: (request, signal) => {
+      const params: EditorLspPositionParams = request;
+      return this.lspRequest(Methods.editorLspReferences, params, EditorLspLocationsResultSchema, signal);
+    },
   };
 
   private readonly approve: Approver = async (request, signal): Promise<ApprovalAnswer> => {

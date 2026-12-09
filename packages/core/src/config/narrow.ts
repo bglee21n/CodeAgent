@@ -261,6 +261,21 @@ export function applyWorkspace(user: Settings, workspace: unknown): WorkspaceRes
         break;
       }
 
+      case "lsp": {
+        // 편집 뒤 진단은 권한이 아니라 되돌림이라 켜고 끄기를 모두 받는다(4단계 M27). 대기·상한은 사용자 범위에만
+        const l = settings.lsp;
+        section(top, value, {
+          diagnosticsAfterEdit: (key, v) => {
+            if (typeof v !== "boolean") return reject(key, "true 또는 false 입니다");
+            if (v !== l.diagnosticsAfterEdit) {
+              l.diagnosticsAfterEdit = v;
+              applied.push(key);
+            }
+          },
+        });
+        break;
+      }
+
       case "profiles":
         if (!isRecord(value)) {
           reject(top, "객체가 아닙니다");

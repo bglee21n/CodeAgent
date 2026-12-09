@@ -7,6 +7,7 @@
  * VS Code 를 내려받지 않는다(2026-12-09 결정) — CODEAGENT_VSCODE 또는 흔한 설치 위치에서 찾는다.
  * 사용자 데이터·확장 폴더·CODEAGENT_HOME 은 임시 폴더로 격리하고, 모델은 이 스크립트가 띄운 가짜 서버다.
  */
+import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -42,15 +43,30 @@ const script = [
   sse({ tool_calls: [{ index: 0, id: "c1", function: { name: "edit_file", arguments: JSON.stringify({ path: "a.txt", old_text: "hello", new_text: "hi" }) } }] }, "tool_calls"),
   sse({ content: "a.txt 의 hello 를 hi 로 고쳤습니다." }, "stop"),
 ];
+// 두 번째 작업(지시에 [lsp], 4단계 M27): 진단 → 정의 → 참조 → 오류를 만드는 편집(편집 뒤 진단) → 끝
+const call = (id, name, args) => sse({ tool_calls: [{ index: 0, id, function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
+const lspScript = [
+  sse({ content: "1. 진단·정의·참조를 본다" }, "stop"),
+  call("l1", "diagnostics", { paths: ["src/bad.ts", "src/main.ts"] }),
+  call("l2", "find_definition", { path: "src/main.ts", line: 2, symbol: "greet" }),
+  call("l3", "find_references", { path: "src/lib.ts", line: 1, symbol: "greet" }),
+  call("l4", "edit_file", { path: "src/lib.ts", old_text: "return `hi ${name}`;", new_text: "return name * 2;" }),
+  sse({ content: "확인했습니다." }, "stop"),
+];
 let served = 0;
+let lspServed = 0;
 const model = createServer((req, res) => {
-  req.resume();
+  const chunks = [];
+  req.on("data", (c) => chunks.push(c));
   req.on("end", () => {
     if (req.method !== "POST") {
       res.writeHead(404).end();
       return;
     }
-    res.writeHead(200, { "content-type": "text/event-stream" }).end(script[Math.min(served++, script.length - 1)]);
+    const lsp = Buffer.concat(chunks).toString("utf8").includes("[lsp]");
+    const body = lsp ? lspScript[Math.min(lspServed++, lspScript.length - 1)] : script[Math.min(served, script.length - 1)];
+    served++;
+    res.writeHead(200, { "content-type": "text/event-stream" }).end(body);
   });
 });
 // --real: 가짜 서버 없이 기본 모델 연결(local-gemma → 로컬 Ollama gemma4:e4b)로 작은 Node 버그 하나
@@ -70,6 +86,12 @@ if (real) {
   writeFileSync(path.join(home, "config", "settings.json"), "{}\n");
 } else {
   writeFileSync(path.join(project, "a.txt"), "hello\n");
+  // LSP 도구(M27): VS Code 내장 TypeScript 언어 기능이 답한다
+  mkdirSync(path.join(project, "src"));
+  writeFileSync(path.join(project, "tsconfig.json"), `${JSON.stringify({ compilerOptions: { strict: true, target: "es2022", module: "commonjs" }, include: ["src"] })}\n`);
+  writeFileSync(path.join(project, "src", "lib.ts"), "export function greet(name: string): string {\n  return `hi ${name}`;\n}\n");
+  writeFileSync(path.join(project, "src", "main.ts"), 'import { greet } from "./lib";\nconsole.log(greet("x"));\nexport const again = greet("y");\n');
+  writeFileSync(path.join(project, "src", "bad.ts"), 'export const n: number = "x";\n');
   writeFileSync(
     path.join(home, "config", "settings.json"),
     JSON.stringify({

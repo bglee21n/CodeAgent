@@ -67,6 +67,12 @@ export const Methods = {
   editorDirtyFiles: "editor/dirtyFiles",
   /** 코어 → 확장 요청(M23): 수정 중인 파일을 고치기 전에 묻기 */
   editorConfirmOverwrite: "editor/confirmOverwrite",
+  /** 코어 → 확장 요청(4단계 M27): 파일의 진단(오류·경고). capabilities.lsp 일 때만 */
+  editorLspDiagnostics: "editor/lspDiagnostics",
+  /** 코어 → 확장 요청(M27): 정의 위치 */
+  editorLspDefinition: "editor/lspDefinition",
+  /** 코어 → 확장 요청(M27): 참조 위치 */
+  editorLspReferences: "editor/lspReferences",
   /** 확장 → 코어 요청(M22): 설정 화면의 값 목록(출처·범위별 편집 가능 여부) */
   configDescribe: "config/describe",
   /** 확장 → 코어 요청(M22): 바꾸기 전 검증(규칙은 코어에만 — 확장에 복제하지 않는다) */
@@ -124,6 +130,8 @@ export const InitializeParamsSchema = z.object({
       secrets: z.boolean().optional(),
       /** editor/* 에 답한다(M23) */
       editor: z.boolean().optional(),
+      /** editor/lsp* 에 답한다(4단계 M27). 없으면 LSP 도구를 싣지 않는다 */
+      lsp: z.boolean().optional(),
     })
     .default({}),
   /** 화면 이름·버전(로그용) */
@@ -418,6 +426,56 @@ export interface EditorConfirmOverwriteParams {
 }
 export const EditorConfirmOverwriteResultSchema = z.object({ choice: z.enum(["saved", "cancel"]) });
 export type EditorConfirmOverwriteResult = z.input<typeof EditorConfirmOverwriteResultSchema>;
+
+/**
+ * LSP(4단계 M27). 경로는 프로젝트 기준 상대 경로('/' 구분), 줄·열은 1부터(열은 UTF-16 단위 — VS Code 와 같다).
+ * 확장은 프로젝트 밖 위치를 경로로 보내지 않고 개수(outside)만 센다.
+ */
+export interface EditorLspDiagnosticsParams {
+  paths: string[];
+  /** 진단 이벤트를 기다리는 상한 */
+  waitMs: number;
+  /** 방금 바뀐 파일: 편집기 문서가 디스크 내용과 같아진 뒤 새 진단을 기다린다 */
+  fresh: boolean;
+}
+export const LspDiagnosticSchema = z.object({
+  severity: z.enum(["error", "warning", "info", "hint"]),
+  line: z.int().min(1),
+  column: z.int().min(1),
+  message: z.string(),
+  source: z.string().optional(),
+  code: z.string().optional(),
+});
+export const EditorLspDiagnosticsResultSchema = z.object({
+  files: z.array(
+    z.object({
+      path: z.string(),
+      /** ok: 진단을 받았다 · quiet: 기다리는 동안 진단 변경이 없었다(오류가 없거나 언어 서버가 보지 않는다) ·
+       *  no_language: 언어 기능이 없는 형식 · missing: 파일이 없다 */
+      status: z.enum(["ok", "quiet", "no_language", "missing"]),
+      languageId: z.string().optional(),
+      /** 편집기 탭에 열려 있는가(TypeScript 처럼 탭에 열린 파일만 진단하는 언어 서버가 있다) */
+      inTab: z.boolean().optional(),
+      diagnostics: z.array(LspDiagnosticSchema),
+    }),
+  ),
+});
+export type EditorLspDiagnosticsResult = z.input<typeof EditorLspDiagnosticsResultSchema>;
+
+export interface EditorLspPositionParams {
+  path: string;
+  line: number;
+  column: number;
+  /** 언어 서버가 막 뜨는 중이면 기다리는 상한 */
+  waitMs: number;
+}
+export const EditorLspLocationsResultSchema = z.object({
+  status: z.enum(["ok", "no_language", "missing"]),
+  locations: z.array(z.object({ path: z.string(), line: z.int().min(1), column: z.int().min(1), preview: z.string().optional() })),
+  /** 프로젝트 밖 위치 수(경로는 보내지 않는다) */
+  outside: z.int().min(0),
+});
+export type EditorLspLocationsResult = z.input<typeof EditorLspLocationsResultSchema>;
 
 /** 스키마 검사 실패를 사람이 읽을 한 줄로 */
 export function describeIssues(error: z.ZodError): string {

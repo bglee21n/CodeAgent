@@ -5,6 +5,7 @@
 import * as vscode from "vscode";
 import { DiffApprovals } from "./approval-ui.js";
 import { confirmOverwrite, dirtyFiles } from "./host/editor.js";
+import { lspDefinition, lspDiagnostics, lspReferences } from "./host/lsp.js";
 import { Secrets } from "./host/secrets.js";
 import { SettingsPanel } from "./settings/panel.js";
 import { ChatView } from "./chat-view.js";
@@ -40,6 +41,12 @@ export function activate(context: vscode.ExtensionContext): CodeAgentApi {
       // 사용자 동시 편집(M23): 저장하지 않은 편집기 변경이 있는 파일은 보류하고 묻는다
       dirtyFiles: (params) => dirtyFiles(folder, params),
       confirmOverwrite: (params, token) => confirmOverwrite(folder, params, token),
+      // 편집기 언어 기능(M27): 진단·정의·참조
+      lsp: {
+        diagnostics: (params, token) => lspDiagnostics(folder, params, token),
+        definition: (params, token) => lspDefinition(folder, params, token),
+        references: (params, token) => lspReferences(folder, params, token),
+      },
     }),
     listeners: (folder) => (ref.chat === undefined ? {} : ref.chat.listenersFor(folder)),
   });

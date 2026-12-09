@@ -17,6 +17,10 @@ import {
   type ConfigSetResult,
   type EditorConfirmOverwriteParams,
   type EditorConfirmOverwriteResult,
+  type EditorLspDiagnosticsParams,
+  type EditorLspDiagnosticsResult,
+  type EditorLspLocationsResult,
+  type EditorLspPositionParams,
   type EditorDirtyFilesParams,
   type EditorDirtyFilesResult,
   type InitializeResult,
@@ -44,6 +48,12 @@ export interface CoreHost {
   /** 있으면 capabilities.editor = true (M23) */
   dirtyFiles?(params: EditorDirtyFilesParams): Promise<EditorDirtyFilesResult>;
   confirmOverwrite?(params: EditorConfirmOverwriteParams, token: CancellationToken): Promise<EditorConfirmOverwriteResult>;
+  /** 있으면 capabilities.lsp = true (4단계 M27) */
+  lsp?: {
+    diagnostics(params: EditorLspDiagnosticsParams, token: CancellationToken): Promise<EditorLspDiagnosticsResult>;
+    definition(params: EditorLspPositionParams, token: CancellationToken): Promise<EditorLspLocationsResult>;
+    references(params: EditorLspPositionParams, token: CancellationToken): Promise<EditorLspLocationsResult>;
+  };
 }
 
 export interface CoreListeners {
@@ -131,6 +141,12 @@ export class CoreClient {
     if (dirty !== undefined) conn.onRequest(Methods.editorDirtyFiles, (p: EditorDirtyFilesParams) => dirty(p));
     const confirm = o.host.confirmOverwrite?.bind(o.host);
     if (confirm !== undefined) conn.onRequest(Methods.editorConfirmOverwrite, (p: EditorConfirmOverwriteParams, token) => confirm(p, token));
+    const lsp = o.host.lsp;
+    if (lsp !== undefined) {
+      conn.onRequest(Methods.editorLspDiagnostics, (p: EditorLspDiagnosticsParams, token) => lsp.diagnostics(p, token));
+      conn.onRequest(Methods.editorLspDefinition, (p: EditorLspPositionParams, token) => lsp.definition(p, token));
+      conn.onRequest(Methods.editorLspReferences, (p: EditorLspPositionParams, token) => lsp.references(p, token));
+    }
     conn.onNotification(Methods.taskEvent, (p: TaskEventParams) => o.listeners?.onTaskEvent?.(p));
     conn.onNotification(Methods.taskFinished, (p: TaskFinishedParams) => o.listeners?.onTaskFinished?.(p));
     conn.onNotification(Methods.configChanged, (p: ConfigChangedParams) => o.listeners?.onConfigChanged?.(p));
@@ -139,7 +155,7 @@ export class CoreClient {
       protocolVersion: PROTOCOL_VERSION,
       projectRoot: o.projectRoot,
       trusted: o.trusted,
-      capabilities: { secrets: secrets !== undefined, editor: dirty !== undefined },
+      capabilities: { secrets: secrets !== undefined, editor: dirty !== undefined, lsp: lsp !== undefined },
       ...(o.client === undefined ? {} : { client: o.client }),
     });
     try {

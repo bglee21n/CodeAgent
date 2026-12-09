@@ -173,6 +173,9 @@ export const BUILTIN_TOOL_NAMES = [
   "vcs_log",
   "vcs_revert",
   "vcs_commit",
+  "diagnostics",
+  "find_definition",
+  "find_references",
 ] as const;
 
 /** 등록 도구의 인자 하나. JSON Schema 전체 대신 이것만 받는다(모델에 싣는 형식·검증이 내장 도구와 같아진다) */
@@ -278,6 +281,17 @@ export const McpSettingsSchema = z.strictObject({
 });
 export type McpSettings = z.infer<typeof McpSettingsSchema>;
 
+/** 편집기 언어 기능(4단계 M27, 확장에서만) */
+export const LspSettingsSchema = z.strictObject({
+  /** 파일을 고친 뒤 그 파일에 새로 생긴 오류를 도구 결과 끝에 붙인다 */
+  diagnosticsAfterEdit: z.boolean(),
+  /** 언어 서버의 진단·응답을 기다리는 상한 */
+  waitMs: z.int().min(100).max(60000),
+  /** 한 번에 보여 주는 진단·위치 수 */
+  maxItems: z.int().min(1).max(500),
+});
+export type LspSettings = z.infer<typeof LspSettingsSchema>;
+
 export const SettingsSchema = z
   .strictObject({
     version: z.literal(1),
@@ -310,6 +324,7 @@ export const SettingsSchema = z
     agentsMd: AgentsMdSettingsSchema,
     tools: ToolsSettingsSchema,
     mcp: McpSettingsSchema,
+    lsp: LspSettingsSchema,
   })
   .superRefine((s, ctx) => {
     const serverIds = new Set<string>();

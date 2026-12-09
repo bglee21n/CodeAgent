@@ -63,6 +63,7 @@ export * from "./shell/runner.js";
 export * from "./shell/job.js";
 export * from "./tools/shell-tool.js";
 export * from "./tools/registry.js";
+export * from "./tools/lsp-tools.js";
 export * from "./tools/command-tool.js";
 export * from "./mcp/client.js";
 export * from "./mcp/hub.js";

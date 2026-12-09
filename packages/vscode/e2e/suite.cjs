@@ -132,6 +132,51 @@ exports.run = async function run() {
     assert.equal(fs.readFileSync(file, "utf8"), "hello\n");
   });
 
+  await step("LSP 도구(4단계 M27): 진단·정의·참조·편집 뒤 진단(내장 TypeScript)", async () => {
+    // 내장 TypeScript 는 탭에 열린 파일만 진단한다 — 사용자가 열어 둔 것처럼 bad.ts·lib.ts 를 탭으로 연다(main.ts 는 열지 않는다)
+    for (const rel of ["src/bad.ts", "src/lib.ts"]) {
+      await vscode.window.showTextDocument(vscode.Uri.file(path.join(folder.uri.fsPath, rel)), { preview: false });
+    }
+    const done = api.chat.waitFinished(folder);
+    const started = Date.now();
+    assert.ok(await api.chat.startTask("[lsp] 진단과 정의·참조를 확인하라", folder), "작업을 시작하지 못했습니다");
+    const proposed = await waitFor(
+      "src/lib.ts diff 승인 편집기",
+      () => {
+        const doc = vscode.window.activeTextEditor?.document;
+        return doc?.uri.scheme === "codeagent-proposed" ? doc : undefined;
+      },
+      90000,
+    );
+    await vscode.commands.executeCommand("codeagent.approveProposal", proposed.uri);
+    const lspDone = await Promise.race([done, new Promise((_, reject) => setTimeout(() => reject(new Error("LSP 작업이 90초 안에 끝나지 않았습니다")), 90000))]);
+    assert.equal(lspDone.result?.status, "done", JSON.stringify(lspDone));
+    const tools = api.chat.viewFor(folder).state.snapshot().entries.filter((e) => e.kind === "tool");
+    const out = (name) => {
+      const entry = [...tools].reverse().find((e) => e.tool === name);
+      assert.ok(entry, `${name} 호출이 없습니다`);
+      assert.equal(entry.grade, name === "edit_file" ? "write" : "read");
+      return entry.output;
+    };
+    const diag = out("diagnostics");
+    const def = out("find_definition");
+    const refs = out("find_references");
+    const edit = out("edit_file");
+    console.log(`    ${Date.now() - started} ms`);
+    for (const [name, text] of [["diagnostics", diag], ["find_definition", def], ["find_references", refs], ["edit_file", edit]]) {
+      console.log(`    ${name}: ${text.replace(/\n/g, " ⏎ ").slice(-360)}`);
+    }
+    assert.match(diag, /src\/bad\.ts: 오류 1/);
+    assert.match(diag, /src\/main\.ts: 진단을 받지 못했다.*탭에 열려 있지 않다/);
+    assert.match(diag, /\[error\] .*number/);
+    assert.match(def, /src\/lib\.ts:1:17/);
+    assert.match(refs, /src\/main\.ts:2:/);
+    assert.match(refs, /src\/main\.ts:3:/);
+    assert.doesNotMatch(def + refs, /[A-Za-z]:[\\/]/, "절대 경로가 나가면 안 됩니다");
+    assert.match(edit, /\[편집 뒤 진단/);
+    assert.match(edit, /src\/lib\.ts 에 새 오류/);
+  });
+
   await step("저장하지 않은 편집기 파일 수(셸 명령 승인 카드 경고)", async () => {
     const doc = await vscode.workspace.openTextDocument(file);
     const editor = await vscode.window.showTextDocument(doc);

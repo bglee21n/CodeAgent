@@ -122,6 +122,11 @@ export const DEFAULT_SETTINGS = {
     servers: [],
     disabled: [],
   },
+  lsp: {
+    diagnosticsAfterEdit: true,
+    waitMs: 3000,
+    maxItems: 30,
+  },
   languages: {
     node: {
       detect: ["package.json"],

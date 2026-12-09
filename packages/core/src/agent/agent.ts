@@ -24,6 +24,7 @@ import type { CommandParser } from "../shell/ps-parser.js";
 import { FILE_TOOLS } from "../tools/file-tools.js";
 import { McpHub } from "../mcp/hub.js";
 import { registeredSecretNames, registeredTools } from "../tools/registry.js";
+import { afterEditNote, diagnosticsBefore, lspTools, type EditorLsp, type LspDiagnostic } from "../tools/lsp-tools.js";
 import { runCommandTool } from "../tools/shell-tool.js";
 import { fail, type AgentTool, type ToolContext, type ToolResult } from "../tools/types.js";
 import { VCS_TOOLS } from "../tools/vcs-tools.js";
@@ -85,6 +86,8 @@ export interface AgentOptions {
   toolFetch?: typeof fetch;
   /** MCP 서버 관리자(세션이 가진다, 4단계 M26). 없으면 설정에 서버가 있을 때 이 작업 동안만 띄운다 */
   mcp?: McpHub;
+  /** 편집기 언어 기능(확장, 4단계 M27). 없으면(CLI·평가) LSP 도구·편집 뒤 진단이 없다 */
+  lsp?: EditorLsp;
 }
 
 export interface TaskResult {
@@ -273,12 +276,14 @@ export class Agent {
     const hub = o.mcp ?? ownHub;
     const mcp = hub === undefined ? { tools: [], secrets: [], notices: [] } : await hub.tools(settings);
     log.addSecrets(mcp.secrets);
+    const changed = new Set<string>();
     const tools: AgentTool[] = [
       ...FILE_TOOLS,
       runCommandTool,
       ...(vcs === undefined ? [] : VCS_TOOLS),
       ...registeredTools(settings),
       ...mcp.tools,
+      ...(o.lsp === undefined ? [] : lspTools(o.lsp, () => [...changed].sort())),
     ] as AgentTool[];
     const toolMap = new Map(tools.map((t) => [t.name, t]));
     const toolTokens = estimateTokens([{ role: "system", content: JSON.stringify(tools.map(toToolDefinition)) }]);
@@ -302,7 +307,6 @@ export class Agent {
 
     let startCheckpoint: string | undefined;
     let lastCheckpoint: string | undefined;
-    const changed = new Set<string>();
     let steps = 0;
 
     const snapshot = async (label: string): Promise<void> => {
@@ -406,11 +410,22 @@ export class Agent {
       }
       if (needsCheckpoint(auth.classification.grade)) await snapshot(`단계 ${steps}: ${tool.name}`);
       checkCancel();
+      // 편집 뒤 진단(M27): 파일 도구가 쓰기 전 그 파일의 오류를 받아 두고, 쓴 뒤 새로 생긴 오류만 결과에 붙인다
+      const lsp = o.lsp;
+      const lspSettings = ctx.settings.lsp;
+      let lspBefore: Map<string, LspDiagnostic[]> | undefined;
+      if (lsp !== undefined && lspSettings.diagnosticsAfterEdit && tool.proposal !== undefined && paths.length > 0) {
+        lspBefore = await diagnosticsBefore(lsp, fs, writablePaths(fs, paths), lspSettings.waitMs, signal).catch(() => undefined);
+      }
       let result: ToolResult;
       try {
         result = await tool.run(input, { ...ctx, onOutput: (text) => emit({ type: "tool_output", callId, text }) });
       } catch (error) {
         result = fail(`도구 실행 오류: ${(error as Error).message}`);
+      }
+      if (lsp !== undefined && lspBefore !== undefined && lspBefore.size > 0 && result.ok && (result.changedFiles ?? []).length > 0) {
+        const note = await afterEditNote(lsp, lspBefore, lspSettings.waitMs, lspSettings.maxItems, signal).catch(() => "");
+        if (note !== "") result = { ...result, output: `${result.output}${note}` };
       }
       for (const f of result.changedFiles ?? []) changed.add(f);
       // 마커 파일(package.json 등)이 바뀌면 서브 프로젝트를 다시 찾는다
@@ -684,6 +699,19 @@ export class Agent {
       }
     }
   }
+}
+
+/** 파일 도구가 쓸 경로(프로젝트 기준). 해석할 수 없는 경로는 도구가 오류를 낸다 */
+function writablePaths(fs: ProjectFs, paths: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const p of paths) {
+    try {
+      out.push(fs.resolve(p, "write").rel);
+    } catch {
+      // 도구가 알린다
+    }
+  }
+  return [...new Set(out)];
 }
 
 /** 도구 호출이 다루는 경로(프로젝트 기준). 판정의 paths 와 입력의 path·cwd */
