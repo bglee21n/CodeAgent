@@ -131,6 +131,8 @@ export interface SettingsSummary {
   models: ModelSummary[];
   defaultModel: string;
   defaultMode: Mode;
+  /** 고를 수 있는 모드(신뢰·policy.allowAuto 반영, M21). 화면은 이것만 보이고 코어가 다시 확인한다 */
+  allowedModes: Mode[];
   workspace?: {
     file: string;
     present: boolean;

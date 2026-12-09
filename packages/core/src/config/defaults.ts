@@ -100,6 +100,7 @@ export const DEFAULT_SETTINGS = {
   },
   policy: {
     defaultMode: "approve",
+    allowAuto: true,
     protectedFiles: ["AGENTS.md", ".vscode/**", ".gitattributes", ".gitmodules"],
   },
   checkpoint: {

@@ -8,7 +8,7 @@ import type { TaskEvent } from "../agent/events.js";
 import { newTaskId } from "../agent/log.js";
 import { loadLayers, workspaceSettingsFile, type EffectiveSettings } from "../config/layers.js";
 import { SettingsError, resolveModel, type ResolvedModel } from "../config/load.js";
-import { REASONING_LEVELS, type ReasoningLevel } from "../config/schema.js";
+import { REASONING_LEVELS, type ReasoningLevel, type Settings } from "../config/schema.js";
 import { SettingsWatcher } from "../config/watch.js";
 import { createProvider, type OpenAICompatibleProvider, type ProviderDeps } from "../model/openai.js";
 import { agentDirs, settingsFile, type AgentDirs } from "../paths.js";
@@ -70,6 +70,23 @@ export interface SessionSelection {
   mode?: Mode;
   model?: string;
   reasoning?: ReasoningLevel;
+}
+
+/**
+ * 고를 수 있는 모드(3단계 M21). 자동 모드는 설정이 허용하고(워크스페이스가 끌 수 있다) 신뢰한 폴더일 때만.
+ * 화면은 이 목록만 보이고, 코어는 고르는 요청마다 다시 확인한다.
+ */
+export function allowedModes(settings: Settings, trusted: boolean): Mode[] {
+  return settings.policy.allowAuto && trusted ? ["approve", "auto"] : ["approve"];
+}
+
+/** 모델 프로필이 지원하는 추론 강도 */
+export function reasoningLevels(model: ResolvedModel): ReasoningLevel[] {
+  return REASONING_LEVELS.filter((level) => model.profile.reasoning.levels[level] !== undefined);
+}
+
+function modelLabel(model: ResolvedModel): string {
+  return `${model.connection.id} (${model.connection.model})`;
 }
 
 export class ProjectSession {
@@ -135,18 +152,21 @@ export class ProjectSession {
     const rejected = (next.workspace?.rejected ?? []).map((r) => `${r.key}: ${r.reason}`);
     const previous = this.current;
     this.current = next;
+    const autoAllowed = allowedModes(next.settings, this.options.trusted).includes("auto");
     if (this.active !== undefined) {
       this.active.agent.updateSettings(next.settings, { applied, rejected });
       if (!this.active.modeFixed && next.settings.policy.defaultMode !== previous.settings.policy.defaultMode) {
         this.active.agent.gate.setMode(next.settings.policy.defaultMode);
       }
+      // 자동 모드를 막았으면 고른 모드와 상관없이 진행 중 작업도 승인 모드로
+      if (!autoAllowed && this.active.agent.gate.mode === "auto") this.active.agent.gate.setMode("approve");
     }
-    // 세션에서 고른 모델이 설정에서 빠졌으면 고른 값을 버린다
-    if (this.selection.model !== undefined && !next.settings.models.some((m) => m.id === this.selection.model)) {
-      const rest = { ...this.selection };
-      delete rest.model;
-      this.selection = rest;
-    }
+    // 세션에서 고른 값이 좁혀진 범위 밖이면 버린다(모델이 빠짐, 자동 모드 막힘, 모델이 모르는 추론 강도)
+    const rest = { ...this.selection };
+    if (rest.model !== undefined && !next.settings.models.some((m) => m.id === rest.model)) delete rest.model;
+    if (rest.mode === "auto" && !autoAllowed) delete rest.mode;
+    if (rest.reasoning !== undefined && !reasoningLevels(resolveModel(next.settings, rest.model)).includes(rest.reasoning)) delete rest.reasoning;
+    this.selection = rest;
     this.options.onReload?.({ effective: next, applied, rejected });
   }
 
@@ -156,21 +176,42 @@ export class ProjectSession {
    * @returns 진행 중 작업에 바로 반영하지 못하고 다음 작업으로 미룬 항목
    */
   select(change: SessionSelection): Array<"model" | "reasoning"> {
-    if (change.model !== undefined) resolveModel(this.current.settings, change.model);
-    if (change.reasoning !== undefined && !REASONING_LEVELS.includes(change.reasoning)) {
-      throw new SettingsError("추론 강도", [`${String(change.reasoning)}: ${REASONING_LEVELS.join("|")} 중 하나`]);
+    const settings = this.current.settings;
+    // 확장 화면이 막는 것만 믿지 않는다 — 좁혀진 범위·신뢰를 여기서 다시 본다
+    if (change.mode !== undefined && !allowedModes(settings, this.options.trusted).includes(change.mode)) {
+      const why = this.options.trusted ? "설정(policy.allowAuto)이 자동 모드를 막았습니다" : "신뢰하지 않은 폴더에서는 자동 모드를 고를 수 없습니다";
+      throw new SettingsError("모드 선택", [why]);
     }
-    this.selection = { ...this.selection, ...change };
-    const deferred: Array<"model" | "reasoning"> = [];
+    const modelId = change.model ?? this.selection.model;
+    const model = resolveModel(settings, modelId);
+    const levels = reasoningLevels(model);
+    if (change.reasoning !== undefined && !levels.includes(change.reasoning)) {
+      throw new SettingsError("추론 강도", [`${model.connection.id} 의 프로필이 지원하지 않는 강도: ${String(change.reasoning)} (${levels.join("|")} 중 하나)`]);
+    }
+    const next: SessionSelection = { ...this.selection, ...change };
+    // 모델을 바꿔 전에 고른 추론 강도를 새 프로필이 모르면 버린다(프로필 기본)
+    if (change.model !== undefined && change.reasoning === undefined && next.reasoning !== undefined && !levels.includes(next.reasoning)) delete next.reasoning;
+    // 진행 중 작업: 모델 연결을 먼저 만든다(비밀값이 없으면 고르기 전에 실패)
+    const provider = this.active !== undefined && change.model !== undefined ? createProvider(model, settings, process.env, this.options.providerDeps) : undefined;
+    this.selection = next;
     if (this.active !== undefined) {
       if (change.mode !== undefined) {
         this.active.agent.gate.setMode(change.mode);
         this.active.modeFixed = true;
       }
-      if (change.model !== undefined) deferred.push("model");
-      if (change.reasoning !== undefined) deferred.push("reasoning");
+      if (provider !== undefined) {
+        this.active.agent.switchModel({
+          provider,
+          profile: model.profile,
+          modelLabel: modelLabel(model),
+          ...(next.reasoning === undefined ? {} : { reasoning: next.reasoning }),
+        });
+      } else if (change.reasoning !== undefined) {
+        this.active.agent.setReasoning(change.reasoning);
+      }
     }
-    return deferred;
+    // 모드·모델·추론 강도 모두 진행 중 작업에 다음 모델·도구 호출부터 반영된다(미루는 항목 없음 — 규약 호환으로 남긴다)
+    return [];
   }
 
   /** 모델 연결 하나를 만든다(대기 순번 조회 등). 없는 모델·비밀값이 없으면 SettingsError */
@@ -186,6 +227,7 @@ export class ProjectSession {
     const model = resolveModel(settings, request.model ?? this.selection.model);
     const provider = createProvider(model, settings, process.env, this.options.providerDeps);
     const mode = request.mode ?? this.selection.mode ?? settings.policy.defaultMode;
+    if (mode === "auto" && !settings.policy.allowAuto) throw new SettingsError("모드 선택", ["설정(policy.allowAuto)이 자동 모드를 막았습니다"]);
     const reasoning = request.reasoning ?? this.selection.reasoning;
     const emit = onEvent ?? this.options.onEvent;
     const agent = new Agent({
@@ -193,7 +235,7 @@ export class ProjectSession {
       settings,
       provider,
       profile: model.profile,
-      modelLabel: `${model.connection.id} (${model.connection.model})`,
+      modelLabel: modelLabel(model),
       mode,
       approver: this.options.approver,
       readOnly: !this.options.trusted,

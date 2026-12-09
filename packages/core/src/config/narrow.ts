@@ -136,8 +136,33 @@ export function applyWorkspace(user: Settings, workspace: unknown): WorkspaceRes
             }
           },
           protectedFiles: (key, v) => add(key, v, settings.policy.protectedFiles, (x) => (settings.policy.protectedFiles = x)),
+          allowAuto: (key, v) => {
+            if (typeof v !== "boolean") return reject(key, "true 또는 false 입니다");
+            if (v && !settings.policy.allowAuto) return reject(key, "워크스페이스는 자동 모드를 허용할 수 없습니다");
+            if (v !== settings.policy.allowAuto) {
+              settings.policy.allowAuto = v;
+              applied.push(key);
+            }
+          },
         });
         break;
+
+      case "allowedModels": {
+        // 모델 목록은 빼기만(사용자 설정에 있는 것 중에서 고른다)
+        if (!isStringArray(value) || value.length === 0) {
+          reject(top, "비지 않은 문자열 목록이 아닙니다");
+          break;
+        }
+        const unknown = value.filter((id) => !user.models.some((m) => m.id === id));
+        if (unknown.length > 0) reject(top, `사용자 설정에 없는 모델: ${unknown.join(", ")}`);
+        const kept = settings.models.filter((m) => value.includes(m.id));
+        if (kept.length === 0) break;
+        if (kept.length !== settings.models.length) {
+          settings.models = kept;
+          applied.push(top);
+        }
+        break;
+      }
 
       case "files": {
         const files = settings.files;
@@ -275,6 +300,18 @@ export function applyWorkspace(user: Settings, workspace: unknown): WorkspaceRes
       default:
         reject(top, "워크스페이스에서 바꿀 수 없는 설정입니다(사용자 설정에서만)");
     }
+  }
+  // 좁힌 결과끼리 맞춘다: 빠진 기본 모델은 남은 첫 모델로, 자동 모드를 끄면 기본 모드도 승인 모드로
+  if (!settings.models.some((m) => m.id === settings.defaultModel)) {
+    const first = settings.models[0];
+    if (first !== undefined) {
+      settings.defaultModel = first.id;
+      if (!applied.includes("defaultModel")) applied.push("defaultModel");
+    }
+  }
+  if (!settings.policy.allowAuto && settings.policy.defaultMode === "auto") {
+    settings.policy.defaultMode = "approve";
+    if (!applied.includes("policy.defaultMode")) applied.push("policy.defaultMode");
   }
   return { settings, applied, rejected };
 }

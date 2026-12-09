@@ -8,7 +8,9 @@ import {
   type ApprovalRequestParams,
   type ApprovalResponse,
   type ConfigChangedParams,
+  type QueueStatusResult,
   type SessionSelection,
+  type SettingsSummary,
   type TaskEventParams,
   type TaskFinishedParams,
   type TaskHistoryResult,
@@ -33,6 +35,10 @@ export interface FolderView {
   core: ToWebview["core"];
   coreError?: string;
   selection?: SessionSelection;
+  /** 코어가 보낸 유효 설정 요약(initialize·config/changed) — 상태바 목록(M21) */
+  settings?: SettingsSummary;
+  /** 마지막 queue/status 결과(주기 조회하지 않는다) */
+  gateway?: { model: string; kind: QueueStatusResult["kind"] };
   pending: Map<string, PendingApproval>;
   finishedWaiters: Array<(p: TaskFinishedParams) => void>;
 }
@@ -59,6 +65,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
   private timer: NodeJS.Timeout | undefined;
   private readonly disposables: vscode.Disposable[] = [];
   approvalUi: ApprovalUi = {};
+  private readonly changeListeners: Array<() => void> = [];
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -93,7 +100,17 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
     return v;
   }
 
-  private current(): FolderView | undefined {
+  /** 화면 상태가 바뀌었다(상태바가 듣는다) */
+  onDidChange(listener: () => void): vscode.Disposable {
+    this.changeListeners.push(listener);
+    return new vscode.Disposable(() => {
+      const i = this.changeListeners.indexOf(listener);
+      if (i >= 0) this.changeListeners.splice(i, 1);
+    });
+  }
+
+  /** 지금 보이는 폴더(진행 중 작업이 없으면 활성 편집기의 폴더) */
+  current(): FolderView | undefined {
     const folders = vscode.workspace.workspaceFolders ?? [];
     if (folders.length === 0) return undefined;
     const key = this.selected ?? vscode.window.activeTextEditor?.document.uri.toString();
@@ -125,6 +142,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
       onConfigChanged: (p) => {
         const v = this.viewFor(folder);
         v.selection = p.selection;
+        v.settings = p.settings;
         this.post();
       },
       onExit: (info) => {
@@ -210,6 +228,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
       v.core = "ready";
       delete v.coreError;
       if (v.selection === undefined && core.info !== undefined) v.selection = core.info.selection;
+      if (v.settings === undefined && core.info !== undefined) v.settings = core.info.settings;
       this.post();
       return core;
     } catch (error) {
@@ -235,6 +254,11 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
       v.state.failedToStart(`작업을 시작하지 못했습니다: ${error instanceof Error ? error.message : String(error)}`);
       return undefined;
     }
+  }
+
+  /** 폴더의 코어 감독자(상태바가 쓴다) */
+  sessionsFor(folder: vscode.WorkspaceFolder): ReturnType<Sessions["for"]> {
+    return this.sessions.for(folder);
   }
 
   /** 시험용: 작업이 끝나기를 기다린다 */
@@ -399,6 +423,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
 
   /** 화면 상태를 보낸다. 모델 출력 조각이 잦으므로 50ms 로 모은다 */
   post(now = false): void {
+    for (const l of this.changeListeners) l();
     if (this.view === undefined) return;
     if (!now) {
       this.timer ??= setTimeout(() => {

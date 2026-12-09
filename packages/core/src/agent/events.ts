@@ -1,3 +1,4 @@
+import type { ReasoningLevel } from "../config/schema.js";
 import type { Grade } from "../policy/grades.js";
 import type { PolicyEvent } from "../policy/gate.js";
 import type { Mode, PolicyAction } from "../policy/table.js";
@@ -34,6 +35,8 @@ export type TaskEvent =
   | { type: "config_changed"; applied: string[]; rejected: string[]; error?: string }
   | { type: "checkpoint"; id: string; label: string; created: boolean; durationMs: number; skippedLarge: number }
   | { type: "plan"; text: string }
+  /** 작업 중 모델·추론 강도를 바꿨다(상태바, 3단계 M21). 다음 모델 호출부터 쓴다 */
+  | { type: "model_changed"; model: string; reasoning?: ReasoningLevel }
   | { type: "model_start"; step: number; phase: "plan" | "act" }
   | { type: "model_delta"; channel: "content" | "reasoning"; text: string }
   | { type: "model_retry"; reason: string; attempt: number; format: boolean }

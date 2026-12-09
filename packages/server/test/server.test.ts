@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -260,10 +262,12 @@ describe.runIf(process.platform === "win32")("코어 서버 작업", () => {
     while (!client.events.some((e) => e.event.type === "policy")) await new Promise((r) => setTimeout(r, 20));
     const set: { selection: { mode?: string }; deferred: string[] } = await client.conn.sendRequest(Methods.configSet, { mode: "auto", reasoning: "low" });
     expect(set.selection.mode).toBe("auto");
-    expect(set.deferred).toEqual(["reasoning"]);
+    expect(set.deferred).toEqual([]);
     const finished = await client.finished(started.taskId);
     expect(finished.result?.status).toBe("done");
     expect(cancelled).toBe(true);
+    // 추론 강도도 진행 중 작업의 다음 모델 호출부터(M21)
+    expect(model.requests.at(-1)?.body["reasoning_effort"]).toBe("low");
     expect(readFileSync(path.join(project, "a.txt"), "utf8")).toBe("hi\n");
   }, 60000);
 
@@ -288,7 +292,11 @@ describe.runIf(process.platform === "win32")("코어 서버 작업", () => {
     const client = connect();
     const init = await initialize(client, { trusted: false });
     expect(init.trusted).toBe(false);
-    const started: TaskStartResult = await client.conn.sendRequest(Methods.taskStart, { goal: "고쳐라", mode: "auto", plan: false });
+    // 자동 모드는 고를 수 없다 — 화면 목록에도 없고, 코어가 요청을 다시 확인한다(M21)
+    expect(init.settings.allowedModes).toEqual(["approve"]);
+    expect((await errorOf(client.conn.sendRequest(Methods.configSet, { mode: "auto" }))).code).toBe(ErrorCodes.settings);
+    expect((await errorOf(client.conn.sendRequest(Methods.taskStart, { goal: "고쳐라", mode: "auto", plan: false }))).code).toBe(ErrorCodes.settings);
+    const started: TaskStartResult = await client.conn.sendRequest(Methods.taskStart, { goal: "고쳐라", plan: false });
     await client.finished(started.taskId);
     expect(client.events.find((e) => e.event.type === "tool_denied")?.event).toMatchObject({ by: "policy" });
     expect(readFileSync(path.join(project, "a.txt"), "utf8")).toBe("hello\n");
@@ -322,6 +330,87 @@ describe.runIf(process.platform === "win32")("코어 서버 작업", () => {
     const client = connect((conn) => conn.onRequest(Methods.secretGet, () => ({ values: { gw: null } })));
     await initialize(client, { capabilities: { secrets: true } });
     expect((await errorOf(client.conn.sendRequest(Methods.taskStart, { goal: "말해라" }))).code).toBe(ErrorCodes.settings);
+  });
+
+  it("작업 중 config/set 으로 모델·추론 강도를 바꾸면 다음 모델 호출부터 새 모델로 보낸다", async () => {
+    model = await startFakeServer(editCall(), say("고쳤습니다."));
+    mkdirSync(path.join(home, "config"), { recursive: true });
+    writeFileSync(
+      path.join(home, "config", "settings.json"),
+      JSON.stringify({
+        models: [
+          { id: "local-gemma", baseUrl: model.url, model: "fake", profile: "gemma-small", external: false },
+          { id: "second", baseUrl: model.url, model: "fake-2", profile: "gemma-small", external: false },
+        ],
+        retry: { attempts: 1, baseDelayMs: 0, maxDelayMs: 0 },
+      }),
+    );
+    const client: Client = connect((conn) =>
+      conn.onRequest(Methods.approvalRequest, async (): Promise<ApprovalResponse> => {
+        // 승인 화면이 떠 있는 동안 상태바에서 바꾼다
+        const set: { selection: { model?: string; reasoning?: string }; deferred: string[] } = await conn.sendRequest(Methods.configSet, { model: "second", reasoning: "high" });
+        expect(set).toEqual({ selection: { model: "second", reasoning: "high" }, deferred: [] });
+        return { approved: true };
+      }),
+    );
+    await initialize(client);
+    const started: TaskStartResult = await client.conn.sendRequest(Methods.taskStart, { goal: "고쳐라", mode: "approve", plan: false });
+    const finished = await client.finished(started.taskId);
+    expect(finished.result?.status).toBe("done");
+    expect(model.requests.map((r) => r.body["model"])).toEqual(["fake", "fake-2"]);
+    expect(model.requests[1]?.body["reasoning_effort"]).toBe("high");
+    expect(client.events.find((e) => e.event.type === "model_changed")?.event).toMatchObject({ model: "second (fake-2)", reasoning: "high" });
+    expect((await errorOf(client.conn.sendRequest(Methods.configSet, { reasoning: "extreme" }))).code).toBe(ErrorCodes.invalidParams);
+  }, 60000);
+
+  it("워크스페이스가 좁힌 범위(모델 목록·자동 모드 막기) 밖의 값은 목록에 없고 코어가 거부한다", async () => {
+    model = await startFakeServer(say("끝"));
+    mkdirSync(path.join(home, "config"), { recursive: true });
+    writeFileSync(
+      path.join(home, "config", "settings.json"),
+      JSON.stringify({
+        models: [
+          { id: "local-gemma", baseUrl: model.url, model: "fake", profile: "gemma-small", external: false },
+          { id: "second", baseUrl: model.url, model: "fake-2", profile: "gemma-small", external: false },
+        ],
+        policy: { defaultMode: "auto" },
+      }),
+    );
+    mkdirSync(path.join(project, ".vscode"));
+    writeFileSync(path.join(project, ".vscode", "settings.json"), JSON.stringify({ "codeagent.allowedModels": ["second"], "codeagent.policy.allowAuto": false }));
+    const client = connect();
+    const init = await initialize(client);
+    expect(init.settings.models.map((m) => m.id)).toEqual(["second"]);
+    expect(init.settings.defaultModel).toBe("second");
+    expect(init.settings.allowedModes).toEqual(["approve"]);
+    expect(init.settings.defaultMode).toBe("approve");
+    expect((await errorOf(client.conn.sendRequest(Methods.configSet, { model: "local-gemma" }))).code).toBe(ErrorCodes.settings);
+    expect((await errorOf(client.conn.sendRequest(Methods.configSet, { mode: "auto" }))).code).toBe(ErrorCodes.settings);
+    expect((await errorOf(client.conn.sendRequest(Methods.taskStart, { goal: "말해라", mode: "auto" }))).code).toBe(ErrorCodes.settings);
+    const started: TaskStartResult = await client.conn.sendRequest(Methods.taskStart, { goal: "말해라", plan: false });
+    expect(started).toMatchObject({ model: "second", mode: "approve" });
+    await client.finished(started.taskId);
+  }, 60000);
+
+  it("queue/status: 가짜 게이트웨이면 순번 현황을 돌려준다", async () => {
+    const gateway = createServer((req, res) => {
+      if (req.method === "GET" && req.url === "/v1/queue") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ user: "kim", waiting: 3, running: 4, concurrency: 4, mine: [{ position: 2, ahead: 1 }] }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => gateway.listen(0, "127.0.0.1", resolve));
+    closers.push(() => gateway.close());
+    const { port } = gateway.address() as AddressInfo;
+    writeSettings(`http://127.0.0.1:${port}/v1`);
+    const client = connect();
+    await initialize(client);
+    const status: { kind: string; lines: string[] } = await client.conn.sendRequest(Methods.queueStatus, {});
+    expect(status.kind).toBe("gateway");
+    expect(status.lines.join("\n")).toContain("3");
   });
 
   it("queue/status: 게이트웨이가 아니면 not_gateway", async () => {

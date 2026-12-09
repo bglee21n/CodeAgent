@@ -35,14 +35,21 @@ export function maskSecrets(text: string, extra: readonly string[] = []): string
 /** 작업 하나의 단계별 로그(JSONL). 사용자 데이터 폴더의 프로젝트 logs/ 에 둔다. */
 export class TaskLog {
   readonly file: string;
+  private readonly secrets: string[];
 
   constructor(
     dir: string,
     taskId: string,
-    private readonly secrets: readonly string[] = [],
+    secrets: readonly string[] = [],
   ) {
+    this.secrets = [...secrets];
     mkdirSync(dir, { recursive: true });
     this.file = path.join(dir, `${taskId}.jsonl`);
+  }
+
+  /** 작업 중 모델을 바꾸면 새 연결의 비밀값도 가린다 */
+  addSecrets(values: readonly string[]): void {
+    for (const v of values) if (!this.secrets.includes(v)) this.secrets.push(v);
   }
 
   write(record: Record<string, unknown>): void {

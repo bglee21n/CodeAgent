@@ -120,6 +120,8 @@ export type ShellSettings = z.infer<typeof ShellSettingsSchema>;
 export const PolicySettingsSchema = z.strictObject({
   /** 시작 모드(PRD 7.4) */
   defaultMode: z.enum(["approve", "auto"]),
+  /** 자동 모드를 고를 수 있는지(3단계 M21). 워크스페이스는 끄기만 한다 — 끄면 기본 모드도 승인 모드가 된다 */
+  allowAuto: z.boolean(),
   /** 언어 프로필과 별도로 늘 지키는 보호 파일(protected.ts 의 패턴 규칙) */
   protectedFiles: z.array(z.string().min(1)),
 });

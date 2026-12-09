@@ -140,6 +140,9 @@ export class TaskRenderer {
       case "verify":
         io.out(`검증 ${event.ok ? "✓" : "✗"} ${event.command}${event.cwd === "" ? "" : ` [${event.cwd}]`} (${event.attempt}번째)`);
         return;
+      case "model_changed":
+        io.out(`  (모델: ${event.model}${event.reasoning === undefined ? "" : `, 추론 강도 ${event.reasoning}`} — 다음 모델 호출부터)`);
+        return;
       case "context_compacted":
         io.out(`  (컨텍스트 압축: 약 ${event.beforeTokens} → ${event.afterTokens} 토큰)`);
         return;

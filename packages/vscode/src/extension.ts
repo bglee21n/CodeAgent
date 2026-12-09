@@ -6,6 +6,7 @@ import * as vscode from "vscode";
 import { DiffApprovals } from "./approval-ui.js";
 import { ChatView } from "./chat-view.js";
 import { Sessions, pickFolder } from "./sessions.js";
+import { StatusBar } from "./status-bar.js";
 import { VirtualDocs } from "./virtual-docs.js";
 
 /** 시험이 쓰는 확장 API(activate 의 반환값) */
@@ -13,6 +14,7 @@ export interface CodeAgentApi {
   sessions: Sessions;
   chat: ChatView;
   approvals: DiffApprovals;
+  statusBar: StatusBar;
 }
 
 export function activate(context: vscode.ExtensionContext): CodeAgentApi {
@@ -35,6 +37,8 @@ export function activate(context: vscode.ExtensionContext): CodeAgentApi {
   const approvals = new DiffApprovals(chat, docs);
   chat.approvalUi = approvals;
   context.subscriptions.push(approvals);
+  const statusBar = new StatusBar(chat);
+  context.subscriptions.push(statusBar);
   context.subscriptions.push(sessions, chat, vscode.window.registerWebviewViewProvider(ChatView.viewId, chat, { webviewOptions: { retainContextWhenHidden: false } }));
   context.subscriptions.push(
     vscode.workspace.onDidChangeWorkspaceFolders((e) => {
@@ -59,7 +63,7 @@ export function activate(context: vscode.ExtensionContext): CodeAgentApi {
     }),
   );
 
-  return { sessions, chat: view, approvals };
+  return { sessions, chat: view, approvals, statusBar };
 }
 
 export function deactivate(): void {

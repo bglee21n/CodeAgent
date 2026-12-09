@@ -4,6 +4,7 @@
  */
 import { realpathSync, statSync } from "node:fs";
 import {
+  allowedModes,
   CheckpointStore,
   ModelError,
   ProjectFs,
@@ -97,7 +98,7 @@ function toResponseError(error: unknown): ResponseError<void> {
   return new ResponseError(ErrorCodes.internal, error instanceof Error ? error.message : String(error));
 }
 
-export function summarize(effective: EffectiveSettings): SettingsSummary {
+export function summarize(effective: EffectiveSettings, trusted: boolean): SettingsSummary {
   const s = effective.settings;
   const models: ModelSummary[] = s.models.map((m) => {
     const profile = s.profiles[m.profile];
@@ -118,6 +119,7 @@ export function summarize(effective: EffectiveSettings): SettingsSummary {
     models,
     defaultModel: s.defaultModel,
     defaultMode: s.policy.defaultMode,
+    allowedModes: allowedModes(s, trusted),
     ...(ws === undefined
       ? {}
       : {
@@ -205,7 +207,7 @@ export class CoreServer {
       providerDeps,
       onReload: (change) => {
         const notice: ConfigChangedParams = {
-          settings: summarize(change.effective),
+          settings: summarize(change.effective, params.trusted),
           selection: this.session?.chosen ?? {},
           applied: change.applied,
           rejected: change.rejected,
@@ -222,7 +224,7 @@ export class CoreServer {
       coreVersion: VERSION,
       projectRoot: root,
       trusted: params.trusted,
-      settings: summarize(this.session.effective),
+      settings: summarize(this.session.effective, params.trusted),
       selection: this.session.chosen,
     };
   }
@@ -263,6 +265,10 @@ export class CoreServer {
     const session = this.requireSession();
     const params = parse(TaskStartParamsSchema, raw);
     if (this.task !== undefined || session.running) throw new ResponseError(ErrorCodes.busy, "이미 진행 중인 작업이 있습니다");
+    // 화면이 막아도 코어가 다시 본다: 신뢰하지 않은 폴더에서는 자동 모드로 시작하지 않는다
+    if (params.mode === "auto" && !allowedModes(session.effective.settings, session.trusted).includes("auto")) {
+      throw new ResponseError(ErrorCodes.settings, "이 폴더에서는 자동 모드를 고를 수 없습니다(신뢰하지 않은 폴더이거나 설정이 막았습니다)");
+    }
     await this.refreshSecrets();
     let taskId = "";
     const emit = (event: TaskEvent): void => {

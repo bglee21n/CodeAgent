@@ -36,6 +36,15 @@ import { ACT_INSTRUCTION, PLAN_INSTRUCTION, projectContext, SYSTEM_PROMPT } from
  * 에이전트 루프(1단계 계획 M7): 목표 → 계획 → 도구 실행 → 결과 확인 → 반복 → 완료 판단.
  * 수정이 있으면 끝내기 전에 언어 프로필의 검증 명령을 돌리고, 실패하면 로그를 붙여 다시 시킨다.
  */
+/** 작업 중 바꿀 수 있는 모델 연결(3단계 M21) */
+export interface LiveModel {
+  provider: ModelProvider;
+  profile: ModelProfile;
+  /** 화면·로그용 모델 이름 */
+  modelLabel: string;
+  reasoning?: ReasoningLevel;
+}
+
 export interface AgentOptions {
   projectRoot: string;
   settings: Settings;
@@ -86,11 +95,20 @@ export class Agent {
   readonly gate: PolicyGate;
   /** 실행 중인 작업의 도구 문맥(설정이 바뀌면 여기의 settings 를 바꾼다) */
   private liveCtx: ToolContext | undefined;
+  /** 지금 쓰는 모델(작업 중 상태바에서 바꿀 수 있다 — 다음 모델 호출부터) */
+  private live: LiveModel;
+  private liveLog: TaskLog | undefined;
   private readonly emitPolicy: { target: ((e: TaskEvent) => void) | undefined } = { target: undefined };
   /** AGENTS.md "수정 금지" 절의 경로(M12). 설정의 보호 파일에 더한다 */
   private extraProtected: string[] = [];
 
   constructor(private readonly options: AgentOptions) {
+    this.live = {
+      provider: options.provider,
+      profile: options.profile,
+      modelLabel: options.modelLabel,
+      ...(options.reasoning === undefined ? {} : { reasoning: options.reasoning }),
+    };
     this.gate = new PolicyGate({
       mode: options.mode,
       protectedFiles: ProtectedFiles.fromSettings(options.settings),
@@ -110,6 +128,28 @@ export class Agent {
     this.gate.setProtectedFiles(this.protectedFor(settings));
   }
 
+  /** 지금 쓰는 모델 이름(화면용) */
+  get modelLabel(): string {
+    return this.live.modelLabel;
+  }
+
+  /**
+   * 모델을 바꾼다(3단계 M21). 진행 중 작업이면 다음 모델 호출부터 새 모델을 쓴다. 대화 기록·단계 상한은 그대로다.
+   * reasoning 을 주지 않으면 새 모델 프로필의 기본 강도를 쓴다.
+   */
+  switchModel(next: LiveModel): void {
+    this.live = { ...next };
+    this.liveLog?.addSecrets(next.provider.secrets ?? []);
+    this.emitPolicy.target?.({ type: "model_changed", model: next.modelLabel, ...(next.reasoning === undefined ? {} : { reasoning: next.reasoning }) });
+  }
+
+  /** 추론 강도를 바꾼다(다음 모델 호출부터). undefined 면 프로필 기본 */
+  setReasoning(reasoning: ReasoningLevel | undefined): void {
+    const rest: LiveModel = { provider: this.live.provider, profile: this.live.profile, modelLabel: this.live.modelLabel };
+    this.live = reasoning === undefined ? rest : { ...rest, reasoning };
+    this.emitPolicy.target?.({ type: "model_changed", model: this.live.modelLabel, ...(reasoning === undefined ? {} : { reasoning }) });
+  }
+
   private protectedFor(settings: Settings): ProtectedFiles {
     return new ProtectedFiles([...ProtectedFiles.fromSettings(settings).patterns, ...this.extraProtected]);
   }
@@ -125,7 +165,8 @@ export class Agent {
     const settings = o.settings;
     const fs = new ProjectFs(o.projectRoot, { files: settings.files });
     const project = projectDirs(o.dirs ?? agentDirs(), fs.root);
-    const log = new TaskLog(project.logs, taskId, [...(o.secrets ?? []), ...(o.provider.secrets ?? [])]);
+    const log = new TaskLog(project.logs, taskId, [...(o.secrets ?? []), ...(this.live.provider.secrets ?? [])]);
+    this.liveLog = log;
     const emit = (event: TaskEvent): void => {
       if (event.type !== "model_delta" && event.type !== "tool_output") log.write({ event });
       o.onEvent?.(event);
@@ -204,7 +245,7 @@ export class Agent {
       project: fs.root,
       mode: this.gate.mode,
       readOnly: this.gate.readOnly,
-      model: o.modelLabel,
+      model: this.live.modelLabel,
       vcs: vcs?.kind ?? "없음",
       languages: [...new Set(subprojects.flatMap((sp) => sp.languages))],
       verifyCommands: [...new Set(subprojects.flatMap((sp) => sp.verifyCommands))],
@@ -344,10 +385,10 @@ export class Agent {
         else emit({ type: "model_retry", reason: e.reason, attempt: e.attempt, format: e.type === "format_retry" });
       },
     });
-    const reasoning = o.reasoning === undefined ? {} : { reasoning: o.reasoning };
+    const reasoning = (): { reasoning?: ReasoningLevel } => (this.live.reasoning === undefined ? {} : { reasoning: this.live.reasoning });
 
     const summarize: Summarizer = async (body, maxChars) => {
-      const response = await o.provider.chat(
+      const response = await this.live.provider.chat(
         {
           messages: [
             { role: "system", content: "너는 문서를 짧게 줄이는 도우미다." },
@@ -459,7 +500,7 @@ export class Agent {
         messages.push({ role: "user", content: `${goal}\n\n${PLAN_INSTRUCTION}` });
         emit({ type: "model_start", step: 0, phase: "plan" });
         const started = Date.now();
-        const planned = await o.provider.chat({ messages, ...reasoning }, modelOptions());
+        const planned = await this.live.provider.chat({ messages, ...reasoning() }, modelOptions());
         emit({
           type: "model_done",
           step: 0,
@@ -487,7 +528,7 @@ export class Agent {
 
       while (steps < maxSteps) {
         steps++;
-        const budget = Math.max(2048, o.profile.contextBudget - toolTokens - RESPONSE_RESERVE_TOKENS);
+        const budget = Math.max(2048, this.live.profile.contextBudget - toolTokens - RESPONSE_RESERVE_TOKENS);
         const compacted = compactMessages(current, pinned, budget, (m) => ruleMessages.has(m));
         if (compacted.beforeTokens !== compacted.afterTokens) {
           emit({
@@ -501,7 +542,7 @@ export class Agent {
 
         emit({ type: "model_start", step: steps, phase: "act" });
         const started = Date.now();
-        const turn = await callWithTools(o.provider, o.profile, { messages: current, tools, ...reasoning }, modelOptions());
+        const turn = await callWithTools(this.live.provider, this.live.profile, { messages: current, tools, ...reasoning() }, modelOptions());
         emit({
           type: "model_done",
           step: steps,
@@ -580,6 +621,7 @@ export class Agent {
     } finally {
       this.emitPolicy.target = undefined;
       this.liveCtx = undefined;
+      this.liveLog = undefined;
     }
   }
 }

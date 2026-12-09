@@ -301,6 +301,10 @@ export class ChatState {
       case "subprojects_changed":
         this.info(`서브 프로젝트를 다시 찾았습니다(${event.subprojects.length}개)`);
         return;
+      case "model_changed":
+        if (this.header !== undefined) this.header = { ...this.header, model: event.model };
+        this.info(`모델: ${event.model}${event.reasoning === undefined ? "" : `, 추론 강도 ${event.reasoning}`} (다음 모델 호출부터)`);
+        return;
       case "context_compacted":
         this.info(`문맥을 줄였습니다: ${event.beforeTokens} → ${event.afterTokens} 토큰`);
         return;

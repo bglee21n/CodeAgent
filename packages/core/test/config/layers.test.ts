@@ -113,6 +113,31 @@ describe("applyWorkspace — 좁히기 규칙", () => {
     expect(applyWorkspace(autoUser, { policy: { defaultMode: "auto" } }).rejected).toEqual([]);
   });
 
+  it("워크스페이스는 모델 목록을 빼기만 하고 자동 모드를 끄기만 한다(M21)", () => {
+    const two = applyWorkspace(user, {}).settings;
+    const first = two.models[0];
+    if (first === undefined) throw new Error("모델 없음");
+    two.models = [first, { ...first, id: "second" }];
+    two.policy.defaultMode = "auto";
+
+    const narrowed = applyWorkspace(two, { allowedModels: ["second", "없는것"], policy: { allowAuto: false } });
+    expect(narrowed.settings.models.map((m) => m.id)).toEqual(["second"]);
+    expect(narrowed.settings.defaultModel).toBe("second");
+    expect(narrowed.settings.policy.allowAuto).toBe(false);
+    expect(narrowed.settings.policy.defaultMode).toBe("approve");
+    expect(narrowed.applied).toEqual(expect.arrayContaining(["allowedModels", "policy.allowAuto", "defaultModel", "policy.defaultMode"]));
+    expect(narrowed.rejected.map((r) => r.key)).toEqual(["allowedModels"]);
+
+    // 다 빼면(없는 모델만) 그대로 둔다, 빈 목록은 거부
+    expect(applyWorkspace(two, { allowedModels: ["없는것"] }).settings.models).toHaveLength(2);
+    expect(applyWorkspace(two, { allowedModels: [] }).rejected.map((r) => r.key)).toEqual(["allowedModels"]);
+    // 사용자가 끈 자동 모드를 워크스페이스가 켤 수 없다
+    const off = applyWorkspace(two, { policy: { allowAuto: false } }).settings;
+    const again = applyWorkspace(off, { policy: { allowAuto: true } });
+    expect(again.settings.policy.allowAuto).toBe(false);
+    expect(again.rejected.map((r) => r.key)).toEqual(["policy.allowAuto"]);
+  });
+
   it("무작위 워크스페이스 입력으로도 권한이 넓어지지 않는다", () => {
     let seed = 12345;
     const rand = (): number => {
