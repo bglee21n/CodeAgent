@@ -120,7 +120,9 @@ function renderEntry(e: Entry, readOnly: boolean): HTMLElement {
       const title = el("div", "title");
       title.append(el("span", "name", "승인 요청"), el("span", "target", `${e.tool} ${e.target}`), el("span", `badge ${e.grade}`, GRADE[e.grade] ?? e.grade));
       card.append(title);
-      if (e.reason !== undefined) card.append(el("div", "note", e.reason));
+      if (e.cwd !== undefined) card.append(el("div", "note", `실행 폴더: ${e.cwd}`));
+      if (e.reason !== undefined) card.append(el("div", "note", `판정 이유: ${e.reason}`));
+      if (e.grade === "destructive" && e.state === "pending") card.append(el("div", "info warn", "되돌리기 어려운 작업입니다. 승인하면 확인 창을 한 번 더 띄웁니다."));
       if (e.dirtyFiles !== undefined) card.append(el("div", "info warn", `저장하지 않은 편집기 파일 ${e.dirtyFiles}개가 있습니다 — 명령이 그 파일을 바꾸면 편집 내용과 어긋날 수 있습니다.`));
       if (e.preview !== undefined) card.append(diffBlock(e.preview));
       if (e.state === "pending" && !readOnly) {

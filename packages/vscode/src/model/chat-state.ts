@@ -37,6 +37,8 @@ export type Entry =
       reason?: string;
       preview?: string;
       paths: string[];
+      /** 명령 실행 승인의 실행 폴더(프로젝트 기준, 루트는 ".") */
+      cwd?: string;
       state: "pending" | "approved" | "rejected" | "withdrawn";
       feedback?: string;
       /** 명령 실행 승인 때 저장하지 않은 편집기 파일 수(M23) */
@@ -87,6 +89,12 @@ export function describeInput(tool: string, input: unknown): string {
   if (typeof i["query"] === "string") return i["query"];
   if (Array.isArray(i["paths"])) return i["paths"].join(", ");
   return tool;
+}
+
+function commandCwd(input: unknown): { cwd?: string } {
+  const i = (input ?? {}) as Record<string, unknown>;
+  if (typeof i["command"] !== "string") return {};
+  return { cwd: typeof i["cwd"] === "string" && i["cwd"] !== "" ? i["cwd"] : "." };
 }
 
 function clip(text: string): string {
@@ -342,6 +350,7 @@ export class ChatState {
       target: describeInput(request.tool, request.input),
       grade: request.grade,
       paths: request.paths ?? [],
+      ...commandCwd(request.input),
       state: "pending",
       ...(request.reason === undefined ? {} : { reason: request.reason }),
       ...(request.preview === undefined ? {} : { preview: clip(request.preview) }),

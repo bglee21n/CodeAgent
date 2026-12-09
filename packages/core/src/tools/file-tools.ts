@@ -10,6 +10,7 @@ import { z } from "zod";
 import { applyEdit } from "../fs/edit.js";
 import { PathError, type ResolvedPath } from "../fs/project-fs.js";
 import { decodeText, encodeText, unencodableInCp949, type DecodedText } from "../fs/text.js";
+import type { FileProposal } from "../policy/gate.js";
 import type { Classification } from "../policy/grades.js";
 import { fail, type AgentTool, type ToolContext, type ToolResult } from "./types.js";
 
@@ -208,7 +209,7 @@ function editTarget(input: { path: string }, ctx: ToolContext): Classification {
 /** 쓰기 전 준비: 검사·새 바이트·diff. 승인 미리보기와 실행이 같은 결과를 쓴다. */
 type Prepared =
   | { ok: false; result: ToolResult }
-  | { ok: true; file: ResolvedPath; bytes: Buffer; diff: string; summary: string };
+  | { ok: true; file: ResolvedPath; bytes: Buffer; diff: string; summary: string; proposal: FileProposal };
 
 const failed = (result: ToolResult): Prepared => ({ ok: false, result });
 
@@ -235,6 +236,7 @@ function prepareEdit(input: z.infer<typeof EditInput>, ctx: ToolContext): Prepar
     bytes: encodeText(edited.text, decoded.encoding, decoded.eol),
     diff: diffOf(file.rel, decoded.text, edited.text),
     summary: `수정함: ${file.rel} (${edited.line}번째 줄 부근)`,
+    proposal: { path: file.rel, before: decoded.text, after: edited.text, created: false },
   };
 }
 
@@ -246,6 +248,10 @@ export const editFileTool: AgentTool<z.infer<typeof EditInput>> = {
   preview(input, ctx) {
     const prepared = prepareEdit(input, ctx);
     return Promise.resolve(prepared.ok ? prepared.diff : undefined);
+  },
+  proposal(input, ctx) {
+    const prepared = prepareEdit(input, ctx);
+    return Promise.resolve(prepared.ok ? prepared.proposal : undefined);
   },
   async run(input, ctx) {
     const prepared = prepareEdit(input, ctx);
@@ -287,6 +293,7 @@ function prepareWrite(input: z.infer<typeof WriteInput>, ctx: ToolContext): Prep
     bytes: encodeText(text, newFileEncoding, newFileEol),
     diff: diffOf(file.rel, "", text),
     summary: `만듦: ${file.rel} (${text.split("\n").length}줄)`,
+    proposal: { path: file.rel, before: "", after: text, created: true },
   };
 }
 
@@ -298,6 +305,10 @@ export const writeFileTool: AgentTool<z.infer<typeof WriteInput>> = {
   preview(input, ctx) {
     const prepared = prepareWrite(input, ctx);
     return Promise.resolve(prepared.ok ? prepared.diff : undefined);
+  },
+  proposal(input, ctx) {
+    const prepared = prepareWrite(input, ctx);
+    return Promise.resolve(prepared.ok ? prepared.proposal : undefined);
   },
   async run(input, ctx) {
     const prepared = prepareWrite(input, ctx);

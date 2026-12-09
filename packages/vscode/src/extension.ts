@@ -3,6 +3,7 @@
  * 이 패키지는 @codeagent/core 를 import 하지 않는다(ESLint 가 막는다) — 코어와는 @codeagent/protocol 메시지로만.
  */
 import * as vscode from "vscode";
+import { DiffApprovals } from "./approval-ui.js";
 import { ChatView } from "./chat-view.js";
 import { Sessions, pickFolder } from "./sessions.js";
 import { VirtualDocs } from "./virtual-docs.js";
@@ -11,6 +12,7 @@ import { VirtualDocs } from "./virtual-docs.js";
 export interface CodeAgentApi {
   sessions: Sessions;
   chat: ChatView;
+  approvals: DiffApprovals;
 }
 
 export function activate(context: vscode.ExtensionContext): CodeAgentApi {
@@ -30,6 +32,9 @@ export function activate(context: vscode.ExtensionContext): CodeAgentApi {
   });
   const chat = new ChatView(context, sessions, docs, log);
   ref.chat = chat;
+  const approvals = new DiffApprovals(chat, docs);
+  chat.approvalUi = approvals;
+  context.subscriptions.push(approvals);
   context.subscriptions.push(sessions, chat, vscode.window.registerWebviewViewProvider(ChatView.viewId, chat, { webviewOptions: { retainContextWhenHidden: false } }));
   context.subscriptions.push(
     vscode.workspace.onDidChangeWorkspaceFolders((e) => {
@@ -54,7 +59,7 @@ export function activate(context: vscode.ExtensionContext): CodeAgentApi {
     }),
   );
 
-  return { sessions, chat: view };
+  return { sessions, chat: view, approvals };
 }
 
 export function deactivate(): void {

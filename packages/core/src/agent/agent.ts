@@ -296,6 +296,7 @@ export class Agent {
           input,
           classification,
           ...(tool.preview === undefined ? {} : { preview: () => tool.preview?.(input, ctx) ?? Promise.resolve(undefined) }),
+          ...(tool.proposal === undefined ? {} : { proposal: () => tool.proposal?.(input, ctx) ?? Promise.resolve(undefined) }),
         },
         signal,
       );

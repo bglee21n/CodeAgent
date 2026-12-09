@@ -135,4 +135,13 @@ describe("preview", () => {
     expect(await writeFileTool.preview?.({ path: "b.ts", content: "x" }, p.ctx())).toContain("+x");
     expect(await editFileTool.preview?.({ path: "a.ts", old_text: "zzz", new_text: "2" }, p.ctx())).toBeUndefined();
   });
+
+  it("proposal 은 인코딩을 푼 바뀌기 전·후 전체 내용(LF)을 돌려주고 파일은 바꾸지 않는다", async () => {
+    const p = setup({ "src/a.ts": "const a = 1;\r\nconst b = 2;\r\n" });
+    const edit = await editFileTool.proposal?.({ path: "src/a.ts", old_text: "1", new_text: "3" }, p.ctx());
+    expect(edit).toEqual({ path: "src/a.ts", before: "const a = 1;\nconst b = 2;\n", after: "const a = 3;\nconst b = 2;\n", created: false });
+    expect(readFileSync(p.file("src/a.ts"), "utf8")).toBe("const a = 1;\r\nconst b = 2;\r\n");
+    expect(await writeFileTool.proposal?.({ path: "b.ts", content: "x\r\ny" }, p.ctx())).toEqual({ path: "b.ts", before: "", after: "x\ny", created: true });
+    expect(await editFileTool.proposal?.({ path: "src/a.ts", old_text: "zzz", new_text: "2" }, p.ctx())).toBeUndefined();
+  });
 });

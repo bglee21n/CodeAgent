@@ -209,9 +209,34 @@ describe.runIf(process.platform === "win32")("코어 서버 작업", () => {
     expect(asked).toHaveLength(1);
     expect(asked[0]).toMatchObject({ tool: "edit_file", grade: "write", mode: "approve" });
     expect(asked[0]?.preview).toContain("+hi");
+    // diff 편집기용 바뀌기 전·후 내용은 승인 요청에만 있고 task/event 에는 없다(M20)
+    expect(asked[0]?.proposal).toEqual({ path: "a.txt", before: "hello\n", after: "hi\n", created: false });
+    expect(JSON.stringify(client.events)).not.toContain('"proposal"');
     expect(client.events.find((e) => e.event.type === "tool_denied")?.event).toMatchObject({ by: "user", feedback: "싫어" });
     expect(readFileSync(path.join(project, "a.txt"), "utf8")).toBe("hello\n");
     expect(JSON.stringify(model.requests.at(-1)?.body)).toContain("싫어");
+  }, 60000);
+
+  it("승인 모드: approval/request 에 승인으로 답하면 체크포인트를 남기고 제안 내용대로 파일이 바뀐다", async () => {
+    model = await startFakeServer(editCall(), say("고쳤습니다."));
+    writeSettings(model.url);
+    const asked: ApprovalRequest[] = [];
+    const client = connect((conn) =>
+      conn.onRequest(Methods.approvalRequest, (p: ApprovalRequestParams): ApprovalResponse => {
+        asked.push(p.request);
+        return { approved: true };
+      }),
+    );
+    await initialize(client);
+    const started: TaskStartResult = await client.conn.sendRequest(Methods.taskStart, { goal: "고쳐라", mode: "approve", plan: false });
+    const finished = await client.finished(started.taskId);
+    expect(finished.result?.status).toBe("done");
+    const written = readFileSync(path.join(project, "a.txt"), "utf8");
+    expect(written).toBe("hi\n");
+    expect(asked[0]?.proposal?.after).toBe(written);
+    expect(finished.result?.startCheckpoint).toBeDefined();
+    const before: { exists: boolean; text: string } = await client.conn.sendRequest(Methods.checkpointFile, { id: finished.result?.startCheckpoint, path: "a.txt" });
+    expect(before).toMatchObject({ exists: true, text: "hello\n" });
   }, 60000);
 
   it("승인을 기다리는 동안 config/set 으로 자동 모드로 바꾸면 묻기를 거두고 진행한다", async () => {

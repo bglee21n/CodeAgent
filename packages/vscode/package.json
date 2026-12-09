@@ -64,8 +64,44 @@
         "command": "codeagent.showLog",
         "title": "코어 로그 보기",
         "category": "CodeAgent"
+      },
+      {
+        "command": "codeagent.approveProposal",
+        "title": "승인",
+        "category": "CodeAgent",
+        "icon": "$(check)"
+      },
+      {
+        "command": "codeagent.rejectProposal",
+        "title": "거절",
+        "category": "CodeAgent",
+        "icon": "$(close)"
       }
-    ]
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "codeagent.approveProposal",
+          "when": "resourceScheme == codeagent-proposed",
+          "group": "navigation@1"
+        },
+        {
+          "command": "codeagent.rejectProposal",
+          "when": "resourceScheme == codeagent-proposed",
+          "group": "navigation@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "codeagent.approveProposal",
+          "when": "resourceScheme == codeagent-proposed"
+        },
+        {
+          "command": "codeagent.rejectProposal",
+          "when": "resourceScheme == codeagent-proposed"
+        }
+      ]
+    }
   },
   "scripts": {},
   "dependencies": {

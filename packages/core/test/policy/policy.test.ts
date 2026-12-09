@@ -127,6 +127,19 @@ describe("PolicyGate", () => {
     expect(await pending).toMatchObject({ allowed: false, by: "user", feedback: "스크립트는 바꾸지 마" });
   });
 
+  it("파일 제안(바뀌기 전·후)은 승인자에게만 가고 approval_request 이벤트에는 싣지 않는다", async () => {
+    const { g, requests, events } = gate("approve");
+    const proposal = { path: "a.ts", before: "a\n", after: "b\n", created: false };
+    const pending = g.authorize({ ...call({ grade: "write", paths: ["a.ts"] }), preview: () => Promise.resolve("-a\n+b"), proposal: () => Promise.resolve(proposal) });
+    await tick();
+    expect(requests[0]?.request.proposal).toEqual(proposal);
+    const asked = events.find((e) => e.type === "approval_request");
+    expect(asked).toMatchObject({ request: { preview: "-a\n+b" } });
+    expect(JSON.stringify(asked)).not.toContain("proposal");
+    requests[0]?.answer({ approved: true });
+    expect(await pending).toMatchObject({ allowed: true, by: "user" });
+  });
+
   it("승인 대기 중 자동 모드로 바꾸면 일반 수정은 새 정책(report)으로 진행하고 묻기를 거둔다", async () => {
     const { g, requests, events } = gate("approve");
     const write = g.authorize(call({ grade: "write", paths: ["src/a.ts"] }));

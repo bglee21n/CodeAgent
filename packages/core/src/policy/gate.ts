@@ -17,7 +17,23 @@ export interface ApprovalRequest {
   paths?: string[];
   /** 파일 도구의 diff 등 */
   preview?: string;
+  /**
+   * 파일 도구의 바뀌기 전·후 전체 내용(확장의 diff 편집기, 3단계 M20). 승인자에게만 가고
+   * approval_request 이벤트·작업 로그에는 싣지 않는다(파일 전체가 로그에 쌓이지 않게).
+   */
+  proposal?: FileProposal;
   mode: Mode;
+}
+
+/** 파일 수정 제안: 코어가 인코딩을 풀어 LF 로 맞춘 글(확장은 받은 글만 보여 준다) */
+export interface FileProposal {
+  /** 프로젝트 기준 상대 경로(/ 구분) */
+  path: string;
+  /** 지금 내용(새 파일이면 "") */
+  before: string;
+  /** 승인하면 쓰일 내용 */
+  after: string;
+  created: boolean;
 }
 
 export interface ApprovalAnswer {
@@ -52,6 +68,8 @@ export interface ToolCallForPolicy {
   classification: Classification;
   /** ask 일 때만 부른다 */
   preview?: () => Promise<string | undefined>;
+  /** ask 일 때만 부른다(파일 도구) */
+  proposal?: () => Promise<FileProposal | undefined>;
 }
 
 interface Pending {
@@ -141,6 +159,7 @@ export class PolicyGate {
     if (signal?.aborted === true) return { allowed: false, by: "cancel", classification: decision.classification };
 
     const preview = call.preview === undefined ? undefined : await call.preview().catch(() => undefined);
+    const proposal = call.proposal === undefined ? undefined : await call.proposal().catch(() => undefined);
     const c = decision.classification;
     const request: ApprovalRequest = {
       id: `a${this.nextId++}`,
@@ -152,6 +171,7 @@ export class PolicyGate {
       ...(c.paths === undefined ? {} : { paths: c.paths }),
       ...(preview === undefined ? {} : { preview }),
     };
+    const asked: ApprovalRequest = proposal === undefined ? request : { ...request, proposal };
 
     return new Promise<Authorization>((resolve) => {
       const controller = new AbortController();
@@ -181,7 +201,7 @@ export class PolicyGate {
       signal?.addEventListener("abort", onCancel, { once: true });
       this.emit({ type: "approval_request", request });
 
-      this.approver(request, controller.signal).then(
+      this.approver(asked, controller.signal).then(
         (answer) =>
           entry.settle(
             answer.approved

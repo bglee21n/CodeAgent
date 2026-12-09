@@ -42,7 +42,9 @@ export interface ApprovalUi {
   /** 승인 요청이 들어왔다 — 파일 수정이면 diff 편집기를 연다 */
   opened?(folder: vscode.WorkspaceFolder, request: ApprovalRequestParams["request"]): void;
   /** 승인 요청이 끝났다(답했거나 거뒀다) — 연 편집기를 닫는다 */
-  closed?(id: string): void;
+  closed?(id: string, folder?: vscode.WorkspaceFolder): void;
+  /** 승인 전 확인(destructive 등급은 확인 창). false 면 답하지 않는다 */
+  confirmApprove?(folder: vscode.WorkspaceFolder, id: string): Promise<boolean>;
   /** 카드의 "diff 편집기로 보기" */
   show?(folder: vscode.WorkspaceFolder, request: ApprovalRequestParams["request"]): void;
   /** 명령 승인 카드에 붙일 저장하지 않은 파일 수(M23) */
@@ -117,11 +119,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
       onTaskFinished: (p) => {
         const v = this.viewFor(folder);
         v.state.finish(p);
-        for (const [id, pending] of v.pending) {
-          pending.resolve({ approved: false });
-          this.approvalUi.closed?.(id);
-        }
-        v.pending.clear();
+        this.dropPending(v);
         for (const w of v.finishedWaiters.splice(0)) w(p);
       },
       onConfigChanged: (p) => {
@@ -133,9 +131,21 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
         const v = this.viewFor(folder);
         v.core = info.expected ? "stopped" : "error";
         if (!info.expected) v.coreError = "코어가 비정상 종료했습니다";
+        // 코어가 없으니 대기 중 승인은 답할 곳이 없다(코어 쪽은 연결 끊김으로 거절 처리 — M17)
+        this.dropPending(v, "withdrawn");
         this.post();
       },
     };
+  }
+
+  /** 대기 중 승인을 모두 끝낸다(작업 종료·코어 종료). 열린 diff 편집기도 닫는다 */
+  private dropPending(v: FolderView, state?: "withdrawn"): void {
+    for (const [id, pending] of v.pending) {
+      if (state !== undefined) v.state.resolveApproval(id, state);
+      pending.resolve({ approved: false });
+      this.approvalUi.closed?.(id, v.folder);
+    }
+    v.pending.clear();
   }
 
   /** 코어의 approval/request — 채팅에 승인 카드를 붙이고 답을 기다린다 */
@@ -154,7 +164,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
         if (!v.pending.has(request.id)) return;
         v.pending.delete(request.id);
         v.state.resolveApproval(request.id, "withdrawn");
-        this.approvalUi.closed?.(request.id);
+        this.approvalUi.closed?.(request.id, folder);
         resolve({ approved: false });
       });
     });
@@ -168,14 +178,18 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
       if (pending === undefined) continue;
       v.pending.delete(id);
       v.state.resolveApproval(id, answer.approved ? "approved" : "rejected", answer.feedback);
-      this.approvalUi.closed?.(id);
+      this.approvalUi.closed?.(id, v.folder);
       pending.resolve(answer);
       return true;
     }
     return false;
   }
 
+  /** 대기 중 승인. 폴더마다 승인 번호가 따로 매겨지므로 보이는 폴더를 먼저 본다 */
   pendingRequest(id: string): { folder: vscode.WorkspaceFolder; request: ApprovalRequestParams["request"] } | undefined {
+    const shown = this.current();
+    const mine = shown?.pending.get(id);
+    if (shown !== undefined && mine !== undefined) return { folder: shown.folder, request: mine.request };
     for (const v of this.folders.values()) {
       const p = v.pending.get(id);
       if (p !== undefined) return { folder: v.folder, request: p.request };
@@ -305,12 +319,20 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
       case "cancel":
         await this.cancel();
         return;
-      case "approve":
-        this.answer(m.id, { approved: true });
+      case "approve": {
+        const p = this.pendingRequest(m.id);
+        if (p === undefined) return;
+        const key = p.folder.uri.toString();
+        if (this.approvalUi.confirmApprove !== undefined && !(await this.approvalUi.confirmApprove(p.folder, m.id))) return;
+        this.answer(m.id, { approved: true }, key);
         return;
-      case "reject":
-        this.answer(m.id, m.feedback.trim() === "" ? { approved: false } : { approved: false, feedback: m.feedback.trim() });
+      }
+      case "reject": {
+        const p = this.pendingRequest(m.id);
+        if (p === undefined) return;
+        this.answer(m.id, m.feedback.trim() === "" ? { approved: false } : { approved: false, feedback: m.feedback.trim() }, p.folder.uri.toString());
         return;
+      }
       case "openApproval": {
         const p = this.pendingRequest(m.id);
         if (p !== undefined) this.approvalUi.show?.(p.folder, p.request);

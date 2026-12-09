@@ -1,6 +1,7 @@
 import type { Settings } from "../config/schema.js";
 import type { ProjectFs } from "../fs/project-fs.js";
 import type { ToolSpec } from "../model/tools.js";
+import type { FileProposal } from "../policy/gate.js";
 import type { Classification } from "../policy/grades.js";
 import type { Subproject } from "../project/subprojects.js";
 import type { CommandParser } from "../shell/ps-parser.js";
@@ -40,6 +41,8 @@ export interface AgentTool<I = unknown> extends ToolSpec<I> {
   classify(input: I, ctx: ToolContext): Classification | Promise<Classification>;
   /** 승인 화면에 보여 줄 미리보기(파일 도구는 diff). 파일을 바꾸지 않는다. */
   preview?(input: I, ctx: ToolContext): Promise<string | undefined>;
+  /** 승인 화면의 diff 편집기에 보여 줄 바뀌기 전·후 내용(파일 도구). 파일을 바꾸지 않는다. */
+  proposal?(input: I, ctx: ToolContext): Promise<FileProposal | undefined>;
   run(input: I, ctx: ToolContext): Promise<ToolResult>;
 }
 
