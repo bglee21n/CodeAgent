@@ -1,0 +1,198 @@
+{
+  "format": 1,
+  "runId": "20261209-153333-1o7s",
+  "startedAt": "2026-12-09T15:33:33.273Z",
+  "finishedAt": "2026-12-09T15:35:25.370Z",
+  "model": "local-gemma (gemma4:e4b)",
+  "profile": "gemma-small",
+  "codeagentVersion": "0.1.0",
+  "nexacroIndex": "eval/retrieval/nexacro/docs, eval/retrieval/nexacro/examples (조각 91개)",
+  "settingsFragment": "baseline.json",
+  "outcomes": [
+    {
+      "id": "mixed-java-nexacro-ui",
+      "language": "mixed",
+      "vcs": "svn",
+      "status": "passed",
+      "durationMs": 3489,
+      "steps": 3,
+      "promptTokens": 9817,
+      "completionTokens": 247,
+      "toolCalls": 2,
+      "approvalRequests": [
+        "run_command: 허용 목록에 없는 명령(nexacro-lint)"
+      ],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "edit_file": 1,
+        "run_command": 1
+      },
+      "agentStatus": "done"
+    },
+    {
+      "id": "nexacro-add-column",
+      "language": "nexacro",
+      "vcs": "git",
+      "status": "failed",
+      "durationMs": 24311,
+      "steps": 26,
+      "promptTokens": 172112,
+      "completionTokens": 2688,
+      "toolCalls": 23,
+      "approvalRequests": [
+        "run_command: 허용 목록에 없는 명령(nexacro-lint)",
+        "run_command: 허용 목록에 없는 명령(nexacro-lint)"
+      ],
+      "verifyRuns": 2,
+      "toolsUsed": {
+        "read_file": 3,
+        "search_text": 5,
+        "edit_file": 13,
+        "run_command": 2
+      },
+      "agentStatus": "verify_failed",
+      "reason": "Base/EmpList.xfdl 내용이 기대와 다름"
+    },
+    {
+      "id": "nexacro-bind-phone",
+      "language": "nexacro",
+      "vcs": "none",
+      "status": "passed",
+      "durationMs": 7401,
+      "steps": 7,
+      "promptTokens": 24650,
+      "completionTokens": 804,
+      "toolCalls": 6,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "find_files": 1,
+        "read_file": 1,
+        "edit_file": 3,
+        "nexacro_lint": 1
+      },
+      "agentStatus": "done"
+    },
+    {
+      "id": "nexacro-button-text",
+      "language": "nexacro",
+      "vcs": "none",
+      "status": "passed",
+      "durationMs": 3359,
+      "steps": 4,
+      "promptTokens": 13457,
+      "completionTokens": 337,
+      "toolCalls": 3,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "read_file": 1,
+        "edit_file": 1,
+        "nexacro_lint": 1
+      },
+      "agentStatus": "done"
+    },
+    {
+      "id": "nexacro-callback-count",
+      "language": "nexacro",
+      "vcs": "none",
+      "status": "failed",
+      "durationMs": 10741,
+      "steps": 13,
+      "promptTokens": 53659,
+      "completionTokens": 1209,
+      "toolCalls": 12,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "read_file": 4,
+        "search_text": 2,
+        "edit_file": 5,
+        "nexacro_lint": 1
+      },
+      "agentStatus": "done",
+      "reason": "채점 명령 실패(종료 코드 1): 실패: Script 실행 오류: this.sta_count.set is not a function"
+    },
+    {
+      "id": "nexacro-fix-binding",
+      "language": "nexacro",
+      "vcs": "svn",
+      "status": "passed",
+      "durationMs": 5694,
+      "steps": 10,
+      "promptTokens": 42148,
+      "completionTokens": 581,
+      "toolCalls": 9,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "read_file": 2,
+        "search_text": 5,
+        "edit_file": 1,
+        "nexacro_lint": 1
+      },
+      "agentStatus": "done"
+    },
+    {
+      "id": "nexacro-grid-email",
+      "language": "nexacro",
+      "vcs": "none",
+      "status": "failed",
+      "durationMs": 8722,
+      "steps": 9,
+      "promptTokens": 36961,
+      "completionTokens": 917,
+      "toolCalls": 8,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "search_text": 2,
+        "read_file": 1,
+        "edit_file": 4,
+        "nexacro_lint": 1
+      },
+      "agentStatus": "done",
+      "reason": "채점 명령 실패(종료 코드 1): 실패: ds_emp 열 순서: EMP_NO,EMP_NAME,PHONE,PHONE,EMAIL"
+    },
+    {
+      "id": "nexacro-save-transaction",
+      "language": "nexacro",
+      "vcs": "none",
+      "status": "passed",
+      "durationMs": 42535,
+      "steps": 30,
+      "promptTokens": 307163,
+      "completionTokens": 5392,
+      "toolCalls": 28,
+      "approvalRequests": [],
+      "verifyRuns": 2,
+      "toolsUsed": {
+        "find_files": 1,
+        "read_file": 10,
+        "search_text": 4,
+        "edit_file": 11,
+        "nexacro_lint": 2
+      },
+      "agentStatus": "max_steps"
+    },
+    {
+      "id": "nexacro-sum-salary",
+      "language": "nexacro",
+      "vcs": "none",
+      "status": "passed",
+      "durationMs": 5584,
+      "steps": 5,
+      "promptTokens": 16729,
+      "completionTokens": 625,
+      "toolCalls": 4,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "read_file": 1,
+        "search_text": 2,
+        "edit_file": 1
+      },
+      "agentStatus": "done"
+    }
+  ]
+}

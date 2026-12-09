@@ -85,6 +85,52 @@ export function searchNexacroDocsTool(index: NexacroIndexFile): AgentTool<z.infe
   };
 }
 
+// ---------------------------------------------------------------- 작업 전 참조 자료(M31 뒤)
+
+/** 작업 전에 지시문으로 찾아 싣는 조각 수(조각당 HIT_CHARS) */
+export const REFERENCE_LIMIT = 3;
+
+/**
+ * 넥사크로 작업이면 지시문 자체를 질의로 색인을 찾아 참조 자료로 싣는다(PRD 8장 "매번 참조시킨다").
+ * 측정(M31): 도구만 주고 프롬프트로 권하면 4B 모델이 search_nexacro_docs 를 한 번도 부르지 않았다.
+ * 넥사크로 서브 프로젝트만 있거나, 지시문이 넥사크로 파일·서브 프로젝트를 말할 때만 — 다른 언어 작업에 잡음을 싣지 않는다.
+ */
+export function wantsNexacroReference(goal: string, subprojects: readonly { path: string; languages: readonly string[] }[]): boolean {
+  const nexacro = subprojects.filter((sp) => sp.languages.includes("nexacro"));
+  if (nexacro.length === 0) return false;
+  if (subprojects.every((sp) => sp.languages.includes("nexacro"))) return true;
+  const text = goal.toLowerCase();
+  if (/\.(xfdl|xjs|xprj)\b|넥사크로|nexacro/.test(text)) return true;
+  return nexacro.some((sp) => sp.path !== "" && text.includes(sp.path.toLowerCase()));
+}
+
+export interface NexacroReference {
+  /** 시스템 메시지로 싣는 글 */
+  text: string;
+  /** 실은 조각 제목(알림용) */
+  titles: string[];
+}
+
+export function nexacroReference(index: NexacroIndexFile, goal: string, limit = REFERENCE_LIMIT): NexacroReference | undefined {
+  const hits = search(index.index, goal, { limit });
+  if (hits.length === 0) return undefined;
+  const stale = nexacroIndexStaleness(index);
+  const body = hits.map((h, i) => {
+    const text = h.chunk.text.length > HIT_CHARS ? `${h.chunk.text.slice(0, HIT_CHARS)}\n…` : h.chunk.text;
+    return `[${i + 1}] ${h.chunk.kind === "doc" ? "문서" : "예제"} ${h.chunk.source}:${h.chunk.line} — ${h.chunk.title}\n${text}`;
+  });
+  return {
+    text: [
+      "# 넥사크로 참조 자료",
+      "지시문으로 넥사크로 문서·우수 화면 예제 색인을 미리 찾은 결과다. 넥사크로 API·속성·호출 형식은 짐작하지 말고 이것을 따르라. 필요한 것이 없으면 search_nexacro_docs 로 다른 낱말(API 이름)을 찾아라.",
+      ...(stale === undefined ? [] : [`(${stale})`]),
+      "",
+      body.join("\n\n"),
+    ].join("\n"),
+    titles: hits.map((h) => h.chunk.title),
+  };
+}
+
 const PatternInput = z.strictObject({
   name: z.string().optional().describe("패턴 이름. 빼면 목록"),
 });

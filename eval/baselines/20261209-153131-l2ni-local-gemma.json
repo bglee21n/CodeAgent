@@ -1,0 +1,206 @@
+{
+  "format": 1,
+  "runId": "20261209-153131-l2ni",
+  "startedAt": "2026-12-09T15:31:31.857Z",
+  "finishedAt": "2026-12-09T15:33:33.023Z",
+  "model": "local-gemma (gemma4:e4b)",
+  "profile": "gemma-small",
+  "codeagentVersion": "0.1.0",
+  "nexacroIndex": "eval/retrieval/nexacro/docs, eval/retrieval/nexacro/examples (조각 91개)",
+  "settingsFragment": "baseline.json",
+  "outcomes": [
+    {
+      "id": "mixed-java-nexacro-ui",
+      "language": "mixed",
+      "vcs": "svn",
+      "status": "passed",
+      "durationMs": 4374,
+      "steps": 4,
+      "promptTokens": 13084,
+      "completionTokens": 380,
+      "toolCalls": 3,
+      "approvalRequests": [
+        "run_command: 허용 목록에 없는 명령(nexacro-lint)"
+      ],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "search_text": 1,
+        "edit_file": 1,
+        "run_command": 1
+      },
+      "agentStatus": "done"
+    },
+    {
+      "id": "nexacro-add-column",
+      "language": "nexacro",
+      "vcs": "git",
+      "status": "failed",
+      "durationMs": 27319,
+      "steps": 30,
+      "promptTokens": 255509,
+      "completionTokens": 3075,
+      "toolCalls": 30,
+      "approvalRequests": [],
+      "verifyRuns": 0,
+      "toolsUsed": {
+        "find_files": 1,
+        "read_file": 9,
+        "search_text": 4,
+        "edit_file": 16
+      },
+      "agentStatus": "max_steps",
+      "reason": "Base/EmpList.xfdl 내용이 기대와 다름"
+    },
+    {
+      "id": "nexacro-bind-phone",
+      "language": "nexacro",
+      "vcs": "none",
+      "status": "failed",
+      "durationMs": 8484,
+      "steps": 9,
+      "promptTokens": 37787,
+      "completionTokens": 896,
+      "toolCalls": 8,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "find_files": 1,
+        "read_file": 2,
+        "edit_file": 4,
+        "nexacro_lint": 1
+      },
+      "agentStatus": "done",
+      "reason": "채점 명령 실패(종료 코드 1): 실패: Layout 에 Edit edt_phone 없음"
+    },
+    {
+      "id": "nexacro-button-text",
+      "language": "nexacro",
+      "vcs": "none",
+      "status": "passed",
+      "durationMs": 3450,
+      "steps": 4,
+      "promptTokens": 13528,
+      "completionTokens": 356,
+      "toolCalls": 3,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "read_file": 1,
+        "edit_file": 1,
+        "nexacro_lint": 1
+      },
+      "agentStatus": "done"
+    },
+    {
+      "id": "nexacro-callback-count",
+      "language": "nexacro",
+      "vcs": "none",
+      "status": "failed",
+      "durationMs": 16653,
+      "steps": 20,
+      "promptTokens": 105648,
+      "completionTokens": 1867,
+      "toolCalls": 19,
+      "approvalRequests": [
+        "run_command: 허용 목록에 없는 명령(nexacro-lint)"
+      ],
+      "verifyRuns": 0,
+      "toolsUsed": {
+        "read_file": 5,
+        "edit_file": 9,
+        "search_text": 4,
+        "run_command": 1
+      },
+      "agentStatus": "done",
+      "reason": "채점 명령 실패(종료 코드 1): 실패: 성공 뒤 sta_count: undefined ⏎ 실패: 실패에 errorMsg 를 alert 하지 않았다"
+    },
+    {
+      "id": "nexacro-fix-binding",
+      "language": "nexacro",
+      "vcs": "svn",
+      "status": "passed",
+      "durationMs": 4745,
+      "steps": 7,
+      "promptTokens": 31188,
+      "completionTokens": 455,
+      "toolCalls": 6,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "read_file": 2,
+        "search_text": 2,
+        "edit_file": 1,
+        "nexacro_lint": 1
+      },
+      "agentStatus": "done"
+    },
+    {
+      "id": "nexacro-grid-email",
+      "language": "nexacro",
+      "vcs": "none",
+      "status": "failed",
+      "durationMs": 33868,
+      "steps": 30,
+      "promptTokens": 206135,
+      "completionTokens": 3981,
+      "toolCalls": 29,
+      "approvalRequests": [
+        "run_command: 허용 목록에 없는 명령(nexacro-lint)"
+      ],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "read_file": 4,
+        "search_text": 6,
+        "edit_file": 17,
+        "run_command": 1,
+        "write_file": 1
+      },
+      "agentStatus": "max_steps",
+      "reason": "채점 명령 실패(종료 코드 1): 실패: ds_emp 열 순서: EMP_NO,EMP_NAME,EMAIL ⏎ 실패: 그리드 열이 4개가 아니다 ⏎ 실패: 본문 셀(col 3, bind:EMAIL) 없음"
+    },
+    {
+      "id": "nexacro-save-transaction",
+      "language": "nexacro",
+      "vcs": "none",
+      "status": "failed",
+      "durationMs": 17158,
+      "steps": 20,
+      "promptTokens": 108130,
+      "completionTokens": 2034,
+      "toolCalls": 18,
+      "approvalRequests": [
+        "run_command: 허용 목록에 없는 명령(nexacro-lint)",
+        "run_command: 허용 목록에 없는 명령(nexacro-lint)"
+      ],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "find_files": 1,
+        "read_file": 3,
+        "search_text": 6,
+        "edit_file": 6,
+        "run_command": 2
+      },
+      "agentStatus": "verify_failed",
+      "reason": "채점 명령 실패(종료 코드 1):     at ModuleJob.run (node:internal/modules/esm/module_job:345:25) ⏎     at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:665:26) ⏎     at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5) ⏎  ⏎ Node.js v22.20.0"
+    },
+    {
+      "id": "nexacro-sum-salary",
+      "language": "nexacro",
+      "vcs": "none",
+      "status": "passed",
+      "durationMs": 4913,
+      "steps": 5,
+      "promptTokens": 16528,
+      "completionTokens": 529,
+      "toolCalls": 4,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "read_file": 1,
+        "search_text": 2,
+        "edit_file": 1
+      },
+      "agentStatus": "done"
+    }
+  ]
+}

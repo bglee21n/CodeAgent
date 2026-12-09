@@ -27,7 +27,7 @@ import { registeredSecretNames, registeredTools } from "../tools/registry.js";
 import { NEXACRO_LINT, isXfdl, runNexacroCheck } from "../nexacro/check.js";
 import { loadNexacroCatalog, loadNexacroIndex } from "../nexacro/index-store.js";
 import { patternsDir } from "../nexacro/patterns.js";
-import { nexacroLintToolWith, nexacroPatternTool, searchNexacroDocsTool } from "../tools/nexacro-tools.js";
+import { nexacroLintToolWith, nexacroPatternTool, nexacroReference, searchNexacroDocsTool, wantsNexacroReference } from "../tools/nexacro-tools.js";
 import { afterEditNote, diagnosticsBefore, lspTools, type EditorLsp, type LspDiagnostic } from "../tools/lsp-tools.js";
 import { runCommandTool } from "../tools/shell-tool.js";
 import { fail, type AgentTool, type ToolContext, type ToolResult } from "../tools/types.js";
@@ -579,6 +579,14 @@ export class Agent {
           }),
         },
       ];
+      // 넥사크로 참조 자료: 모델이 검색 도구를 부르기를 기다리지 않고 지시문으로 먼저 찾아 싣는다(프리픽스 순서상 참조 자료 자리)
+      if (nexacroIndex !== undefined && wantsNexacroReference(goal, subprojects)) {
+        const reference = nexacroReference(nexacroIndex, goal);
+        if (reference !== undefined) {
+          messages.push({ role: "system", content: reference.text });
+          emit({ type: "notice", message: `넥사크로 참조 자료 ${reference.titles.length}조각을 실었다: ${reference.titles.join(" · ")}` });
+        }
+      }
       flushRules(messages);
       if (o.plan ?? true) {
         messages.push({ role: "user", content: `${goal}\n\n${PLAN_INSTRUCTION}` });

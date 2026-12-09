@@ -11,7 +11,7 @@ import { BUILTIN_PATTERNS, listPatterns, preparePattern, readPattern } from "../
 import { evaluateRetrieval, runRetrievalEval } from "../../src/nexacro/retrieval-eval.js";
 import { buildIndex, chunkDoc, chunkExample, CHUNK_CHARS, expandQuery, extractCatalog, htmlToText, search, tokenize } from "../../src/nexacro/search.js";
 import { projectContext } from "../../src/agent/prompt.js";
-import { nexacroPatternTool, searchNexacroDocsTool } from "../../src/tools/nexacro-tools.js";
+import { nexacroPatternTool, nexacroReference, REFERENCE_LIMIT, searchNexacroDocsTool, wantsNexacroReference } from "../../src/tools/nexacro-tools.js";
 import { settings, tempProject, type TempProject } from "../helpers/project.js";
 import { ScriptedProvider, answer } from "../helpers/scripted.js";
 
@@ -219,7 +219,7 @@ describe("에이전트에 싣기", () => {
     project = undefined;
   });
 
-  async function toolNames(files: Record<string, string>): Promise<{ names: string[]; system: string }> {
+  async function toolNames(files: Record<string, string>, goal = "아무것도"): Promise<{ names: string[]; system: string }> {
     project = tempProject(files);
     const provider = new ScriptedProvider([answer("끝")]);
     const profile = settings.profiles["gemma-small"];
@@ -235,7 +235,7 @@ describe("에이전트에 싣기", () => {
       approver: () => Promise.resolve({ approved: true }),
       dirs: { configDir: path.join(home.base, "config"), dataDir: path.join(home.base, "data") },
       onEvent: () => undefined,
-    }).run("아무것도");
+    }).run(goal);
     const req = provider.requests[0];
     return { names: req?.tools?.map((t) => t.name) ?? [], system: req?.messages.map((m) => (typeof m.content === "string" ? m.content : "")).join("\n") ?? "" };
   }
@@ -251,7 +251,30 @@ describe("에이전트에 싣기", () => {
     expect(r.names).toContain("search_nexacro_docs");
     expect(r.system).toContain("search_nexacro_docs 로 문서");
     project?.cleanup();
+    // 넥사크로 작업이면 지시문으로 찾은 조각을 참조 자료로 싣는다(M31 뒤 — 모델이 검색 도구를 부르지 않았다)
+    r = await toolNames(nx, "그리드에 열을 추가하고 Cell 바인딩을 한다");
+    expect(r.system).toContain("# 넥사크로 참조 자료");
+    expect(r.system).toContain("Grid");
+    project?.cleanup();
     r = await toolNames({ "a.txt": "x" });
     expect(r.names.filter((n) => n.includes("nexacro"))).toEqual([]);
   }, 60000);
+});
+
+describe("작업 전 참조 자료", () => {
+  const sp = (p: string, ...languages: string[]) => ({ path: p, languages });
+  it("넥사크로만 있거나 지시문이 넥사크로를 말할 때만", () => {
+    expect(wantsNexacroReference("버튼 글자를 바꿔라", [sp("", "nexacro")])).toBe(true);
+    expect(wantsNexacroReference("서비스 테스트를 고쳐라", [sp("", "java"), sp("ui", "nexacro")])).toBe(false);
+    expect(wantsNexacroReference("ui/Base/A.xfdl 의 버튼", [sp("", "java"), sp("ui", "nexacro")])).toBe(true);
+    expect(wantsNexacroReference("ui 화면에 열 추가", [sp("", "java"), sp("ui", "nexacro")])).toBe(true);
+    expect(wantsNexacroReference("넥사크로 화면", [sp("", "java")])).toBe(false);
+  });
+  it("지시문으로 찾은 조각을 상한까지, 없으면 싣지 않는다", () => {
+    const index = buildNexacroIndex({ docs: [path.join(repoRoot, "eval", "retrieval", "nexacro", "docs")] }).file;
+    const r = nexacroReference(index, "transaction 콜백에서 오류를 알린다");
+    expect(r?.titles.length).toBeLessThanOrEqual(REFERENCE_LIMIT);
+    expect(r?.text).toContain("transaction");
+    expect(nexacroReference(index, "zzzqqq")).toBeUndefined();
+  });
 });
