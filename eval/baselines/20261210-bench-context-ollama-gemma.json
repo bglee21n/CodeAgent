@@ -1,0 +1,72 @@
+{
+  "at": "2026-12-09T23:02:20.763Z",
+  "label": "개발 PC Ollama gemma4:e4b(도구 확인용)",
+  "model": "local-gemma",
+  "profile": "gemma-small",
+  "tokensPerChar": 0.37975,
+  "samples": [
+    {
+      "size": 2048,
+      "concurrency": 1,
+      "totalMs": 209,
+      "promptTokens": 2057,
+      "firstTokenMs": 199
+    },
+    {
+      "size": 2048,
+      "concurrency": 2,
+      "totalMs": 313,
+      "promptTokens": 2059,
+      "firstTokenMs": 270
+    },
+    {
+      "size": 2048,
+      "concurrency": 2,
+      "totalMs": 389,
+      "promptTokens": 2058,
+      "firstTokenMs": 377
+    },
+    {
+      "size": 8192,
+      "concurrency": 1,
+      "totalMs": 620,
+      "promptTokens": 8315,
+      "firstTokenMs": 610
+    },
+    {
+      "size": 8192,
+      "concurrency": 2,
+      "totalMs": 735,
+      "promptTokens": 8312,
+      "firstTokenMs": 691
+    },
+    {
+      "size": 8192,
+      "concurrency": 2,
+      "totalMs": 1218,
+      "promptTokens": 8315,
+      "firstTokenMs": 1206
+    },
+    {
+      "size": 32768,
+      "concurrency": 1,
+      "totalMs": 3011,
+      "promptTokens": 34969,
+      "firstTokenMs": 2996
+    },
+    {
+      "size": 32768,
+      "concurrency": 2,
+      "totalMs": 5929,
+      "promptTokens": 34969,
+      "firstTokenMs": 5917
+    },
+    {
+      "size": 32768,
+      "concurrency": 2,
+      "totalMs": 3140,
+      "promptTokens": 34969,
+      "firstTokenMs": 3094
+    }
+  ]
+}

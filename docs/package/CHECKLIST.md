@@ -129,6 +129,25 @@
 | 9-17 | AGENTS.md 초안 권하기 | AGENTS.md 없는 폴더를 VS Code 로 처음 연다 | "초안 만들기" 알림이 한 번 뜬다. 고르면 파일마다 diff 승인. 다시 열면 묻지 않는다 | |
 | 9-18 | SVN 서버 조회 끄기 | `.vscode/settings.json` 에 `"codeagent.vcs.svnServerQueries": false` → `svn log` 를 시키는 작업 | `svn log`·`svn status -u` 가 승인(network)으로 바뀐다. `svn status`·`svn info` 는 그대로 자동 | |
 
+## 10. 운영 H100(qwen, vLLM) 전환 — 5단계 M37
+
+개발 PC 에는 H100 이 없어 이 절의 판정 코드는 가짜 vLLM 으로만 시험했다. **실제 값은 여기서 처음 나온다.** 10-3·10-4 는 같은
+GPU 를 쓰는 사용자의 요청을 밀어내므로 **사용자가 적은 시간**에 한다. 모델 서버에 직접 붙는 연결(`qwen-direct`)과 게이트웨이
+경유 연결(`qwen-gw`)을 사용자 설정 `models` 에 둘 다 두고(`profile: "qwen-large"`), 직접 연결로 먼저 재고 게이트웨이로 다시 잰다.
+가능하면 vLLM 버전·기동 명령·도구 호출이 든 응답 원문 하나를 개발 담당에게 보낸다(가짜 서버를 실제 형식에 맞춘다).
+
+| # | 확인 | 방법 | 기대 | 결과 |
+| --- | --- | --- | --- | --- |
+| 10-1 | 기동 로그 | vLLM 기동 로그(TP1 + NVFP4 KV) | KV 캐시 블록 수와 실제 `max_model_len` 을 적는다. `max_model_len` 이 프로필 `contextBudget`(131072)보다 작으면 프로필을 그 값 아래로 | |
+| 10-2 | 추론 강도·스트리밍·캐시 | `.gent.cmd model check --model qwen-direct --mode both --full` | `모두 통과`. **off 실패(HTTP 400)** 면 `reasoning_effort: "none"` 을 서버가 받지 않는다 — 프로필 `qwen-large.reasoning.levels.off` 를 `{ "chat_template_kwargs": { "enable_thinking": false } }` 로 바꿔 다시. "강도를 바꿔도 추론 길이가 같다" 경고면 low·medium·high 가 무시된다 — 세 값을 적고 개발 담당과 정한다. "추론이 나오지 않는다" 경고면 vLLM `--reasoning-parser` 확인. 캐시 "판정 불가" 면 `--enable-prompt-tokens-details`, "적중 없음" 이면 `--enable-prefix-caching` | |
+| 10-3 | 도구 호출 파싱 | 10-2 의 `[2] 도구 호출 (native)` | 통과. 실패면 vLLM `--enable-auto-tool-choice --tool-call-parser <qwen 용>` 을 확인하고, 그래도 안 되면 프로필 `toolCallMode: "json_text"`(2-3 과 같은 결정) | |
+| 10-4 | 강도 바꿈과 캐시 | 10-2 의 `[N] 프리픽스 캐시` 둘째 줄 | "유지" 또는 "깨진다" 를 적는다. 깨지면 작업 중 상태바에서 강도를 바꾼 직후 첫 호출이 느린 것이 정상이다(PRD 6장) | |
+| 10-5 | 컨텍스트 길이별 시간 | `.gent.cmd bench context --model qwen-direct --sizes 128k,512k,1m --concurrency 1 --out bench-qwen-single.json --label "H100 qwen 단독"` | 크기별 입력 토큰·첫 토큰 초(prefill)·전체 초. `max_model_len` 을 넘는 크기는 HTTP 400(오류 칸) — 그 크기는 측정 불가로 적는다. JSON·.md 를 개발 담당에게(→ `eval/baselines/`) | |
+| 10-6 | 5명 동시 | `.gent.cmd bench context --model qwen-direct --sizes 128k --concurrency 5 --out bench-qwen-5.json --label "H100 qwen 128K×5"` 그다음 `--model qwen-gw` 로 같은 측정 | 5개 모두 오류 없음. 첫 토큰 초의 최소·최대 차이(선점·대기)와 게이트웨이 대기 순번 최대를 적는다. 게이트웨이가 사용자당 동시 요청을 막으면 대기 순번이 늘어난다 — 2단계 5명 측정처럼 사용자 토큰 5개로 나눠 돌린 값도 적는다 | |
+| 10-7 | 개발 PC → 게이트웨이 | 개발 PC 두 대(망분리 PC·인터넷 가능 PC)에서 `.gent.cmd model check --model qwen-gw` | 인증 통과·스트리밍 통과(1-1·1-2 를 qwen 으로) | |
+| 10-8 | 평가 비교 | `.gent.cmd eval --model qwen-gw` | 보고서의 성공률·단계·토큰을 gemma 기준선(`eval/baselines/`)과 나란히 적는다. 비교 해석은 M38 | |
+| 10-9 | 프로필 결정 | 10-1~10-5 결과로 `qwen-large` 의 `contextBudget`·`reasoning.levels`·`toolCallMode` 를 정한다 | 바꾼 값과 이유를 "결과 요약"에 | |
+
 ## 결과 요약
 
 - 막힌 항목과 오류 문구:

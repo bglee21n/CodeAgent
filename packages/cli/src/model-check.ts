@@ -24,6 +24,7 @@ import {
   type ToolSpec,
 } from "@codeagent/core";
 import { parseArgs } from "./args.js";
+import { fullChecks } from "./model-check-full.js";
 import type { CliIo } from "./io.js";
 
 const MODES = ["native", "json_text"] as const;
@@ -35,7 +36,10 @@ const addTool: ToolSpec<{ a: number; b: number }> = {
   input: z.strictObject({ a: z.number(), b: z.number() }),
 };
 
-export const MODEL_CHECK_USAGE = "사용법: codeagent model check [--model <id>] [--mode native|json_text|both] [--reasoning off|low|medium|high]";
+export const MODEL_CHECK_USAGE = [
+  "사용법: codeagent model check [--model <id>] [--mode native|json_text|both] [--reasoning off|low|medium|high] [--full]",
+  "  --full  qwen/H100 전환 점검(점검표 10절): 추론 강도별 응답·긴 스트리밍·프리픽스 캐시(강도를 바꿔도 유지되는지)",
+].join(String.fromCharCode(10));
 
 function describeEvent(event: ModelEvent): string | undefined {
   if (event.type === "retry") return `  재시도 ${event.attempt}회 (${event.delayMs}ms 뒤): ${event.reason}`;
@@ -50,7 +54,7 @@ function failure(error: unknown): string {
 }
 
 export async function modelCheck(args: readonly string[], io: CliIo): Promise<number> {
-  const parsed = parseArgs(args, ["model", "mode", "reasoning"]);
+  const parsed = parseArgs(args, ["model", "mode", "reasoning"], ["full"]);
   if (!parsed.ok || parsed.positionals.length > 0) {
     io.err(parsed.ok ? `모르는 인자: ${parsed.positionals.join(" ")}` : parsed.error);
     io.err(MODEL_CHECK_USAGE);
@@ -178,7 +182,14 @@ export async function modelCheck(args: readonly string[], io: CliIo): Promise<nu
     }
   }
 
+  let warnings = 0;
+  if (parsed.flags.has("full")) {
+    const full = await fullChecks(provider, profile, options, io, modes.length + 2);
+    failed += full.failed;
+    warnings = full.warnings.length;
+  }
+
   io.out("");
-  io.out(failed === 0 ? "모두 통과" : `실패 ${failed}건`);
+  io.out(failed === 0 ? `모두 통과${warnings > 0 ? ` (경고 ${warnings}건 — 위의 경고를 점검표에 적으세요)` : ""}` : `실패 ${failed}건`);
   return failed === 0 ? 0 : 1;
 }

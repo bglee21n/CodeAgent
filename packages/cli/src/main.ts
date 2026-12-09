@@ -17,6 +17,7 @@ import { NEXACRO_USAGE, nexacroCommand } from "./nexacro.js";
 import { MODEL_POLICY_USAGE, modelPolicyCommand } from "./commercial.js";
 import { MODEL_CHECK_USAGE, modelCheck } from "./model-check.js";
 import { USAGE_USAGE, usageCommand } from "./usage.js";
+import { BENCH_USAGE, benchCommand } from "./bench.js";
 import { RUN_USAGE as RUN_HELP, runCommand } from "./run.js";
 
 export type { CliIo } from "./io.js";
@@ -43,8 +44,9 @@ const USAGE = [
   "  model enable|disable|allow|deny|list  상용(외부) 모델 허용 정책(codeagent model --help)",
   "  model add|remove|cost|limit  모델 등록·단가·월 한도(codeagent model --help)",
   "  usage [--month YYYY-MM]    모델 호출량·비용(이번 달)",
+  "  bench context [옵션]       컨텍스트 길이별 첫 토큰·전체 시간·동시 사용(codeagent bench --help)",
   "  model check [옵션]         모델 연결·도구 호출을 실제 서버로 확인한다",
-  "                             --model <id> --mode native|json_text|both --reasoning <강도>",
+  "                             --model <id> --mode native|json_text|both --reasoning <강도> [--full]",
   "",
   "옵션:",
   "  -v, --version              버전",
@@ -133,6 +135,14 @@ export async function run(argv: readonly string[], io: CliIo, deps: MainDeps = {
       return rest[0] === undefined ? 2 : 0;
     }
     return mcpCommand(rest, io);
+  }
+  if (command === "bench") {
+    if (rest[0] === undefined || rest[0] === "--help" || rest[0] === "-h") {
+      if (rest[0] === undefined) io.err(BENCH_USAGE);
+      else io.out(BENCH_USAGE);
+      return rest[0] === undefined ? 2 : 0;
+    }
+    return benchCommand(rest, io);
   }
   if (command === "usage") {
     if (rest[0] === "--help" || rest[0] === "-h") {
