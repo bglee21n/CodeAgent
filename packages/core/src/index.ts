@@ -13,8 +13,10 @@ export {
 } from "./paths.js";
 
 export {
+  MODEL_APIS,
   REASONING_LEVELS,
   SettingsSchema,
+  type ModelApi,
   type LanguageProfile,
   type ModelConnection,
   type ModelProfile,
@@ -25,7 +27,9 @@ export { DEFAULT_SETTINGS } from "./config/defaults.js";
 export { SettingsError, loadSettings, mergeSettings, parseSettings, resolveModel, type LoadedSettings, type ResolvedModel } from "./config/load.js";
 
 export { ModelError, type ModelErrorCode } from "./model/errors.js";
-export { OpenAICompatibleProvider, createProvider, type ProviderConfig, type ProviderDeps } from "./model/openai.js";
+export { OpenAICompatibleProvider, type ProviderConfig, type ProviderDeps } from "./model/openai.js";
+export { createProvider } from "./model/provider.js";
+export { AnthropicProvider, toAnthropicMessages } from "./model/anthropic.js";
 export {
   callWithTools,
   jsonTextInstruction,
@@ -99,6 +103,7 @@ export * from "./config/narrow.js";
 export * from "./config/layers.js";
 export * from "./config/trust.js";
 export * from "./config/commercial.js";
+export * from "./config/models.js";
 export * from "./config/watch.js";
 export * from "./config/editor.js";
 export * from "./project/subprojects.js";

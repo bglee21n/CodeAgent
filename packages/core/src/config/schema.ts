@@ -42,11 +42,20 @@ export const ModelProfileSchema = z
   });
 export type ModelProfile = z.infer<typeof ModelProfileSchema>;
 
+/** 모델 연결의 API 형식(5단계 M34) */
+export const MODEL_APIS = ["openai", "anthropic"] as const;
+export type ModelApi = (typeof MODEL_APIS)[number];
+
 export const ModelConnectionSchema = z.strictObject({
   id: z.string().regex(/^[a-z0-9][a-z0-9._-]*$/, "소문자·숫자·._- 만 씁니다"),
   label: z.string().optional(),
-  /** OpenAI 호환 API 주소(…/v1). 개발 중에는 로컬 Ollama, 반입 뒤에는 모델 서버. */
+  /** API 주소(…/v1). 개발 중에는 로컬 Ollama, 반입 뒤에는 모델 서버, 상용이면 공급자 주소. */
   baseUrl: z.url({ protocol: /^https?$/ }),
+  /**
+   * API 형식(5단계 M34). openai: Chat Completions(Ollama·vLLM·OpenAI 호환 공급자) / anthropic: Messages API.
+   * 공급자는 바뀔 수 있다 — 형식만 맞으면 모델 연결을 등록해 쓴다(codeagent model add).
+   */
+  api: z.enum(MODEL_APIS).default("openai"),
   model: z.string().min(1),
   profile: z.string().min(1),
   /** 외부(상용) 공급자인지. 5단계 상용 모델 정책의 기준이 된다. */

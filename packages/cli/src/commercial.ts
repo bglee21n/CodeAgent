@@ -3,7 +3,13 @@
  * 사용자 설정 파일(commercial.*)만 고친다. 판정은 코어(config/commercial.ts)가 한다 — 여기서 새 규칙을 만들지 않는다.
  */
 import {
+  MODEL_APIS,
   ExternalConsentStore,
+  SecretStore,
+  secretsDir,
+  addModelConnection,
+  isModelApi,
+  removeModelConnection,
   SettingsError,
   agentDirs,
   loadSettings,
@@ -15,6 +21,7 @@ import {
   type ExternalConsentHandler,
 } from "@codeagent/core";
 import type { LineAsker } from "./approval.js";
+import { parseArgs } from "./args.js";
 import type { CliIo } from "./io.js";
 import { resolveProject } from "./run.js";
 
@@ -25,6 +32,10 @@ export const MODEL_POLICY_USAGE = [
   "  allow [<폴더>]         이 프로젝트(기본: 현재 폴더)에서 상용 모델을 고를 수 있게 한다",
   "  deny [<폴더>]          허용을 거두고 처음 보낼 때 받은 확인도 지운다",
   "  list                   켜짐·허용 프로젝트·외부 모델·확인 기록",
+  "  add <id> --api openai|anthropic --base-url <주소> --model <이름>",
+  "      [--profile <프로필>] [--label <이름>] [--key-env <환경변수> | --no-key] [--internal]",
+  "                         모델 연결 등록(사용자 설정). 기본은 외부(상용) 공급자, 키는 codeagent login --model <id>",
+  "  remove <id>            모델 연결 삭제(DPAPI 에 보관한 그 연결의 키도 지운다)",
   "  check [옵션]           모델 연결·도구 호출 확인(codeagent model check --help)",
 ].join("\n");
 
@@ -74,6 +85,22 @@ export function modelPolicyCommand(args: readonly string[], io: CliIo): number {
         if (projectAllowed(next, root)) io.out("  상위 폴더가 허용 목록에 있어 이 폴더는 여전히 허용됩니다 — codeagent model list 로 확인하세요.");
         return 0;
       }
+      case "add":
+        return addModel(rest, file, io);
+      case "remove": {
+        if (rest.length !== 1 || rest[0] === undefined) break;
+        const id = rest[0];
+        const before = loadSettings(file).settings.defaultModel;
+        const r = removeModelConnection(file, id);
+        io.out(`모델 연결을 지웠습니다: ${r.removed.id} (${r.removed.model} @ ${r.removed.baseUrl})`);
+        if (r.defaultModel !== before) io.out(`  기본 모델을 ${r.defaultModel} 로 바꿨습니다`);
+        // 보관한 키도 지운다(다른 연결이 같은 이름을 쓰면 남긴다)
+        const secret = r.removed.secret;
+        if (secret !== undefined && !loadSettings(file).settings.models.some((m) => m.secret === secret)) {
+          if (new SecretStore(secretsDir(agentDirs())).remove(secret)) io.out(`  보관한 키(${secret})도 지웠습니다`);
+        }
+        return 0;
+      }
       case "list": {
         if (rest.length > 0) break;
         const settings = loadSettings(file).settings;
@@ -99,6 +126,44 @@ export function modelPolicyCommand(args: readonly string[], io: CliIo): number {
   }
   io.err(MODEL_POLICY_USAGE);
   return 2;
+}
+
+function addModel(args: readonly string[], file: string, io: CliIo): number {
+  const parsed = parseArgs(args, ["api", "base-url", "model", "profile", "label", "key-env"], ["internal", "no-key"]);
+  if (!parsed.ok || parsed.positionals.length !== 1) {
+    io.err(parsed.ok ? "모델 id 하나가 필요합니다" : parsed.error);
+    io.err(MODEL_POLICY_USAGE);
+    return 2;
+  }
+  const api = parsed.values.get("api") ?? "openai";
+  const baseUrl = parsed.values.get("base-url");
+  const model = parsed.values.get("model");
+  if (!isModelApi(api) || baseUrl === undefined || model === undefined) {
+    io.err(`--api(${MODEL_APIS.join("|")})·--base-url·--model 이 필요합니다`);
+    return 2;
+  }
+  const profile = parsed.values.get("profile");
+  const label = parsed.values.get("label");
+  const keyEnv = parsed.values.get("key-env");
+  const connection = addModelConnection(file, {
+    id: parsed.positionals[0] as string,
+    api,
+    baseUrl,
+    model,
+    external: !parsed.flags.has("internal"),
+    ...(profile === undefined ? {} : { profile }),
+    ...(label === undefined ? {} : { label }),
+    ...(keyEnv === undefined ? {} : { apiKeyEnv: keyEnv }),
+    ...(parsed.flags.has("no-key") ? { noKey: true } : {}),
+  });
+  io.out(`모델 연결을 더했습니다: ${connection.id} — ${connection.model} @ ${connection.baseUrl} (${connection.api}, 프로필 ${connection.profile}${connection.external ? ", 외부" : ""})`);
+  if (connection.secret !== undefined) io.out(`  키 넣기: codeagent login --model ${connection.id}`);
+  if (connection.external) {
+    const settings = loadSettings(file).settings;
+    if (!settings.commercial.enabled) io.out("  상용 모델이 꺼져 있습니다: codeagent model enable");
+    io.out("  프로젝트마다 허용: codeagent model allow <폴더>");
+  }
+  return 0;
 }
 
 /** 처음 외부로 보낼 때 터미널에서 묻는다(대화형일 때만 넘긴다 — 없으면 코어가 보내지 않는다) */

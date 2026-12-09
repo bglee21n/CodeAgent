@@ -6,7 +6,7 @@
 
 ```
 packages/core   에이전트 코어(설정·모델·파일·셸·정책·체크포인트·형상 관리·에이전트 루프)
-packages/cli    명령줄 진입점(codeagent run·checkpoint·eval·model check|allow|deny|list·verify-install)
+packages/cli    명령줄 진입점(codeagent run·checkpoint·eval·model check|add|remove|allow|deny|list·verify-install)
 packages/eval   평가 하네스(과제 읽기·실행·채점·보고서)
 eval/tasks      평가 과제(언어 7종 × 3). eval/baselines 는 기준선 보고서
 docs/package    반입 패키지에 넣는 README·반입 후 점검 목록

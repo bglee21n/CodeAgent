@@ -12,7 +12,8 @@ import { loadLayers, workspaceSettingsFile, type EffectiveSettings } from "../co
 import { SettingsError, resolveModel, type ResolvedModel } from "../config/load.js";
 import { REASONING_LEVELS, type ReasoningLevel, type Settings } from "../config/schema.js";
 import { SettingsWatcher } from "../config/watch.js";
-import { createProvider, type OpenAICompatibleProvider, type ProviderDeps } from "../model/openai.js";
+import type { OpenAICompatibleProvider, ProviderDeps } from "../model/openai.js";
+import { createProvider } from "../model/provider.js";
 import { agentDirs, settingsFile, type AgentDirs } from "../paths.js";
 import type { Approver } from "../policy/gate.js";
 import { McpHub } from "../mcp/hub.js";

@@ -7,7 +7,9 @@ import { suggestAgentsMd, type Ask, type SuggestResult } from "./agents-md-sugge
 import { DiffApprovals } from "./approval-ui.js";
 import { confirmOverwrite, dirtyFiles } from "./host/editor.js";
 import { lspDefinition, lspDiagnostics, lspReferences } from "./host/lsp.js";
+import { addModel, removeModel } from "./host/models.js";
 import { Secrets } from "./host/secrets.js";
+import { Methods, type ConfigModelListResult } from "@codeagent/protocol";
 import { SettingsPanel } from "./settings/panel.js";
 import { ChatView } from "./chat-view.js";
 import { Sessions, pickFolder } from "./sessions.js";
@@ -125,7 +127,14 @@ export function activate(context: vscode.ExtensionContext): CodeAgentApi {
         void vscode.window.showErrorMessage(`CodeAgent: 코어를 시작하지 못했습니다 — ${error instanceof Error ? error.message : String(error)}`);
         return;
       }
-      const models = (v.settings?.models ?? []).filter((m): m is typeof m & { secret: string } => m.secret !== undefined);
+      // 허용 정책으로 걸러지기 전 목록 — 외부 모델도 허용 전에 키를 넣을 수 있다(M34)
+      let registered: ConfigModelListResult["models"];
+      try {
+        registered = (await core.request<ConfigModelListResult>(Methods.configModelList, {})).models;
+      } catch {
+        registered = v.settings?.models.map((m) => ({ ...m, baseUrl: "", api: "openai" })) ?? [];
+      }
+      const models = registered.filter((m): m is typeof m & { secret: string } => m.secret !== undefined);
       if (models.length === 0) {
         void vscode.window.showInformationMessage("CodeAgent: 토큰이 필요한 모델이 설정에 없습니다(모델 연결의 secret 이름).");
         return;
@@ -139,7 +148,27 @@ export function activate(context: vscode.ExtensionContext): CodeAgentApi {
               { title: "게이트웨이 로그인 — 모델" },
             ))?.model);
       if (model === undefined) return;
-      await secrets.login(core, { id: model.id, secret: model.secret, ...(model.label === undefined ? {} : { label: model.label }) });
+      await secrets.login(core, { id: model.id, secret: model.secret, external: model.external, ...(model.label === undefined ? {} : { label: model.label }) });
+    }),
+    vscode.commands.registerCommand("codeagent.addModel", async () => {
+      const v = chat.current();
+      if (v === undefined) return undefined;
+      try {
+        return await addModel(await chat.ensureCore(v), secrets);
+      } catch (error) {
+        void vscode.window.showErrorMessage(`CodeAgent: ${error instanceof Error ? error.message : String(error)}`);
+        return undefined;
+      }
+    }),
+    vscode.commands.registerCommand("codeagent.removeModel", async () => {
+      const v = chat.current();
+      if (v === undefined) return undefined;
+      try {
+        return await removeModel(await chat.ensureCore(v), secrets);
+      } catch (error) {
+        void vscode.window.showErrorMessage(`CodeAgent: ${error instanceof Error ? error.message : String(error)}`);
+        return undefined;
+      }
     }),
     vscode.commands.registerCommand("codeagent.logout", async () => {
       const names = [...new Set((chat.current()?.settings?.models ?? []).flatMap((m) => (m.secret === undefined ? [] : [m.secret])))];

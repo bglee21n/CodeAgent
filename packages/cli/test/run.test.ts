@@ -297,3 +297,51 @@ describe.runIf(process.platform === "win32")("codeagent model enable|allow|deny|
     expect((await cli(["model", "nope"])).code).toBe(2);
   }, 60000);
 });
+
+describe.runIf(process.platform === "win32")("codeagent model add|remove — 공급자 등록(M34)", () => {
+  it("Anthropic 형식 외부 모델을 등록해 허용·확인 뒤 작업을 끝내고, remove 로 지운다", async () => {
+    // Messages API 스트림을 흉내 내는 가짜 공급자
+    server = await startFakeServer((res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      for (const e of [
+        { type: "message_start", message: { usage: { input_tokens: 5, output_tokens: 1 } } },
+        { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+        { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "끝났습니다." } },
+        { type: "content_block_stop", index: 0 },
+        { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 3 } },
+        { type: "message_stop" },
+      ]) res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
+      res.end();
+    });
+    writeSettings("http://127.0.0.1:9/v1");
+    process.env["CODEAGENT_TEST_CLAUDE_KEY"] = "claude-key-abcdef";
+    try {
+      const added = await cli(["model", "add", "claude", "--api", "anthropic", "--base-url", server.url, "--model", "claude-x", "--key-env", "CODEAGENT_TEST_CLAUDE_KEY"]);
+      expect(added.code).toBe(0);
+      expect(added.out).toContain("anthropic, 프로필 commercial-anthropic, 외부");
+      expect(added.out).toContain("codeagent model enable");
+      expect((await cli(["model", "add", "claude", "--api", "openai", "--base-url", server.url, "--model", "x"])).code).toBe(1);
+      expect((await cli(["model", "add", "x", "--api", "nope", "--base-url", server.url, "--model", "x"])).code).toBe(2);
+
+      await cli(["trust", "add", project]);
+      await cli(["model", "enable"]);
+      await cli(["model", "allow", project]);
+      const out: string[] = [];
+      const answers = ["y"];
+      const code = await run(
+        ["run", "답하라", "--project", project, "--model", "claude", "--no-plan", "--mode", "auto"],
+        { out: (l) => out.push(l), err: (l) => out.push(l) },
+        { asker: { question: () => Promise.resolve(answers.shift() ?? "") }, interactive: true },
+      );
+      expect(out.join("\n")).toContain("외부 모델로 보냄");
+      expect(code).toBe(0);
+      expect(server.requests[0]?.headers["x-api-key"]).toBe("claude-key-abcdef");
+
+      const removed = await cli(["model", "remove", "claude"]);
+      expect(removed.code).toBe(0);
+      expect((await cli(["model", "list"])).out).not.toContain("claude-x");
+    } finally {
+      delete process.env["CODEAGENT_TEST_CLAUDE_KEY"];
+    }
+  }, 60000);
+});

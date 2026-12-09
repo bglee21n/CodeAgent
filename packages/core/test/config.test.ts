@@ -42,7 +42,7 @@ describe("mergeSettings", () => {
     }) as typeof DEFAULT_SETTINGS & { profiles: Record<string, unknown> };
     const settings = parseSettings(merged, "test");
     expect(settings.models.map((m) => m.id)).toEqual(["server"]);
-    expect(Object.keys(settings.profiles).sort()).toEqual(["extra", "gemma-small", "qwen-large"]);
+    expect(Object.keys(settings.profiles).sort()).toEqual(["commercial", "commercial-anthropic", "extra", "gemma-small", "qwen-large"]);
   });
 });
 

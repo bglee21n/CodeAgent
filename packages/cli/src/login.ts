@@ -100,6 +100,11 @@ export async function loginCommand(command: "login" | "logout", args: readonly s
     return 1;
   }
 
+  // 외부(상용) 공급자에는 확인 요청을 보내지 않는다 — 허용(M32)·처음 보낼 때 확인을 지난 첫 작업에서 확인된다
+  if (connection.external) {
+    io.out("외부 공급자 키는 여기서 확인하지 않습니다 — 첫 작업(또는 codeagent model check --model " + connection.id + ")에서 확인됩니다.");
+    return 0;
+  }
   // 저장한 토큰으로 게이트웨이에 한 번 물어 본다(모델은 부르지 않는다)
   return showQueue(io, resolved, { quietNotGateway: true });
 }

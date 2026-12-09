@@ -13,10 +13,8 @@
  * 503·429 의 Retry-After 는 재시도 간격으로 따른다(queueMs 를 넘지 않게).
  */
 import { bodyBytes, guardExternal } from "./external.js";
-import { SettingsError, type ResolvedModel } from "../config/load.js";
 import type { ModelProfile, Settings } from "../config/schema.js";
-import { agentDirs } from "../paths.js";
-import { SecretStore, secretsDir, type SecretReader } from "../secrets/store.js";
+import type { SecretReader } from "../secrets/store.js";
 import { ModelError } from "./errors.js";
 import type { ChatMessage, ChatOptions, ChatRequest, ChatResponse, ModelProvider, ToolCall, ToolDefinition } from "./types.js";
 
@@ -36,42 +34,6 @@ export interface ProviderDeps {
   /** 모델 연결의 secret 을 꺼낸다(기본: 사용자 데이터 폴더의 DPAPI 보관소) */
   readSecret?: SecretReader;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
-}
-
-export function createProvider(
-  resolved: ResolvedModel,
-  settings: Settings,
-  env: Readonly<Record<string, string | undefined>> = process.env,
-  deps: ProviderDeps = {},
-): OpenAICompatibleProvider {
-  const { connection, profile } = resolved;
-  let apiKey: string | undefined;
-  if (connection.apiKeyEnv !== undefined && connection.secret !== undefined) {
-    throw new SettingsError("모델 연결", [`${connection.id}: apiKeyEnv 와 secret 중 하나만 씁니다`]);
-  }
-  if (connection.secret !== undefined) {
-    const read = deps.readSecret ?? new SecretStore(secretsDir(agentDirs())).reader();
-    try {
-      apiKey = read(connection.secret);
-    } catch (error) {
-      throw new SettingsError("모델 연결", [`${connection.id}: ${error instanceof Error ? error.message : String(error)}`]);
-    }
-    if (apiKey === undefined || apiKey === "") {
-      throw new SettingsError("모델 연결", [
-        `${connection.id}: 저장된 토큰 ${connection.secret} 이(가) 없습니다. codeagent login --model ${connection.id} 로 넣으세요`,
-      ]);
-    }
-  }
-  if (connection.apiKeyEnv !== undefined) {
-    apiKey = env[connection.apiKeyEnv];
-    if (apiKey === undefined || apiKey === "") {
-      throw new SettingsError("모델 연결", [`${connection.id}: 환경변수 ${connection.apiKeyEnv} 에 인증 키가 없습니다`]);
-    }
-  }
-  return new OpenAICompatibleProvider(
-    { baseUrl: connection.baseUrl, model: connection.model, apiKey, profile, timeouts: settings.timeouts, retry: settings.retry, external: connection.external },
-    deps,
-  );
 }
 
 function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -170,12 +132,14 @@ function httpErrorText(status: number, text: string): string {
   return text.slice(0, 300) || String(status);
 }
 
-interface Accumulator {
+export interface Accumulator {
   content: string;
   reasoning: string;
   calls: Map<number, { id: string; name: string; arguments: string }>;
   finishReason: string | null;
   usage: ChatResponse["usage"];
+  /** 돌려받아야 하는 추론 블록(블록 순번 → 블록). Anthropic 만 쓴다 */
+  blocks: Map<number, Record<string, unknown>>;
 }
 
 export class OpenAICompatibleProvider implements ModelProvider {
@@ -189,7 +153,18 @@ export class OpenAICompatibleProvider implements ModelProvider {
   ) {
     this.fetchImpl = deps.fetch ?? fetch;
     this.sleep = deps.sleep ?? abortableSleep;
-    this.url = `${config.baseUrl.replace(/\/+$/, "")}/chat/completions`;
+    this.url = `${config.baseUrl.replace(/\/+$/, "")}${this.endpointPath()}`;
+  }
+
+  /** API 형식별 경로(5단계 M34 — 형식은 하위 클래스가 바꾼다) */
+  protected endpointPath(): string {
+    return "/chat/completions";
+  }
+
+  protected requestHeaders(): Record<string, string> {
+    const headers: Record<string, string> = { "content-type": "application/json", accept: "text/event-stream" };
+    if (this.config.apiKey !== undefined) headers["authorization"] = `Bearer ${this.config.apiKey}`;
+    return headers;
   }
 
   get secrets(): readonly string[] {
@@ -302,8 +277,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
     };
 
     try {
-      const headers: Record<string, string> = { "content-type": "application/json", accept: "text/event-stream" };
-      if (this.config.apiKey !== undefined) headers["authorization"] = `Bearer ${this.config.apiKey}`;
+      const headers = this.requestHeaders();
       let response: Response;
       try {
         response = await this.fetchImpl(this.url, {
@@ -319,9 +293,11 @@ export class OpenAICompatibleProvider implements ModelProvider {
       if (!response.ok) {
         const text = await response.text().catch(() => "");
         const retryAfterMs = parseRetryAfter(response.headers.get("retry-after"));
+        // 인증 실패는 다시 보내도 같다(재시도 없음) — 키를 확인하라고 알린다(M34)
+        const auth = response.status === 401 || response.status === 403 ? " — 인증 키를 확인하세요(codeagent login --model <id>)" : "";
         throw new ModelError(
           "http",
-          `모델 서버 오류 HTTP ${response.status}: ${httpErrorText(response.status, text)}`,
+          `모델 서버 오류 HTTP ${response.status}: ${httpErrorText(response.status, text)}${auth}`,
           response.status,
           retryAfterMs === undefined ? undefined : { retryAfterMs },
         );
@@ -345,7 +321,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
   private async readStream(body: ReadableStream<Uint8Array>, options: ChatOptions, handlers: StreamHandlers): Promise<ChatResponse> {
     const reader = body.getReader();
     const decoder = new TextDecoder();
-    const acc: Accumulator = { content: "", reasoning: "", calls: new Map(), finishReason: null, usage: undefined };
+    const acc: Accumulator = { content: "", reasoning: "", calls: new Map(), finishReason: null, usage: undefined, blocks: new Map() };
     let buffer = "";
     let done = false;
     while (!done) {
@@ -366,7 +342,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
         handlers.data();
         const data = line.slice(5).trim();
         if (data === "[DONE]") done = true;
-        else if (data !== "") this.applyChunk(data, acc, options);
+        else if (data !== "" && this.applyChunk(data, acc, options)) done = true;
       }
     }
     if (done) await reader.cancel().catch(() => undefined);
@@ -376,16 +352,19 @@ export class OpenAICompatibleProvider implements ModelProvider {
     const toolCalls: ToolCall[] = [...acc.calls.entries()]
       .sort(([a], [b]) => a - b)
       .map(([index, c]) => ({ id: c.id !== "" ? c.id : `call_${index}`, name: c.name, arguments: c.arguments }));
+    const blocks = [...acc.blocks.entries()].sort(([a], [b]) => a - b).map(([, b]) => b);
     return {
       content: acc.content,
       reasoning: acc.reasoning,
       toolCalls,
       finishReason: acc.finishReason,
       usage: acc.usage,
+      ...(blocks.length === 0 ? {} : { reasoningBlocks: blocks }),
     };
   }
 
-  private applyChunk(data: string, acc: Accumulator, options: ChatOptions): void {
+  /** 응답 조각 하나(data: 줄). 스트림이 끝났으면 true */
+  protected applyChunk(data: string, acc: Accumulator, options: ChatOptions): boolean {
     let chunk: Record<string, unknown>;
     try {
       chunk = JSON.parse(data) as Record<string, unknown>;
@@ -405,7 +384,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
     }
     const choices = chunk["choices"] as Array<Record<string, unknown>> | undefined;
     const choice = choices?.[0];
-    if (choice === undefined) return;
+    if (choice === undefined) return false;
     const delta = (choice["delta"] ?? {}) as Record<string, unknown>;
 
     const content = delta["content"];
@@ -432,5 +411,6 @@ export class OpenAICompatibleProvider implements ModelProvider {
       acc.calls.set(index, entry);
     }
     if (typeof choice["finish_reason"] === "string") acc.finishReason = choice["finish_reason"];
+    return false;
   }
 }

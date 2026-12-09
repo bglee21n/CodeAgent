@@ -78,7 +78,7 @@ export class Secrets {
    * 게이트웨이 로그인: 토큰을 입력받아 코어가 순번 경로로 확인한 뒤 저장한다.
    * @returns 저장했으면 true
    */
-  async login(core: CoreClient, model: { id: string; label?: string; secret: string }): Promise<boolean> {
+  async login(core: CoreClient, model: { id: string; label?: string; secret: string; external?: boolean }): Promise<boolean> {
     const imported = await this.offerLegacy([model.secret], () => core, true);
     if (imported > 0) return true;
     const token = await vscode.window.showInputBox({
@@ -88,6 +88,12 @@ export class Secrets {
       ignoreFocusOut: true,
     });
     if (token === undefined || token.trim() === "") return false;
+    // 외부(상용) 공급자에는 확인 요청을 보내지 않는다(M34) — 첫 작업에서 확인된다
+    if (model.external === true) {
+      await this.store(model.secret, token.trim());
+      void vscode.window.showInformationMessage(`CodeAgent: 키를 저장했습니다(${model.label ?? model.id}). 첫 작업에서 확인됩니다.`);
+      return true;
+    }
     let check: AuthCheckResult;
     try {
       check = await core.request<AuthCheckResult>(Methods.authCheck, { model: model.id, token: token.trim() });

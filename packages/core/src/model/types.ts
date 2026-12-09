@@ -10,7 +10,14 @@ export interface ToolCall {
 export type ChatMessage =
   | { role: "system"; content: string }
   | { role: "user"; content: string }
-  | { role: "assistant"; content: string; toolCalls?: ToolCall[]; reasoning?: string }
+  | {
+      role: "assistant";
+      content: string;
+      toolCalls?: ToolCall[];
+      reasoning?: string;
+      /** 공급자가 다음 요청에 그대로 돌려받아야 하는 추론 블록(Anthropic thinking·서명). 다른 공급자는 버린다 */
+      reasoningBlocks?: unknown[];
+    }
   | { role: "tool"; toolCallId: string; name: string; content: string };
 
 export interface ToolDefinition {
@@ -30,8 +37,11 @@ export interface ChatRequest {
 }
 
 export interface Usage {
+  /** 입력 전체(캐시에서 읽은 것 포함) */
   promptTokens: number;
   completionTokens: number;
+  /** 입력 중 프롬프트 캐시에서 읽은 토큰(공급자가 알려 줄 때) */
+  cachedPromptTokens?: number;
 }
 
 export interface ChatResponse {
@@ -41,6 +51,8 @@ export interface ChatResponse {
   toolCalls: ToolCall[];
   finishReason: string | null;
   usage: Usage | undefined;
+  /** 다음 요청에 돌려줘야 하는 추론 블록(Anthropic) */
+  reasoningBlocks?: unknown[];
 }
 
 export type ModelEvent =

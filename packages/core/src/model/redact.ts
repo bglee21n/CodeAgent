@@ -141,6 +141,8 @@ export function redactMessages(messages: readonly ChatMessage[], known: readonly
           content: text(m.content),
           ...(calls === undefined ? {} : { toolCalls: calls }),
           ...(m.reasoning === undefined ? {} : { reasoning: text(m.reasoning) }),
+          // 공급자가 낸 추론 블록은 서명이 있어 바꾸면 거부된다 — 그 공급자에서 온 것이라 그대로 돌려준다
+          ...(m.reasoningBlocks === undefined ? {} : { reasoningBlocks: m.reasoningBlocks }),
         };
       }
       case "tool":

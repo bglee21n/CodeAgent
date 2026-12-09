@@ -23,6 +23,9 @@ import {
   workspaceSettingsFile,
   writeFileTool,
   writeUserSetting,
+  addModelConnection,
+  removeModelConnection,
+  loadSettings,
   CheckpointStore,
   ModelError,
   ProjectFs,
@@ -62,6 +65,11 @@ import {
   ApprovalResponseSchema,
   AuthCheckParamsSchema,
   ConfigUpdateParamsSchema,
+  ConfigModelAddParamsSchema,
+  ConfigModelRemoveParamsSchema,
+  type ConfigModelAddResult,
+  type ConfigModelRemoveResult,
+  type ConfigModelListResult,
   ConfigValidateParamsSchema,
   SecretLegacyParamsSchema,
   TemplatePrepareParamsSchema,
@@ -230,6 +238,9 @@ export class CoreServer {
     handle(Methods.configValidate, (p) => this.configValidate(p));
     handle(Methods.configUpdate, (p) => this.configUpdate(p));
     handle(Methods.authCheck, (p) => this.authCheck(p));
+    handle(Methods.configModelAdd, (p) => this.configModelAdd(p));
+    handle(Methods.configModelRemove, (p) => this.configModelRemove(p));
+    handle(Methods.configModelList, () => this.configModelList());
     handle(Methods.secretLegacy, (p) => this.secretLegacy(p));
     handle(Methods.templateList, () => this.templateList());
     handle(Methods.templatePrepare, (p) => this.templatePrepare(p));
@@ -620,11 +631,56 @@ export class CoreServer {
     return { ok: true, issues: [] };
   }
 
+  /** 모델 연결 등록(5단계 M34) — CLI codeagent model add 와 같은 함수. 반영은 설정 감시·reload 로 */
+  private configModelAdd(raw: unknown): ConfigModelAddResult {
+    this.requireSession();
+    const p = parse(ConfigModelAddParamsSchema, raw);
+    const connection = addModelConnection(settingsFile(this.dirs), {
+      id: p.id,
+      api: p.api,
+      baseUrl: p.baseUrl,
+      model: p.model,
+      ...(p.profile === undefined ? {} : { profile: p.profile }),
+      ...(p.label === undefined ? {} : { label: p.label }),
+      ...(p.external === undefined ? {} : { external: p.external }),
+      ...(p.noKey === true ? { noKey: true } : {}),
+    });
+    this.session?.reload();
+    return { id: connection.id, profile: connection.profile, external: connection.external, ...(connection.secret === undefined ? {} : { secret: connection.secret }) };
+  }
+
+  private configModelRemove(raw: unknown): ConfigModelRemoveResult {
+    this.requireSession();
+    const p = parse(ConfigModelRemoveParamsSchema, raw);
+    const file = settingsFile(this.dirs);
+    const r = removeModelConnection(file, p.id);
+    this.session?.reload();
+    const secret = r.removed.secret;
+    const secretInUse = secret !== undefined && loadSettings(file).settings.models.some((m) => m.secret === secret);
+    return { id: r.removed.id, defaultModel: r.defaultModel, ...(secret === undefined ? {} : { secret }), secretInUse };
+  }
+
+  private configModelList(): ConfigModelListResult {
+    this.requireSession();
+    const models = loadSettings(settingsFile(this.dirs)).settings.models.map((m) => ({
+      id: m.id,
+      model: m.model,
+      baseUrl: m.baseUrl,
+      api: m.api,
+      external: m.external,
+      ...(m.label === undefined ? {} : { label: m.label }),
+      ...(m.secret === undefined ? {} : { secret: m.secret }),
+    }));
+    return { models };
+  }
+
   /** 게이트웨이 로그인: 받은 토큰으로 순번 경로를 한 번 불러 본다(저장은 확장의 SecretStorage) */
   private async authCheck(raw: unknown): Promise<AuthCheckResult> {
     const session = this.requireSession();
     const params = parse(AuthCheckParamsSchema, raw);
     const model = resolveModel(session.effective.settings, params.model);
+    // 외부(상용) 공급자에는 확인 요청을 보내지 않는다(M34) — 첫 작업에서 확인된다
+    if (model.connection.external) return { kind: "not_gateway", lines: ["외부 공급자 키는 저장할 때 확인하지 않습니다 — 첫 작업에서 확인됩니다"] };
     try {
       const probe = await probeGateway(
         { baseUrl: model.connection.baseUrl, apiKey: params.token },

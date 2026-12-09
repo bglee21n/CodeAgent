@@ -743,6 +743,28 @@ describe.runIf(process.platform === "win32")("사용자 동시 편집(M23)", () 
 });
 
 describe("설정 화면·로그인·템플릿(M22)", () => {
+  it("config/modelAdd·modelList·modelRemove(M34): 사용자 설정에 등록하고, 허용 전 외부 모델은 목록(허용 정책 전)에만 있다. auth/check 는 외부 공급자에 보내지 않는다", async () => {
+    model = await startFakeServer(say("끝"));
+    writeSettings(model.url);
+    const client = connect();
+    await initialize(client);
+    const added: { id: string; profile: string; external: boolean; secret?: string } = await client.conn.sendRequest(Methods.configModelAdd, {
+      id: "claude",
+      api: "anthropic",
+      baseUrl: "https://api.example.com/v1",
+      model: "claude-x",
+    });
+    expect(added).toEqual({ id: "claude", profile: "commercial-anthropic", external: true, secret: "claude" });
+    const listed: { models: Array<{ id: string; api: string }> } = await client.conn.sendRequest(Methods.configModelList, {});
+    expect(listed.models.map((m) => `${m.id}:${m.api}`)).toEqual(["local-gemma:openai", "claude:anthropic"]);
+    expect((await errorOf(client.conn.sendRequest(Methods.configModelAdd, { id: "claude", api: "openai", baseUrl: "https://x.example/v1", model: "m" }))).code).toBe(ErrorCodes.settings);
+    // 허용 정책 전: 세션 모델 목록에는 없다
+    expect((await errorOf(client.conn.sendRequest(Methods.configSet, { model: "claude" }))).message).toContain("상용 모델이 꺼져 있습니다");
+    const removed: { id: string; secret?: string; secretInUse: boolean } = await client.conn.sendRequest(Methods.configModelRemove, { id: "claude" });
+    expect(removed).toMatchObject({ id: "claude", secret: "claude", secretInUse: false });
+    expect(model.requests).toHaveLength(0);
+  });
+
   it("config/describe·validate·update: 워크스페이스에서 넓히는 값은 막고, 사용자 범위는 파일에 쓴다", async () => {
     model = await startFakeServer(say("끝"));
     writeSettings(model.url);

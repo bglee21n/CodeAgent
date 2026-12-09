@@ -85,6 +85,12 @@ export const Methods = {
   configValidate: "config/validate",
   /** 확장 → 코어 요청(M22): 사용자 설정 파일의 키 하나 쓰기. 워크스페이스 파일은 확장이 VS Code 설정 API 로 쓴다 */
   configUpdate: "config/update",
+  /** 확장 → 코어 요청(5단계 M34): 모델 연결 등록(사용자 설정 models[]). 키 값은 확장의 SecretStorage 에 */
+  configModelAdd: "config/modelAdd",
+  /** 확장 → 코어 요청(M34): 모델 연결 삭제 */
+  configModelRemove: "config/modelRemove",
+  /** 확장 → 코어 요청(M34): 등록된 모델 연결 전부(허용 정책 전) */
+  configModelList: "config/modelList",
   /** 확장 → 코어 요청(M22): 게이트웨이 로그인 전 토큰 확인(저장하지 않는다) */
   authCheck: "auth/check",
   /** 확장 → 코어 요청(M22): CLI 가 DPAPI 에 넣어 둔 토큰(한 번 가져오기용) */
@@ -381,6 +387,41 @@ export interface ConfigValidateResult {
 }
 export const ConfigUpdateParamsSchema = z.object({ scope: z.literal("user"), key: z.string().min(1), value: z.unknown().optional() });
 export type ConfigUpdateParams = z.input<typeof ConfigUpdateParamsSchema>;
+
+/** 모델 연결 등록(5단계 M34) — 공급자는 바뀔 수 있다: API 형식만 맞으면 등록해 쓴다 */
+export const ConfigModelAddParamsSchema = z.object({
+  id: z.string().min(1),
+  api: z.enum(["openai", "anthropic"]),
+  baseUrl: z.string().min(1),
+  model: z.string().min(1),
+  profile: z.string().min(1).optional(),
+  label: z.string().min(1).optional(),
+  /** 기본 true(상용 공급자) */
+  external: z.boolean().optional(),
+  /** 키가 필요 없는 서버 */
+  noKey: z.boolean().optional(),
+});
+export type ConfigModelAddParams = z.input<typeof ConfigModelAddParamsSchema>;
+export interface ConfigModelAddResult {
+  id: string;
+  profile: string;
+  external: boolean;
+  /** 키를 넣을 보관소 이름(없으면 키 없음) */
+  secret?: string;
+}
+export const ConfigModelRemoveParamsSchema = z.object({ id: z.string().min(1) });
+export type ConfigModelRemoveParams = z.input<typeof ConfigModelRemoveParamsSchema>;
+export interface ConfigModelRemoveResult {
+  id: string;
+  defaultModel: string;
+  /** 지운 연결이 쓰던 보관소 이름 — 다른 연결이 쓰지 않으면 확장이 SecretStorage 에서 지운다 */
+  secret?: string;
+  secretInUse: boolean;
+}
+/** 설정에 등록된 모든 모델 연결(허용 정책으로 걸러지기 전, 사용자 범위) — 모델 삭제·로그인 목록용 */
+export interface ConfigModelListResult {
+  models: Array<{ id: string; label?: string; model: string; baseUrl: string; api: string; external: boolean; secret?: string }>;
+}
 
 export const AuthCheckParamsSchema = z.object({ model: z.string().min(1), token: z.string().min(1) });
 export type AuthCheckParams = z.input<typeof AuthCheckParamsSchema>;

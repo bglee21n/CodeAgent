@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS } from "../../src/config/defaults.js";
 import { SettingsError, parseSettings, resolveModel } from "../../src/config/load.js";
-import { createProvider } from "../../src/model/openai.js";
+import { createProvider } from "../../src/model/provider.js";
 import { SecretError, SecretStore, dpapiCodec, plainCodec } from "../../src/secrets/store.js";
 
 const TOKEN = "cag_test_token_0123456789abcdef";

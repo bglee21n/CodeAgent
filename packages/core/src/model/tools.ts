@@ -146,6 +146,8 @@ function assistantMessage(
   const message: AssistantMessage = { role: "assistant", content };
   if (toolCalls.length > 0) message.toolCalls = toolCalls;
   if (profile.keepReasoning && response.reasoning !== "") message.reasoning = response.reasoning;
+  // 공급자가 돌려받아야 하는 블록(서명 포함)은 keepReasoning 과 상관없이 싣는다
+  if (response.reasoningBlocks !== undefined && response.reasoningBlocks.length > 0) message.reasoningBlocks = response.reasoningBlocks;
   return message;
 }
 
@@ -177,7 +179,12 @@ export async function callWithTools(
       }
       problem = checked.flatMap((c) => (c.ok ? [] : [c.error])).join(" / ");
       retryMessages = [
-        { role: "assistant", content: response.content, toolCalls: response.toolCalls },
+        {
+          role: "assistant",
+          content: response.content,
+          toolCalls: response.toolCalls,
+          ...(response.reasoningBlocks === undefined || response.reasoningBlocks.length === 0 ? {} : { reasoningBlocks: response.reasoningBlocks }),
+        },
         ...response.toolCalls.map((c, i): ChatMessage => {
           const result = checked[i];
           const content =

@@ -113,6 +113,16 @@
         "category": "CodeAgent"
       },
       {
+        "command": "codeagent.addModel",
+        "title": "모델 추가(공급자 등록)",
+        "category": "CodeAgent"
+      },
+      {
+        "command": "codeagent.removeModel",
+        "title": "모델 삭제",
+        "category": "CodeAgent"
+      },
+      {
         "command": "codeagent.initAgentsMd",
         "title": "이 폴더에 AGENTS.md 만들기",
         "category": "CodeAgent"
