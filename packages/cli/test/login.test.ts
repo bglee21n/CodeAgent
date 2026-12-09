@@ -108,6 +108,22 @@ describe("codeagent login · queue", () => {
     expect((await cli(["logout", "--tool", "lookup"])).out).toContain("토큰을 지웠습니다: intra-api");
   });
 
+  it.runIf(process.platform === "win32")("login --secret: 설정이 쓰는 비밀값 이름(MCP secretEnv)만 받는다", async () => {
+    mkdirSync(path.join(home, "config"), { recursive: true });
+    writeFileSync(
+      path.join(home, "config", "settings.json"),
+      JSON.stringify({ mcp: { servers: [{ id: "issues", command: "srv.exe", secretEnv: { ISSUE_TOKEN: "issue-token" } }], disabled: [] } }),
+    );
+    const unknown = await cli(["login", "--secret", "other"], "t");
+    expect(unknown.code).toBe(2);
+    expect(unknown.out).toContain("쓰는 이름: issue-token");
+    expect((await cli(["login", "--secret", "issue-token", "--tool", "x"], "t")).code).toBe(2);
+    const saved = await cli(["login", "--secret", "issue-token"], "mcp-token-abc");
+    expect(saved).toMatchObject({ code: 0 });
+    expect(filesUnder(home).every((f) => !readFileSync(f, "latin1").includes("mcp-token-abc"))).toBe(true);
+    expect((await cli(["logout", "--secret", "issue-token"])).out).toContain("토큰을 지웠습니다: issue-token");
+  });
+
   it("queue 는 게이트웨이가 아닌 연결을 알려 준다", async () => {
     upstream = await startFakeServer(sse(delta({ content: "x" }, "stop"))); // GET 은 404(Ollama 처럼)
     writeSettings(upstream.url, {});

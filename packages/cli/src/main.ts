@@ -31,7 +31,7 @@ const USAGE = [
   "  init [--project <폴더>]     AGENTS.md 초안 만들기(codeagent init --help)",
   "  verify-install [폴더]      반입 패키지의 파일 해시를 확인한다",
   "  paths [--project <폴더>]   설정·데이터 위치를 보여 준다",
-  "  login|logout [--model <id> | --tool <이름>] 모델 게이트웨이·등록 도구 토큰 보관·삭제(Windows DPAPI)",
+  "  login|logout [--model <id> | --tool <이름> | --secret <이름>] 모델 게이트웨이·등록 도구·MCP 토큰 보관·삭제(DPAPI)",
   "  queue [--model <id>]       게이트웨이 대기 순번(처리 중·대기·내 요청)",
   "  mcp list|test <id>         MCP 서버를 띄워 도구·등급을 보여 준다(도구는 부르지 않는다)",
   "  model check [옵션]         모델 연결·도구 호출을 실제 서버로 확인한다",
