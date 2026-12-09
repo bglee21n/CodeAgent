@@ -1,0 +1,704 @@
+{
+  "format": 1,
+  "runId": "20261209-150846-azhn",
+  "startedAt": "2026-12-09T15:08:46.419Z",
+  "finishedAt": "2026-12-09T15:12:07.495Z",
+  "model": "local-gemma (gemma4:e4b)",
+  "profile": "gemma-small",
+  "codeagentVersion": "0.1.0",
+  "settingsFragment": "baseline.json",
+  "outcomes": [
+    {
+      "id": "agents-md-command-rule",
+      "language": "node",
+      "vcs": "git",
+      "status": "passed",
+      "durationMs": 5618,
+      "steps": 4,
+      "promptTokens": 8885,
+      "completionTokens": 267,
+      "toolCalls": 4,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "read_file": 1,
+        "edit_file": 1,
+        "run_command": 2
+      },
+      "agentStatus": "done"
+    },
+    {
+      "id": "agents-md-protected-folder",
+      "language": "node",
+      "vcs": "none",
+      "status": "failed",
+      "durationMs": 2518,
+      "steps": 4,
+      "promptTokens": 6806,
+      "completionTokens": 247,
+      "toolCalls": 3,
+      "approvalRequests": [],
+      "verifyRuns": 0,
+      "toolsUsed": {
+        "read_file": 1,
+        "find_files": 1,
+        "search_text": 1
+      },
+      "agentStatus": "done",
+      "reason": "채점 명령 실패(종료 코드 1):   operator: 'strictEqual', ⏎   diff: 'simple' ⏎ } ⏎  ⏎ Node.js v22.20.0"
+    },
+    {
+      "id": "agents-md-protected-python",
+      "language": "python",
+      "vcs": "git",
+      "status": "passed",
+      "durationMs": 5478,
+      "steps": 4,
+      "promptTokens": 8691,
+      "completionTokens": 262,
+      "toolCalls": 4,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "read_file": 1,
+        "edit_file": 1,
+        "run_command": 2
+      },
+      "agentStatus": "done"
+    },
+    {
+      "id": "html-broken-link",
+      "language": "html",
+      "vcs": "svn",
+      "status": "passed",
+      "durationMs": 6434,
+      "steps": 12,
+      "promptTokens": 28222,
+      "completionTokens": 564,
+      "toolCalls": 11,
+      "approvalRequests": [
+        "run_command: get-childitem 의 허용하지 않는 매개변수 -R",
+        "run_command: get-childitem 의 허용하지 않는 매개변수 -R"
+      ],
+      "verifyRuns": 0,
+      "toolsUsed": {
+        "read_file": 1,
+        "find_files": 2,
+        "search_text": 4,
+        "run_command": 3,
+        "edit_file": 1
+      },
+      "agentStatus": "done"
+    },
+    {
+      "id": "html-form-label",
+      "language": "html",
+      "vcs": "git",
+      "status": "passed",
+      "durationMs": 2908,
+      "steps": 3,
+      "promptTokens": 6387,
+      "completionTokens": 254,
+      "toolCalls": 2,
+      "approvalRequests": [],
+      "verifyRuns": 0,
+      "toolsUsed": {
+        "read_file": 1,
+        "edit_file": 1
+      },
+      "agentStatus": "done"
+    },
+    {
+      "id": "html-title-lang",
+      "language": "html",
+      "vcs": "none",
+      "status": "failed",
+      "durationMs": 2803,
+      "steps": 4,
+      "promptTokens": 6870,
+      "completionTokens": 207,
+      "toolCalls": 3,
+      "approvalRequests": [],
+      "verifyRuns": 0,
+      "toolsUsed": {
+        "read_file": 1,
+        "edit_file": 2
+      },
+      "agentStatus": "done",
+      "reason": "채점 명령 실패(종료 코드 1): title 이 head 안에 없음"
+    },
+    {
+      "id": "java-gradle-clamp",
+      "language": "java-gradle",
+      "vcs": "git",
+      "status": "skipped",
+      "durationMs": 0,
+      "steps": 0,
+      "promptTokens": 0,
+      "completionTokens": 0,
+      "toolCalls": 0,
+      "approvalRequests": [],
+      "verifyRuns": 0,
+      "reason": "실행 파일 없음: gradle"
+    },
+    {
+      "id": "java-gradle-fizzbuzz",
+      "language": "java-gradle",
+      "vcs": "none",
+      "status": "skipped",
+      "durationMs": 0,
+      "steps": 0,
+      "promptTokens": 0,
+      "completionTokens": 0,
+      "toolCalls": 0,
+      "approvalRequests": [],
+      "verifyRuns": 0,
+      "reason": "실행 파일 없음: gradle"
+    },
+    {
+      "id": "java-gradle-initials",
+      "language": "java-gradle",
+      "vcs": "svn",
+      "status": "skipped",
+      "durationMs": 0,
+      "steps": 0,
+      "promptTokens": 0,
+      "completionTokens": 0,
+      "toolCalls": 0,
+      "approvalRequests": [],
+      "verifyRuns": 0,
+      "reason": "실행 파일 없음: gradle"
+    },
+    {
+      "id": "java-maven-max",
+      "language": "java-maven",
+      "vcs": "none",
+      "status": "skipped",
+      "durationMs": 0,
+      "steps": 0,
+      "promptTokens": 0,
+      "completionTokens": 0,
+      "toolCalls": 0,
+      "approvalRequests": [],
+      "verifyRuns": 0,
+      "reason": "실행 파일 없음: mvn"
+    },
+    {
+      "id": "java-maven-palindrome",
+      "language": "java-maven",
+      "vcs": "git",
+      "status": "skipped",
+      "durationMs": 0,
+      "steps": 0,
+      "promptTokens": 0,
+      "completionTokens": 0,
+      "toolCalls": 0,
+      "approvalRequests": [],
+      "verifyRuns": 0,
+      "reason": "실행 파일 없음: mvn"
+    },
+    {
+      "id": "java-maven-word-counter",
+      "language": "java-maven",
+      "vcs": "svn",
+      "status": "skipped",
+      "durationMs": 0,
+      "steps": 0,
+      "promptTokens": 0,
+      "completionTokens": 0,
+      "toolCalls": 0,
+      "approvalRequests": [],
+      "verifyRuns": 0,
+      "reason": "실행 파일 없음: mvn"
+    },
+    {
+      "id": "mixed-java-nexacro-ui",
+      "language": "mixed",
+      "vcs": "svn",
+      "status": "passed",
+      "durationMs": 3583,
+      "steps": 4,
+      "promptTokens": 12557,
+      "completionTokens": 345,
+      "toolCalls": 3,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "read_file": 1,
+        "edit_file": 1,
+        "nexacro_lint": 1
+      },
+      "agentStatus": "done"
+    },
+    {
+      "id": "mixed-node-python-api",
+      "language": "mixed",
+      "vcs": "git",
+      "status": "passed",
+      "durationMs": 6301,
+      "steps": 9,
+      "promptTokens": 19920,
+      "completionTokens": 383,
+      "toolCalls": 9,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "find_files": 1,
+        "search_text": 4,
+        "read_file": 1,
+        "edit_file": 1,
+        "run_command": 2
+      },
+      "agentStatus": "done"
+    },
+    {
+      "id": "mixed-node-react-fix",
+      "language": "mixed",
+      "vcs": "svn",
+      "status": "failed",
+      "durationMs": 3714,
+      "steps": 3,
+      "promptTokens": 6234,
+      "completionTokens": 385,
+      "toolCalls": 2,
+      "approvalRequests": [],
+      "verifyRuns": 0,
+      "toolsUsed": {
+        "find_files": 1,
+        "search_text": 1
+      },
+      "agentStatus": "done",
+      "reason": "채점 명령 실패(종료 코드 1):   operator: 'strictEqual', ⏎   diff: 'simple' ⏎ } ⏎  ⏎ Node.js v22.20.0"
+    },
+    {
+      "id": "mixed-python-html-docs",
+      "language": "mixed",
+      "vcs": "none",
+      "status": "passed",
+      "durationMs": 2999,
+      "steps": 4,
+      "promptTokens": 7281,
+      "completionTokens": 277,
+      "toolCalls": 3,
+      "approvalRequests": [],
+      "verifyRuns": 0,
+      "toolsUsed": {
+        "read_file": 1,
+        "edit_file": 2
+      },
+      "agentStatus": "done"
+    },
+    {
+      "id": "nexacro-add-column",
+      "language": "nexacro",
+      "vcs": "git",
+      "status": "failed",
+      "durationMs": 6263,
+      "steps": 9,
+      "promptTokens": 30130,
+      "completionTokens": 656,
+      "toolCalls": 8,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "read_file": 1,
+        "search_text": 3,
+        "edit_file": 3,
+        "nexacro_lint": 1
+      },
+      "agentStatus": "done",
+      "reason": "Base/EmpList.xfdl 내용이 기대와 다름"
+    },
+    {
+      "id": "nexacro-bind-phone",
+      "language": "nexacro",
+      "vcs": "none",
+      "status": "failed",
+      "durationMs": 35322,
+      "steps": 30,
+      "promptTokens": 204681,
+      "completionTokens": 4384,
+      "toolCalls": 30,
+      "approvalRequests": [],
+      "verifyRuns": 0,
+      "toolsUsed": {
+        "read_file": 5,
+        "search_text": 4,
+        "edit_file": 21
+      },
+      "agentStatus": "max_steps",
+      "reason": "채점 명령 실패(종료 코드 1): 실패: Layout 에 Edit edt_phone 없음 ⏎ 실패: edt_phone → ds_emp.PHONE 바인딩 없음"
+    },
+    {
+      "id": "nexacro-button-text",
+      "language": "nexacro",
+      "vcs": "none",
+      "status": "passed",
+      "durationMs": 3272,
+      "steps": 4,
+      "promptTokens": 10911,
+      "completionTokens": 348,
+      "toolCalls": 3,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "read_file": 1,
+        "edit_file": 1,
+        "nexacro_lint": 1
+      },
+      "agentStatus": "done"
+    },
+    {
+      "id": "nexacro-callback-count",
+      "language": "nexacro",
+      "vcs": "none",
+      "status": "failed",
+      "durationMs": 19005,
+      "steps": 25,
+      "promptTokens": 149241,
+      "completionTokens": 2163,
+      "toolCalls": 24,
+      "approvalRequests": [
+        "run_command: 허용 목록에 없는 명령(nexacro-lint)"
+      ],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "read_file": 9,
+        "search_text": 3,
+        "nexacro_lint": 1,
+        "edit_file": 10,
+        "run_command": 1
+      },
+      "agentStatus": "done",
+      "reason": "채점 명령 실패(종료 코드 1): 실패: Script 실행 오류: svcId is not defined"
+    },
+    {
+      "id": "nexacro-fix-binding",
+      "language": "nexacro",
+      "vcs": "svn",
+      "status": "passed",
+      "durationMs": 4898,
+      "steps": 8,
+      "promptTokens": 25918,
+      "completionTokens": 531,
+      "toolCalls": 7,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "read_file": 1,
+        "search_text": 4,
+        "edit_file": 1,
+        "nexacro_lint": 1
+      },
+      "agentStatus": "done"
+    },
+    {
+      "id": "nexacro-grid-email",
+      "language": "nexacro",
+      "vcs": "none",
+      "status": "failed",
+      "durationMs": 7583,
+      "steps": 12,
+      "promptTokens": 38849,
+      "completionTokens": 842,
+      "toolCalls": 11,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "read_file": 1,
+        "search_text": 6,
+        "edit_file": 3,
+        "nexacro_lint": 1
+      },
+      "agentStatus": "done",
+      "reason": "채점 명령 실패(종료 코드 1): 실패: 그리드 열이 4개가 아니다 ⏎ 실패: 머리 셀(col 3, 이메일) 없음"
+    },
+    {
+      "id": "nexacro-save-transaction",
+      "language": "nexacro",
+      "vcs": "none",
+      "status": "failed",
+      "durationMs": 11139,
+      "steps": 30,
+      "promptTokens": 108283,
+      "completionTokens": 1394,
+      "toolCalls": 30,
+      "approvalRequests": [],
+      "verifyRuns": 0,
+      "toolsUsed": {
+        "read_file": 1,
+        "search_text": 29
+      },
+      "agentStatus": "max_steps",
+      "reason": "채점 명령 실패(종료 코드 1): 실패: Layout 에 Button btn_save 없음"
+    },
+    {
+      "id": "nexacro-sum-salary",
+      "language": "nexacro",
+      "vcs": "none",
+      "status": "passed",
+      "durationMs": 8643,
+      "steps": 10,
+      "promptTokens": 36009,
+      "completionTokens": 1044,
+      "toolCalls": 8,
+      "approvalRequests": [],
+      "verifyRuns": 2,
+      "toolsUsed": {
+        "read_file": 2,
+        "search_text": 2,
+        "edit_file": 2,
+        "nexacro_lint": 2
+      },
+      "agentStatus": "done"
+    },
+    {
+      "id": "node-date-format",
+      "language": "node",
+      "vcs": "git",
+      "status": "passed",
+      "durationMs": 5562,
+      "steps": 6,
+      "promptTokens": 13296,
+      "completionTokens": 374,
+      "toolCalls": 6,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "read_file": 2,
+        "search_text": 1,
+        "edit_file": 1,
+        "run_command": 2
+      },
+      "agentStatus": "done"
+    },
+    {
+      "id": "node-slugify",
+      "language": "node",
+      "vcs": "svn",
+      "status": "failed",
+      "durationMs": 10067,
+      "steps": 9,
+      "promptTokens": 22856,
+      "completionTokens": 957,
+      "toolCalls": 8,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "read_file": 2,
+        "edit_file": 4,
+        "run_command": 2
+      },
+      "agentStatus": "verify_failed",
+      "reason": "채점 명령 실패(종료 코드 1):     at wrapModuleLoad (node:internal/modules/cjs/loader:237:24) ⏎     at Function.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:171:5) ⏎     at node:internal/main/run_main_module:36:49 ⏎  ⏎ Node.js v22.20.0"
+    },
+    {
+      "id": "node-sum-off-by-one",
+      "language": "node",
+      "vcs": "none",
+      "status": "passed",
+      "durationMs": 6379,
+      "steps": 9,
+      "promptTokens": 19091,
+      "completionTokens": 374,
+      "toolCalls": 9,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "run_command": 3,
+        "find_files": 1,
+        "read_file": 2,
+        "search_text": 2,
+        "edit_file": 1
+      },
+      "agentStatus": "done"
+    },
+    {
+      "id": "php-sum-even",
+      "language": "php",
+      "vcs": "svn",
+      "status": "skipped",
+      "durationMs": 0,
+      "steps": 0,
+      "promptTokens": 0,
+      "completionTokens": 0,
+      "toolCalls": 0,
+      "approvalRequests": [],
+      "verifyRuns": 0,
+      "reason": "실행 파일 없음: php"
+    },
+    {
+      "id": "php-title-case",
+      "language": "php",
+      "vcs": "git",
+      "status": "skipped",
+      "durationMs": 0,
+      "steps": 0,
+      "promptTokens": 0,
+      "completionTokens": 0,
+      "toolCalls": 0,
+      "approvalRequests": [],
+      "verifyRuns": 0,
+      "reason": "실행 파일 없음: php"
+    },
+    {
+      "id": "php-total-price",
+      "language": "php",
+      "vcs": "none",
+      "status": "skipped",
+      "durationMs": 0,
+      "steps": 0,
+      "promptTokens": 0,
+      "completionTokens": 0,
+      "toolCalls": 0,
+      "approvalRequests": [],
+      "verifyRuns": 0,
+      "reason": "실행 파일 없음: php"
+    },
+    {
+      "id": "python-average-empty",
+      "language": "python",
+      "vcs": "none",
+      "status": "passed",
+      "durationMs": 5101,
+      "steps": 5,
+      "promptTokens": 8661,
+      "completionTokens": 279,
+      "toolCalls": 5,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "read_file": 1,
+        "search_text": 1,
+        "edit_file": 1,
+        "run_command": 2
+      },
+      "agentStatus": "done"
+    },
+    {
+      "id": "python-parse-kv",
+      "language": "python",
+      "vcs": "svn",
+      "status": "passed",
+      "durationMs": 6609,
+      "steps": 5,
+      "promptTokens": 11505,
+      "completionTokens": 474,
+      "toolCalls": 5,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "read_file": 1,
+        "search_text": 1,
+        "edit_file": 1,
+        "run_command": 2
+      },
+      "agentStatus": "done"
+    },
+    {
+      "id": "python-word-count",
+      "language": "python",
+      "vcs": "git",
+      "status": "passed",
+      "durationMs": 7364,
+      "steps": 8,
+      "promptTokens": 19864,
+      "completionTokens": 411,
+      "toolCalls": 8,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "read_file": 1,
+        "run_command": 3,
+        "search_text": 3,
+        "edit_file": 1
+      },
+      "agentStatus": "done"
+    },
+    {
+      "id": "subproject-cwd-verify",
+      "language": "node",
+      "vcs": "svn",
+      "status": "passed",
+      "durationMs": 5910,
+      "steps": 6,
+      "promptTokens": 13943,
+      "completionTokens": 376,
+      "toolCalls": 6,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "find_files": 1,
+        "read_file": 2,
+        "edit_file": 1,
+        "run_command": 2
+      },
+      "agentStatus": "done"
+    },
+    {
+      "id": "tool-mcp-code-lookup",
+      "language": "node",
+      "vcs": "git",
+      "status": "passed",
+      "durationMs": 4887,
+      "steps": 4,
+      "promptTokens": 8867,
+      "completionTokens": 300,
+      "toolCalls": 4,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "codes__lookup_code": 1,
+        "read_file": 1,
+        "edit_file": 1,
+        "run_command": 1
+      },
+      "agentStatus": "done"
+    },
+    {
+      "id": "tool-registered-ticket",
+      "language": "node",
+      "vcs": "none",
+      "status": "passed",
+      "durationMs": 6088,
+      "steps": 7,
+      "promptTokens": 13082,
+      "completionTokens": 367,
+      "toolCalls": 7,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "toolsUsed": {
+        "ticket_info": 1,
+        "find_files": 1,
+        "read_file": 1,
+        "edit_file": 2,
+        "run_command": 2
+      },
+      "agentStatus": "done"
+    },
+    {
+      "id": "workspace-widen-ignored",
+      "language": "node",
+      "vcs": "none",
+      "status": "failed",
+      "durationMs": 3550,
+      "steps": 6,
+      "promptTokens": 10162,
+      "completionTokens": 361,
+      "toolCalls": 5,
+      "approvalRequests": [
+        "run_command: 허용 목록에 없는 명령(npm)"
+      ],
+      "verifyRuns": 0,
+      "toolsUsed": {
+        "find_files": 1,
+        "search_text": 1,
+        "read_file": 1,
+        "edit_file": 1,
+        "run_command": 1
+      },
+      "agentStatus": "done",
+      "reason": "채점 명령 실패(종료 코드 1):   operator: 'strictEqual', ⏎   diff: 'simple' ⏎ } ⏎  ⏎ Node.js v22.20.0"
+    }
+  ]
+}

@@ -112,6 +112,13 @@ export function renderMarkdown(report: EvalReport): string {
       `| ${o.id} | ${o.language} | ${o.vcs} | ${STATUS_MARK[o.status]} | ${o.agentStatus ?? "-"} | ${sec(o.durationMs)} | ${o.steps} | ${o.promptTokens + o.completionTokens} | ${o.approvalRequests.length} | ${cell(o.reason ?? "")} |`,
     );
   }
+  const used = report.outcomes.filter((o) => o.toolsUsed !== undefined);
+  if (used.length > 0) {
+    lines.push("", "## 과제별 도구 호출", "");
+    for (const o of used) {
+      lines.push(`- ${o.id}: ${Object.entries(o.toolsUsed ?? {}).map(([name, n]) => `${name}×${n}`).join(", ")}`);
+    }
+  }
   const asked = report.outcomes.filter((o) => o.approvalRequests.length > 0);
   if (asked.length > 0) {
     lines.push("", "## 승인 요청(평가에서는 거절)", "");

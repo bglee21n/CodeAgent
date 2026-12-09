@@ -132,7 +132,8 @@ describe("넥사크로 린트 규칙", () => {
   it("컴포넌트·속성 이름: 목록이 없으면 알림만, 있으면 경고", () => {
     expect(lintXfdl(form()).notes.join()).toContain("목록이 없어");
     const catalog = new Map([["Button", new Set(["id", "text"])]]);
-    const r = lintXfdl(form({ layout: '<Button id="b" txet="x"/>\n<MyComp id="m"/>', script: "" }), { catalog });
+    // left·top·taborder 같은 공통 배치 속성은 목록에 없어도 받는다(M31 모의 설치)
+    const r = lintXfdl(form({ layout: '<Button id="b" txet="x" left="1" top="2" width="3" height="4" taborder="0"/>\n<MyComp id="m"/>', script: "" }), { catalog });
     expect(r.diagnostics.map((d) => `${d.rule}:${d.severity}:${d.message}`)).toEqual([
       "component-name:warning:<Button> 의 속성 txet 이 목록에 없다",
       "component-name:warning:컴포넌트 <MyComp> 이 목록에 없다(사용자 정의 컴포넌트일 수 있다)",

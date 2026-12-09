@@ -159,8 +159,9 @@ describe.runIf(windows)("runTask(가짜 모델, 운영과 같은 에이전트)",
       answer("더했다"),
     ]);
     const outcome = await run(task("tool-mcp-code-lookup"), provider);
-    expect(outcome, outcome.reason).toMatchObject({ status: "passed", approvalRequests: [] });
+    expect(outcome, outcome.reason).toMatchObject({ status: "passed", approvalRequests: [], toolsUsed: { codes__lookup_code: 1, edit_file: 1 } });
     expect(JSON.stringify(provider.requests.at(-2)?.messages)).toContain("ORDER_STATUS.SHIPPED = OS-7731");
+    expect(renderMarkdown({ format: 1, runId: "r", startedAt: "", finishedAt: "", model: "m", profile: "p", codeagentVersion: "v", outcomes: [outcome] })).toContain("- tool-mcp-code-lookup: codes__lookup_code×1, edit_file×1");
     const other = new ScriptedProvider([answer("1. 본다"), answer("끝")]);
     await run(task("node-sum-off-by-one"), other);
     expect(other.requests.flatMap((r) => r.tools?.map((t) => t.name) ?? [])).not.toContain("codes__lookup_code");

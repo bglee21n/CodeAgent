@@ -31,6 +31,15 @@ export interface NexacroLintOptions {
 
 /** 컴포넌트가 아니라 컴포넌트 안의 구조인 요소(이 아래는 컴포넌트 범위로 보지 않는다) */
 const STRUCTURE = new Set(["Formats", "Format", "Columns", "Column", "Rows", "Row", "Band", "Cell", "Layouts", "Layout", "Contents", "Items", "Item"]);
+/**
+ * 모든 컴포넌트가 갖는 배치·공통 속성 — 문서가 컴포넌트마다 적지 않는 일이 많아(모의 설치에서 경고 15개 중 14개가
+ * 이것이었다) 목록 대조에서 늘 받는다(M31)
+ */
+const COMMON_ATTRS = new Set([
+  "id", "taborder", "tabstop", "left", "top", "right", "bottom", "width", "height",
+  "minwidth", "maxwidth", "minheight", "maxheight", "positionstep", "layoutorder",
+  "visible", "enable", "cssclass", "tooltiptext", "text", "font", "color", "background", "border",
+]);
 /** 함수 이름이 아니라 식일 수 있는 이벤트 값은 보지 않는다 */
 const FUNCTION_NAME = /^(?:this\.)?([A-Za-z_$][\w$]*)$/;
 
@@ -194,7 +203,7 @@ export function lintXfdl(source: string, options: NexacroLintOptions = {}): Nexa
         continue;
       }
       for (const [name, a] of c.attrs) {
-        if (!known.has(name)) add("component-name", "warning", a, `<${c.name}> 의 속성 ${name} 이 목록에 없다`);
+        if (!known.has(name) && !COMMON_ATTRS.has(name)) add("component-name", "warning", a, `<${c.name}> 의 속성 ${name} 이 목록에 없다`);
       }
     }
   }

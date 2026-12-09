@@ -46,6 +46,8 @@ export interface TaskOutcome {
   promptTokens: number;
   completionTokens: number;
   toolCalls: number;
+  /** 도구 이름별 호출 수(M31 — 색인·MCP 도구를 실제로 불렀는지) */
+  toolsUsed?: Record<string, number>;
   /** 승인 요청(자동 모드에서도 묻는 것: 보호 파일·네트워크·파괴적 명령). 평가에서는 모두 거절 */
   approvalRequests: string[];
   verifyRuns: number;
@@ -138,6 +140,7 @@ export async function runTask(task: LoadedTask, options: RunTaskOptions): Promis
         outcome.completionTokens += event.completionTokens ?? 0;
       } else if (event.type === "tool_call") {
         outcome.toolCalls++;
+        outcome.toolsUsed = { ...outcome.toolsUsed, [event.tool]: (outcome.toolsUsed?.[event.tool] ?? 0) + 1 };
       } else if (event.type === "verify") {
         outcome.verifyRuns++;
       }
