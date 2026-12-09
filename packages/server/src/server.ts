@@ -47,6 +47,9 @@ import {
   type ProviderDeps,
   type TaskEvent,
   type ToolContext,
+  listPatterns,
+  patternsDir,
+  preparePattern,
 } from "@codeagent/core";
 import {
   EditorLspDiagnosticsResultSchema,
@@ -565,6 +568,7 @@ export class CoreServer {
     const dir = this.templatesDir();
     return {
       dir,
+      patterns: listPatterns(patternsDir(this.dirs.configDir)).map((p) => ({ name: p.name, title: p.title, overridden: p.source === "user" })),
       templates: [ROOT_TEMPLATE, ...TEMPLATE_ORDER].map((name) => {
         const file = path.join(dir, `${name}.md`);
         return { name, file, overridden: existsSync(file) };
@@ -574,6 +578,13 @@ export class CoreServer {
 
   private templatePrepare(raw: unknown): TemplatePrepareResult {
     const params = parse(TemplatePrepareParamsSchema, raw);
+    if (params.kind === "nexacro-pattern") {
+      try {
+        return preparePattern(params.name, patternsDir(this.dirs.configDir));
+      } catch (error) {
+        throw new ResponseError(ErrorCodes.invalidParams, error instanceof Error ? error.message : String(error));
+      }
+    }
     if (![ROOT_TEMPLATE, ...TEMPLATE_ORDER].includes(params.name as (typeof TEMPLATE_ORDER)[number])) {
       throw new ResponseError(ErrorCodes.invalidParams, `없는 템플릿: ${params.name}`);
     }

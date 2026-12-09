@@ -385,11 +385,21 @@ export interface TemplateInfo {
   /** 사용자 템플릿이 있다(없으면 내장 템플릿을 쓴다) */
   overridden: boolean;
 }
+export interface PatternInfoRow {
+  name: string;
+  title: string;
+  /** 사용자 패턴 파일이 있다(없으면 내장) */
+  overridden: boolean;
+}
 export interface TemplateListResult {
   dir: string;
   templates: TemplateInfo[];
+  /** 넥사크로 패턴 템플릿(4단계 M29) — <설정 폴더>
+exacro-patterns */
+  patterns?: PatternInfoRow[];
 }
-export const TemplatePrepareParamsSchema = z.object({ name: z.string().min(1) });
+/** kind 를 빼면 AGENTS.md 템플릿, "nexacro-pattern" 이면 넥사크로 패턴(M29) */
+export const TemplatePrepareParamsSchema = z.object({ name: z.string().min(1), kind: z.enum(["agents-md", "nexacro-pattern"]).optional() });
 export type TemplatePrepareParams = z.input<typeof TemplatePrepareParamsSchema>;
 export interface TemplatePrepareResult {
   file: string;

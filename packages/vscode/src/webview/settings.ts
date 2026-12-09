@@ -156,6 +156,23 @@ function render(state: ToSettings): void {
   }
   templates.append(button("이 폴더에 AGENTS.md 만들기(파일마다 diff 승인)", () => send({ type: "initAgentsMd" }), "btn primary"));
   root.append(templates);
+
+  if (state.patterns.length > 0) {
+    const patterns = el("section", "group");
+    patterns.append(el("h2", undefined, "넥사크로 패턴 템플릿"));
+    patterns.append(el("div", "note", "넥사크로 작업에서 nexacro_pattern 도구가 꺼내는 코드 예시입니다. 편집하면 사용자 설정 폴더에 파일을 만들어 엽니다(같은 이름이면 내장을 대신합니다)."));
+    for (const p of state.patterns) {
+      const row = el("div", "field inline");
+      row.append(
+        el("span", "key", p.name),
+        el("span", "note", p.title),
+        el("span", "badge", p.overridden ? "사용자 패턴" : "내장"),
+        button("편집", () => send({ type: "editTemplate", name: p.name, kind: "nexacro-pattern" }), "btn secondary"),
+      );
+      patterns.append(row);
+    }
+    root.append(patterns);
+  }
 }
 
 window.addEventListener("message", (event: MessageEvent<unknown>) => {

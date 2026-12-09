@@ -25,7 +25,9 @@ import { FILE_TOOLS } from "../tools/file-tools.js";
 import { McpHub } from "../mcp/hub.js";
 import { registeredSecretNames, registeredTools } from "../tools/registry.js";
 import { NEXACRO_LINT, isXfdl, runNexacroCheck } from "../nexacro/check.js";
-import { nexacroLintTool } from "../tools/nexacro-tools.js";
+import { loadNexacroCatalog, loadNexacroIndex } from "../nexacro/index-store.js";
+import { patternsDir } from "../nexacro/patterns.js";
+import { nexacroLintToolWith, nexacroPatternTool, searchNexacroDocsTool } from "../tools/nexacro-tools.js";
 import { afterEditNote, diagnosticsBefore, lspTools, type EditorLsp, type LspDiagnostic } from "../tools/lsp-tools.js";
 import { runCommandTool } from "../tools/shell-tool.js";
 import { fail, type AgentTool, type ToolContext, type ToolResult } from "../tools/types.js";
@@ -279,6 +281,11 @@ export class Agent {
     const mcp = hub === undefined ? { tools: [], secrets: [], notices: [] } : await hub.tools(settings);
     log.addSecrets(mcp.secrets);
     const changed = new Set<string>();
+    // 넥사크로(M28·M29): 서브 프로젝트가 있을 때만 도구를 싣는다. 색인·목록은 사용자 데이터 폴더(codeagent nexacro index)
+    const nexacro = subprojects.some((sp) => sp.languages.includes("nexacro"));
+    const dirs = o.dirs ?? agentDirs();
+    const nexacroIndex = nexacro ? loadNexacroIndex(dirs.dataDir) : undefined;
+    const nexacroCatalog = nexacro ? loadNexacroCatalog(dirs.dataDir) : undefined;
     const tools: AgentTool[] = [
       ...FILE_TOOLS,
       runCommandTool,
@@ -287,7 +294,8 @@ export class Agent {
       ...mcp.tools,
       ...(o.lsp === undefined ? [] : lspTools(o.lsp, () => [...changed].sort())),
       // 넥사크로 서브 프로젝트가 있을 때만(다른 언어 작업에 도구 정의를 늘리지 않는다, 4단계 M28)
-      ...(subprojects.some((sp) => sp.languages.includes("nexacro")) ? [nexacroLintTool] : []),
+      ...(nexacro ? [nexacroLintToolWith(nexacroCatalog), nexacroPatternTool(patternsDir(dirs.configDir))] : []),
+      ...(nexacroIndex === undefined ? [] : [searchNexacroDocsTool(nexacroIndex)]),
     ] as AgentTool[];
     const toolMap = new Map(tools.map((t) => [t.name, t]));
     const toolTokens = estimateTokens([{ role: "system", content: JSON.stringify(tools.map(toToolDefinition)) }]);
@@ -566,6 +574,7 @@ export class Agent {
             vcs: vcs?.kind ?? "없음",
             subprojects,
             readOnly: this.gate.readOnly,
+            ...(nexacro ? { nexacro: { docs: nexacroIndex !== undefined } } : {}),
             ...(rootRules === undefined ? {} : { agentsMd: rootRules.text }),
           }),
         },
@@ -681,7 +690,7 @@ export class Agent {
             const start = startCheckpoint;
             const store = checkpoints;
             const baseline = store !== undefined && start !== undefined ? (rel: string) => store.file(start, rel) : null;
-            const check = await runNexacroCheck(fs, files, baseline);
+            const check = await runNexacroCheck(fs, files, baseline, nexacroCatalog === undefined ? {} : { catalog: nexacroCatalog });
             emit({ type: "verify", command: NEXACRO_LINT, cwd: sp.path, ok: check.ok, output: check.output, attempt: verifyAttempts });
             if (!check.ok) {
               failures.push(`[${NEXACRO_LINT}]  (폴더 ${displayPath(sp.path)})\n${check.output}`);

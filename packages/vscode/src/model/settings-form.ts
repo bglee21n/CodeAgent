@@ -121,6 +121,8 @@ export interface ToSettings {
   fields: SettingField[];
   logins: LoginInfo[];
   templates: TemplateRow[];
+  /** 넥사크로 패턴 템플릿(M29) */
+  patterns: (TemplateRow & { title: string })[];
   /** 마지막 저장 결과(키 → 문제) */
   issues: Record<string, string[]>;
   error?: string;
@@ -135,7 +137,7 @@ export type FromSettings =
   | { type: "openFile" }
   | { type: "login"; model: string }
   | { type: "logout"; secret: string }
-  | { type: "editTemplate"; name: string }
+  | { type: "editTemplate"; name: string; kind?: "nexacro-pattern" }
   | { type: "initAgentsMd" };
 
 export function isFromSettings(value: unknown): value is FromSettings {

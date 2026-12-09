@@ -28,6 +28,8 @@ export interface ProjectContextInput {
   agentsMd?: string;
   /** 신뢰하지 않은 폴더(읽기 전용) */
   readOnly?: boolean;
+  /** 넥사크로 서브 프로젝트가 있다(M29). docs: 문서 색인이 있다 */
+  nexacro?: { docs: boolean };
 }
 
 export function projectContext(input: ProjectContextInput): string {
@@ -44,6 +46,13 @@ export function projectContext(input: ProjectContextInput): string {
   if (input.subprojects.some((sp) => sp.path !== "" && sp.agentsMd)) {
     lines.push(
       "- 서브 프로젝트의 AGENTS.md 는 그 서브 프로젝트를 처음 다룰 때 대화에 실린다. 규칙이 충돌하면 더 가까운 폴더의 규칙을 따른다.",
+    );
+  }
+  if (input.nexacro !== undefined) {
+    lines.push(
+      input.nexacro.docs
+        ? "- 넥사크로17: 모델 지식이 부족하다. API·속성·화면 구성은 짐작하지 말고 search_nexacro_docs 로 문서·예제를 찾고, 자주 쓰는 코드는 nexacro_pattern 을 본다. 고친 xfdl 은 nexacro_lint 로 확인한다."
+        : "- 넥사크로17: 모델 지식이 부족하다. 같은 프로젝트의 다른 화면을 먼저 읽어 쓰는 방식을 따르고, 자주 쓰는 코드는 nexacro_pattern 을 본다. 고친 xfdl 은 nexacro_lint 로 확인한다.",
     );
   }
   if (input.agentsMd !== undefined) lines.push("", "# 프로젝트 규칙(AGENTS.md)", input.agentsMd);

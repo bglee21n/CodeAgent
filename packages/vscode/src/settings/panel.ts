@@ -118,6 +118,7 @@ export class SettingsPanel implements vscode.Disposable {
       fields: d?.fields ?? [],
       logins: await this.logins(),
       templates: (this.templates?.templates ?? []).map((t) => ({ name: t.name, overridden: t.overridden })),
+      patterns: (this.templates?.patterns ?? []).map((p) => ({ name: p.name, title: p.title, overridden: p.overridden })),
       issues: this.issues,
       ...(this.error === undefined ? {} : { error: this.error }),
     };
@@ -201,7 +202,7 @@ export class SettingsPanel implements vscode.Disposable {
         await this.post();
         return;
       case "editTemplate":
-        await this.editTemplate(m.name);
+        await this.editTemplate(m.name, m.kind);
         return;
       case "initAgentsMd":
         await this.initAgentsMd();
@@ -209,12 +210,14 @@ export class SettingsPanel implements vscode.Disposable {
     }
   }
 
-  async editTemplate(name: string): Promise<void> {
+  async editTemplate(name: string, kind?: "nexacro-pattern"): Promise<void> {
     try {
       const core = await this.core();
-      const prepared = await core.request<TemplatePrepareResult>(Methods.templatePrepare, { name });
+      const prepared = await core.request<TemplatePrepareResult>(Methods.templatePrepare, kind === undefined ? { name } : { name, kind });
       await vscode.window.showTextDocument(vscode.Uri.file(prepared.file));
-      if (prepared.created) void vscode.window.showInformationMessage(`CodeAgent: 내장 템플릿으로 사용자 템플릿(${name})을 만들었습니다. 저장하면 다음 AGENTS.md 만들기부터 씁니다.`);
+      if (kind === "nexacro-pattern") {
+        if (prepared.created) void vscode.window.showInformationMessage(`CodeAgent: 넥사크로 패턴(${name}) 사용자 파일을 만들었습니다. 저장하면 다음 작업부터 nexacro_pattern 이 이 내용을 꺼냅니다.`);
+      } else if (prepared.created) void vscode.window.showInformationMessage(`CodeAgent: 내장 템플릿으로 사용자 템플릿(${name})을 만들었습니다. 저장하면 다음 AGENTS.md 만들기부터 씁니다.`);
       await this.refresh();
     } catch (error) {
       void vscode.window.showErrorMessage(`CodeAgent: 템플릿을 열지 못했습니다 — ${message(error)}`);

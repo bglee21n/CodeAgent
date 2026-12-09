@@ -1,0 +1,25 @@
+// 공통 함수(합성 예제)
+
+// 값이 비었는지(null·undefined·빈 글)
+this.gfn_isNull = function(val)
+{
+	return val == null || val === undefined || String(val) == "";
+};
+
+// yyyyMMdd 오늘 날짜
+this.gfn_today = function()
+{
+	var d = new Date();
+	var mm = String(d.getMonth() + 1).padStart(2, "0");
+	var dd = String(d.getDate()).padStart(2, "0");
+	return d.getFullYear() + mm + dd;
+};
+
+// 그리드를 엑셀로 내보내기
+this.gfn_exportExcel = function(grid, fileName)
+{
+	var exp = new nexacro.ExcelExportObject("exp", this);
+	exp.set_exportfilename(fileName);
+	exp.addExportItem(nexacro.ExportItemTypes.GRID, grid, "Sheet1!A1");
+	exp.exportData();
+};

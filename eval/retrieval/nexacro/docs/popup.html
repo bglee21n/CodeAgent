@@ -1,0 +1,10 @@
+<html><head><title>팝업 화면 열기</title><style>body{}</style></head><body>
+<h1>팝업 화면 열기</h1>
+<p>새 창으로 화면을 연다. <code>nexacro.open(id, url, parent, args, options, left, top)</code> 처럼 부른다.</p>
+<h2>showModal</h2>
+<p>ChildFrame 을 만들어 <b>모달</b>로 띄운다. <code>var cf = new ChildFrame(); cf.init("pop", 0, 0, 400, 300, null, null, "Base::Popup.xfdl"); cf.showModal(this.getOwnerFrame(), {arg1: v}, this, "fn_popCallback");</code></p>
+<p>팝업에서 <code>this.close(값)</code> 으로 닫으면 콜백이 (id, 값) 을 받는다.</p>
+<h2>팝업 인자 받기</h2>
+<p>팝업 화면에서는 <code>this.parent.arg1</code> 처럼 넘긴 인자를 읽는다.</p>
+<table><tr><th>인자</th><th>뜻</th></tr><tr><td>id</td><td>프레임 id</td></tr><tr><td>url</td><td>화면 경로 &amp; 서비스 접두어</td></tr></table>
+</body></html>

@@ -598,6 +598,15 @@ describe("설정 화면·로그인·템플릿(M22)", () => {
     const again: TemplatePrepareResult = await client.conn.sendRequest(Methods.templatePrepare, { name: "python" });
     expect(again.created).toBe(false);
     expect((await errorOf(client.conn.sendRequest(Methods.templatePrepare, { name: "../x" }))).code).toBe(ErrorCodes.invalidParams);
+    // 넥사크로 패턴(M29): 같은 목록 요청에 실리고, kind 로 사용자 파일을 준비한다
+    expect(list.patterns?.find((p) => p.name === "transaction")).toMatchObject({ overridden: false });
+    const pattern: TemplatePrepareResult = await client.conn.sendRequest(Methods.templatePrepare, { name: "transaction", kind: "nexacro-pattern" });
+    expect(pattern.created).toBe(true);
+    expect(path.basename(path.dirname(pattern.file)) + "/" + path.basename(pattern.file)).toBe("nexacro-patterns/transaction.md");
+    expect(readFileSync(pattern.file, "utf8")).toContain("this.transaction(");
+    const list2: TemplateListResult = await client.conn.sendRequest(Methods.templateList, {});
+    expect(list2.patterns?.find((p) => p.name === "transaction")?.overridden).toBe(true);
+    expect((await errorOf(client.conn.sendRequest(Methods.templatePrepare, { name: "../x", kind: "nexacro-pattern" }))).code).toBe(ErrorCodes.invalidParams);
   });
 
   it("agentsMd/init: 파일마다 approval/request(제안 내용 포함)로 묻고 승인한 것만 쓴다", async () => {

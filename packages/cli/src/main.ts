@@ -35,6 +35,8 @@ const USAGE = [
   "  login|logout [--model <id> | --tool <이름> | --secret <이름>] 모델 게이트웨이·등록 도구·MCP 토큰 보관·삭제(DPAPI)",
   "  queue [--model <id>]       게이트웨이 대기 순번(처리 중·대기·내 요청)",
   "  nexacro lint <파일·폴더…>   넥사크로 화면(.xfdl) 결정론적 검사(XML·id·바인딩·이벤트 함수)",
+  "  nexacro index --docs <폴더> [--examples <폴더>]  넥사크로 문서·예제 검색 색인 만들기(사용자 데이터 폴더)",
+  "  nexacro search \"<질의>\"     색인에서 찾기(상위 5 조각)",
   "  mcp list|test <id>         MCP 서버를 띄워 도구·등급을 보여 준다(도구는 부르지 않는다)",
   "  model check [옵션]         모델 연결·도구 호출을 실제 서버로 확인한다",
   "                             --model <id> --mode native|json_text|both --reasoning <강도>",
