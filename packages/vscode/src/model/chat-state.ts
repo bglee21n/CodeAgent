@@ -5,6 +5,14 @@
 import type { ApplyRuleResult, ApprovalRequest, Grade, Mode, PolicyAction, RuleCandidate, TaskEvent, TaskFinishedParams, TaskStatus, TaskSummary } from "@codeagent/protocol";
 
 /** 도구 출력·모델 출력을 화면에 남기는 최대 글자 수(넘으면 앞을 자른다) */
+/** 작업 호출량·비용 한 줄(코어 cost.describeTotals 와 같은 모양 — 확장은 코어를 import 하지 않는다) */
+export function describeUsage(t: { calls: number; promptTokens: number; completionTokens: number; cachedPromptTokens: number; costs: Record<string, number> }): string {
+  const cached = t.cachedPromptTokens > 0 ? `(캐시 ${t.cachedPromptTokens})` : "";
+  const money = (a: number): string => (a === 0 || Math.abs(a) >= 1 ? a.toFixed(2) : Math.abs(a) >= 0.0001 ? a.toFixed(4) : a.toPrecision(2));
+  const costs = Object.entries(t.costs).map(([c, a]) => `${money(a)} ${c}`);
+  return `모델 호출 ${t.calls}회 · 입력 ${t.promptTokens}${cached} · 출력 ${t.completionTokens} 토큰${costs.length === 0 ? "" : ` · ${costs.join(" + ")}`}`;
+}
+
 export const MAX_TEXT = 20_000;
 
 export type Entry =
@@ -62,6 +70,8 @@ export type Entry =
       steps: number;
       changedFiles: string[];
       startCheckpoint?: string;
+      /** 호출량·비용 한 줄(5단계 M35) */
+      usage?: string;
     };
 
 export type RuleState = "pending" | "working" | ApplyRuleResult["status"] | "dismissed";
@@ -377,6 +387,7 @@ export class ChatState {
           steps: event.steps,
           changedFiles: event.changedFiles,
           ...(event.startCheckpoint === undefined ? {} : { startCheckpoint: event.startCheckpoint }),
+          ...(event.usage === undefined || event.usage.calls === 0 ? {} : { usage: describeUsage(event.usage) }),
         });
         return;
     }

@@ -6,7 +6,7 @@
  */
 import { loadSettings, SettingsError } from "./load.js";
 import { writeUserSetting } from "./editor.js";
-import { MODEL_APIS, type ModelApi, type ModelConnection } from "./schema.js";
+import { MODEL_APIS, type ModelApi, type ModelConnection, type ModelCost } from "./schema.js";
 
 /** API 형식별 기본 프로필(defaults.ts) */
 export const DEFAULT_PROFILE_FOR_API: Record<ModelApi, string> = { openai: "commercial", anthropic: "commercial-anthropic" };
@@ -25,6 +25,8 @@ export interface AddModelInput {
   apiKeyEnv?: string;
   /** 키가 필요 없는 서버(사내 Ollama 등) */
   noKey?: boolean;
+  /** 1M 토큰당 단가(5단계 M35) */
+  cost?: ModelCost;
 }
 
 export function isModelApi(value: string): value is ModelApi {
@@ -46,6 +48,7 @@ export function addModelConnection(userFile: string, input: AddModelInput): Mode
     model: input.model,
     profile: input.profile ?? DEFAULT_PROFILE_FOR_API[input.api],
     external: input.external ?? true,
+    ...(input.cost === undefined ? {} : { cost: input.cost }),
     ...(input.apiKeyEnv !== undefined ? { apiKeyEnv: input.apiKeyEnv } : input.noKey === true ? {} : { secret: input.id }),
   };
   writeUserSetting(userFile, "models", [...settings.models, connection]);
@@ -65,4 +68,26 @@ export function removeModelConnection(userFile: string, id: string): { removed: 
   if (defaultModel !== settings.defaultModel) writeUserSetting(userFile, "defaultModel", defaultModel);
   writeUserSetting(userFile, "models", rest);
   return { removed, defaultModel };
+}
+
+/** 등록된 연결의 단가를 바꾸거나(cost) 지운다(undefined) — 5단계 M35 */
+export function setModelCost(userFile: string, id: string, cost: ModelCost | undefined): ModelConnection {
+  const settings = loadSettings(userFile).settings;
+  const index = settings.models.findIndex((m) => m.id === id);
+  const found = settings.models[index];
+  if (found === undefined) throw new SettingsError("모델 단가", [`없는 모델 id: ${id}`]);
+  const next: ModelConnection = { ...found };
+  if (cost === undefined) delete next.cost;
+  else next.cost = cost;
+  writeUserSetting(userFile, "models", settings.models.map((m, i) => (i === index ? next : m)));
+  return next;
+}
+
+/** "3 15 USD" · "3 15 0.3 USD" → 단가. 형식이 틀리면 undefined */
+export function parseModelCost(words: readonly string[]): ModelCost | undefined {
+  const currency = words[words.length - 1];
+  const nums = words.slice(0, -1).map(Number);
+  if (currency === undefined || !/^[A-Z]{3}$/.test(currency) || (nums.length !== 2 && nums.length !== 3) || nums.some((n) => !Number.isFinite(n) || n < 0)) return undefined;
+  const [inputPer1M, outputPer1M, cachedInputPer1M] = nums as [number, number, number | undefined];
+  return { currency, inputPer1M, outputPer1M, ...(cachedInputPer1M === undefined ? {} : { cachedInputPer1M }) };
 }

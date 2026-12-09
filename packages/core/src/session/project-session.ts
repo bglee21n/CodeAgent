@@ -3,8 +3,9 @@
  * CLI(`codeagent run`)와 확장용 코어 서버가 같은 조립을 쓴다. 신뢰 여부·비밀값 읽기·승인자는 부르는 쪽이 넘긴다
  * (CLI 는 신뢰 목록·DPAPI·터미널, 서버는 Workspace Trust·SecretStorage·승인 화면).
  */
+import { UsageLedger, type ModelMeter } from "../usage/ledger.js";
 import type { EditorLsp } from "../tools/lsp-tools.js";
-import { Agent, type BeforeWrite, type ModelFailureHandler, type TaskResult } from "../agent/agent.js";
+import { Agent, type BeforeWrite, type ModelFailureHandler, type TaskResult, type UsageGuard } from "../agent/agent.js";
 import type { TaskEvent } from "../agent/events.js";
 import { newTaskId } from "../agent/log.js";
 import { ExternalConsentStore, commercialAccess, providerOrigin } from "../config/commercial.js";
@@ -121,6 +122,12 @@ function modelLabel(model: ResolvedModel): string {
   return `${model.connection.id} (${model.connection.model})`;
 }
 
+/** 모델 연결 → 계량 정보(M35) */
+export function meterOf(model: ResolvedModel): ModelMeter {
+  const c = model.connection;
+  return { id: c.id, external: c.external, ...(c.cost === undefined ? {} : { cost: c.cost }) };
+}
+
 export class ProjectSession {
   private current: EffectiveSettings;
   private readonly watcher: SettingsWatcher | undefined;
@@ -179,8 +186,25 @@ export class ProjectSession {
   }
 
   /** 외부 모델이면 지금 설정으로 다시 허용을 보고, 처음이면 확인을 받는다. 안 되면 SettingsError */
+  /** 호출량 장부(M35) — 사용자 데이터 폴더, CLI·확장·평가가 같은 파일 */
+  get ledger(): UsageLedger {
+    return new UsageLedger(this.dirs.dataDir);
+  }
+
+  /** 월 한도는 작업 중에도 지금 설정을 본다(설정을 내리면 다음 호출부터) */
+  private usageGuard(): UsageGuard {
+    const ledger = this.ledger;
+    return {
+      check: (meter) => ledger.check(meter, this.current.settings.commercial.monthlyLimit),
+      record: (entry) => ledger.record(entry),
+    };
+  }
+
   private async ensureExternal(model: ResolvedModel, signal?: AbortSignal): Promise<void> {
     if (!model.connection.external) return;
+    // 월 한도(M35): 닿았으면 묻기 전에 막는다
+    const blocked = this.ledger.check(meterOf(model), this.current.settings.commercial.monthlyLimit);
+    if (blocked !== undefined) throw new SettingsError("모델 선택", [blocked]);
     const access = commercialAccess(this.current.settings, { projectRoot: this.options.projectRoot, trusted: this.options.trusted });
     if (!access.allowed || !this.current.settings.models.some((m) => m.id === model.connection.id)) {
       throw new SettingsError("모델 선택", [`${model.connection.id}: 외부(상용) 모델 — ${access.allowed ? "설정에서 빠졌습니다" : access.message}`]);
@@ -292,6 +316,7 @@ export class ProjectSession {
           provider,
           profile: model.profile,
           modelLabel: modelLabel(model),
+          meter: meterOf(model),
           ...(next.reasoning === undefined ? {} : { reasoning: next.reasoning }),
         });
       } else if (change.reasoning !== undefined) {
@@ -324,6 +349,8 @@ export class ProjectSession {
       provider,
       profile: model.profile,
       modelLabel: modelLabel(model),
+      meter: meterOf(model),
+      usage: this.usageGuard(),
       mode,
       approver: this.options.approver,
       readOnly: !this.options.trusted,

@@ -1,3 +1,4 @@
+import type { UsageTotals } from "../model/cost.js";
 import type { ReasoningLevel } from "../config/schema.js";
 import type { Grade } from "../policy/grades.js";
 import type { PolicyEvent } from "../policy/gate.js";
@@ -49,7 +50,21 @@ export type TaskEvent =
   /** 모델 서버 장애로 일시 정지했다(PRD 7.7). 대화·체크포인트는 그대로 — 사용자가 다시 시도하거나 중지한다 */
   | { type: "model_paused"; code: string; message: string; pause: number }
   | { type: "model_resumed"; pause: number }
-  | { type: "model_done"; step: number; promptTokens?: number; completionTokens?: number; durationMs: number }
+  | {
+      type: "model_done";
+      step: number;
+      promptTokens?: number;
+      completionTokens?: number;
+      durationMs: number;
+      /** 입력 중 프롬프트 캐시에서 읽은 토큰(5단계 M35) */
+      cachedPromptTokens?: number;
+      /** 모델 연결 id·외부 여부(월 합계·한도) */
+      model?: string;
+      external?: boolean;
+      /** 이 호출의 비용(연결에 단가가 있을 때) */
+      cost?: number;
+      currency?: string;
+    }
   | { type: "assistant"; text: string }
   | { type: "tool_call"; step: number; callId: string; tool: string; input: unknown; grade: Grade; action: PolicyAction; reason?: string }
   | { type: "tool_output"; callId: string; text: string }
@@ -92,4 +107,6 @@ export type TaskEvent =
       /** 마지막 체크포인트 */
       lastCheckpoint?: string;
       changedFiles: string[];
+      /** 이 작업의 호출량·비용(5단계 M35) */
+      usage?: UsageTotals;
     };

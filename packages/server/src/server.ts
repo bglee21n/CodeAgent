@@ -644,6 +644,7 @@ export class CoreServer {
       ...(p.label === undefined ? {} : { label: p.label }),
       ...(p.external === undefined ? {} : { external: p.external }),
       ...(p.noKey === true ? { noKey: true } : {}),
+      ...(p.cost === undefined ? {} : { cost: { currency: p.cost.currency, inputPer1M: p.cost.inputPer1M, outputPer1M: p.cost.outputPer1M, ...(p.cost.cachedInputPer1M === undefined ? {} : { cachedInputPer1M: p.cost.cachedInputPer1M }) } }),
     });
     this.session?.reload();
     return { id: connection.id, profile: connection.profile, external: connection.external, ...(connection.secret === undefined ? {} : { secret: connection.secret }) };

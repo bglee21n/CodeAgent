@@ -1,5 +1,8 @@
 import path from "node:path";
 import { containsRedactionMark } from "../model/redact.js";
+import { addCall, callCost, emptyTotals, type UsageTotals } from "../model/cost.js";
+import type { ModelMeter, UsageEntry } from "../usage/ledger.js";
+import type { Usage } from "../model/types.js";
 import { findBundledGit } from "../checkpoint/git.js";
 import { CheckpointStore, needsCheckpoint } from "../checkpoint/store.js";
 import { AGENTS_MD_FILE_CHARS, AGENTS_MD_TOTAL_CHARS, type ModelProfile, type ReasoningLevel, type Settings } from "../config/schema.js";
@@ -56,6 +59,15 @@ export interface LiveModel {
   /** 화면·로그용 모델 이름 */
   modelLabel: string;
   reasoning?: ReasoningLevel;
+  /** 호출량·비용 계량(5단계 M35): 연결 id·외부 여부·단가 */
+  meter?: ModelMeter;
+}
+
+/** 호출량 기록·월 한도(5단계 M35). 없으면 작업 합계만 낸다 */
+export interface UsageGuard {
+  /** 이 모델로 한 번 더 불러도 되는지. 막으면 문장 */
+  check(meter: ModelMeter | undefined): string | undefined;
+  record(entry: UsageEntry): void;
 }
 
 /** 파일 도구가 쓰기 직전 화면에 묻는 결과(3단계 M23): 저장하지 않은 편집기 변경이 있으면 보류하고 묻는다 */
@@ -82,6 +94,8 @@ export interface AgentOptions {
   profile: ModelProfile;
   /** 화면·로그용 모델 이름 */
   modelLabel: string;
+  meter?: ModelMeter;
+  usage?: UsageGuard;
   mode: Mode;
   approver: Approver;
   /** 신뢰하지 않은 폴더: read 가 아닌 도구 호출을 모두 거부한다(PRD 7.6) */
@@ -128,6 +142,8 @@ export interface TaskResult {
   lastCheckpoint?: string;
   changedFiles: string[];
   logFile: string;
+  /** 이 작업의 호출량·비용(5단계 M35) */
+  usage?: UsageTotals;
 }
 
 const RESPONSE_RESERVE_TOKENS = 4096;
@@ -135,6 +151,8 @@ const VERIFY_LOG_CHARS = 4000;
 const TOOL_EVENT_CHARS = 2000;
 
 class Cancelled extends Error {}
+/** 월 한도(M35)에 닿아 멈춘다 */
+class UsageLimitReached extends Error {}
 
 export class Agent {
   readonly gate: PolicyGate;
@@ -154,6 +172,7 @@ export class Agent {
       provider: options.provider,
       profile: options.profile,
       modelLabel: options.modelLabel,
+      ...(options.meter === undefined ? {} : { meter: options.meter }),
       ...(options.reasoning === undefined ? {} : { reasoning: options.reasoning }),
     };
     this.gate = new PolicyGate({
@@ -192,7 +211,12 @@ export class Agent {
 
   /** 추론 강도를 바꾼다(다음 모델 호출부터). undefined 면 프로필 기본 */
   setReasoning(reasoning: ReasoningLevel | undefined): void {
-    const rest: LiveModel = { provider: this.live.provider, profile: this.live.profile, modelLabel: this.live.modelLabel };
+    const rest: LiveModel = {
+      provider: this.live.provider,
+      profile: this.live.profile,
+      modelLabel: this.live.modelLabel,
+      ...(this.live.meter === undefined ? {} : { meter: this.live.meter }),
+    };
     this.live = reasoning === undefined ? rest : { ...rest, reasoning };
     this.emitPolicy.target?.({ type: "model_changed", model: this.live.modelLabel, ...(reasoning === undefined ? {} : { reasoning }) });
   }
@@ -361,6 +385,8 @@ export class Agent {
       });
     };
 
+    /** 이 작업의 호출량·비용(M35) */
+    let totals: UsageTotals = emptyTotals();
     const finish = (status: TaskStatus, summary: string): TaskResult => {
       const result: TaskResult = {
         taskId,
@@ -369,6 +395,7 @@ export class Agent {
         steps,
         changedFiles: [...changed].sort(),
         logFile: log.file,
+        usage: totals,
         ...(startCheckpoint === undefined ? {} : { startCheckpoint }),
         ...(lastCheckpoint === undefined ? {} : { lastCheckpoint }),
       };
@@ -378,6 +405,7 @@ export class Agent {
         summary,
         steps,
         changedFiles: result.changedFiles,
+        usage: totals,
         ...(startCheckpoint === undefined ? {} : { startCheckpoint }),
         ...(lastCheckpoint === undefined ? {} : { lastCheckpoint }),
       });
@@ -389,7 +417,45 @@ export class Agent {
     };
 
     /** 모델 호출 하나: 서버 장애로 실패하면 일시 정지하고 사용자에게 다시 시도할지 묻는다(PRD 7.7) */
+    /** 모델 호출 직전: 월 한도(M35). 닿으면 작업을 멈춘다 */
+    const guardUsage = (): void => {
+      const blocked = o.usage?.check(this.live.meter);
+      if (blocked !== undefined) throw new UsageLimitReached(blocked);
+    };
+    /** 모델 호출 직후: 작업 합계·장부·model_done */
+    const meterCall = (step: number, started: number, usage: Usage | undefined): void => {
+      const meter = this.live.meter;
+      const cost = callCost(usage, meter?.cost);
+      const call = {
+        ...(usage === undefined ? {} : { promptTokens: usage.promptTokens, completionTokens: usage.completionTokens }),
+        ...(usage?.cachedPromptTokens === undefined ? {} : { cachedPromptTokens: usage.cachedPromptTokens }),
+        ...(cost === undefined || meter?.cost === undefined ? {} : { cost, currency: meter.cost.currency }),
+      };
+      totals = addCall(totals, call);
+      if (meter !== undefined && o.usage !== undefined) {
+        o.usage.record({
+          at: new Date().toISOString(),
+          project: project.id,
+          taskId,
+          model: meter.id,
+          external: meter.external,
+          promptTokens: usage?.promptTokens ?? 0,
+          completionTokens: usage?.completionTokens ?? 0,
+          ...call,
+        });
+      }
+      if (step < 0) return;
+      emit({
+        type: "model_done",
+        step,
+        durationMs: Date.now() - started,
+        ...call,
+        ...(meter === undefined ? {} : { model: meter.id, external: meter.external }),
+      });
+    };
+
     const resilient = async <T>(call: () => Promise<T>): Promise<T> => {
+      guardUsage();
       for (let pause = 1; ; pause++) {
         try {
           return await call();
@@ -537,6 +603,8 @@ export class Agent {
           },
         },
       ));
+      // 요약 호출도 장부·작업 합계에 넣는다(화면의 model_done 은 내지 않는다)
+      meterCall(-1, Date.now(), response.usage);
       return response.content;
     };
 
@@ -650,12 +718,7 @@ export class Agent {
         emit({ type: "model_start", step: 0, phase: "plan" });
         const started = Date.now();
         const planned = await resilient(() => this.live.provider.chat({ messages, ...reasoning() }, modelOptions()));
-        emit({
-          type: "model_done",
-          step: 0,
-          durationMs: Date.now() - started,
-          ...(planned.usage === undefined ? {} : { promptTokens: planned.usage.promptTokens, completionTokens: planned.usage.completionTokens }),
-        });
+        meterCall(0, started, planned.usage);
         const plan = planned.content.trim();
         emit({ type: "plan", text: plan });
         messages.push({ role: "assistant", content: plan }, { role: "user", content: ACT_INSTRUCTION });
@@ -692,14 +755,7 @@ export class Agent {
         emit({ type: "model_start", step: steps, phase: "act" });
         const started = Date.now();
         const turn = await resilient(() => callWithTools(this.live.provider, this.live.profile, { messages: current, tools, ...reasoning() }, modelOptions()));
-        emit({
-          type: "model_done",
-          step: steps,
-          durationMs: Date.now() - started,
-          ...(turn.response.usage === undefined
-            ? {}
-            : { promptTokens: turn.response.usage.promptTokens, completionTokens: turn.response.usage.completionTokens }),
-        });
+        meterCall(steps, started, turn.response.usage);
         checkCancel();
         current.push(turn.message);
 
@@ -785,6 +841,7 @@ export class Agent {
       if (error instanceof Cancelled || signal?.aborted === true || (error instanceof ModelError && error.code === "aborted")) {
         return finish("cancelled", "사용자가 중지했습니다.");
       }
+      if (error instanceof UsageLimitReached) return finish("failed", error.message);
       const message = error instanceof ModelError ? `모델 오류(${error.code}): ${error.message}` : (error as Error).message;
       return finish("failed", message);
     } finally {

@@ -42,6 +42,15 @@ export const ModelProfileSchema = z
   });
 export type ModelProfile = z.infer<typeof ModelProfileSchema>;
 
+/** 1M 토큰당 단가(5단계 M35). 설정 값 — 코드에 단가를 두지 않는다. 캐시 단가가 없으면 입력 단가 */
+export const ModelCostSchema = z.strictObject({
+  currency: z.string().regex(/^[A-Z]{3}$/, "통화 코드 세 글자(USD·KRW)"),
+  inputPer1M: z.number().min(0),
+  outputPer1M: z.number().min(0),
+  cachedInputPer1M: z.number().min(0).optional(),
+});
+export type ModelCost = z.infer<typeof ModelCostSchema>;
+
 /** 모델 연결의 API 형식(5단계 M34) */
 export const MODEL_APIS = ["openai", "anthropic"] as const;
 export type ModelApi = (typeof MODEL_APIS)[number];
@@ -60,6 +69,8 @@ export const ModelConnectionSchema = z.strictObject({
   profile: z.string().min(1),
   /** 외부(상용) 공급자인지. 5단계 상용 모델 정책의 기준이 된다. */
   external: z.boolean(),
+  /** 단가(5단계 M35). 없으면 토큰 수만 센다. 같은 프로필을 여러 공급자가 쓰므로 프로필이 아니라 연결에 둔다 */
+  cost: ModelCostSchema.optional(),
   /** 인증 키를 담은 환경변수 이름. 키 값 자체는 설정에 쓰지 않는다. */
   apiKeyEnv: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).optional(),
   /** codeagent login 으로 보관한 토큰의 이름(Windows DPAPI, 사용자 데이터 폴더). apiKeyEnv 와 함께 쓰지 않는다. */
@@ -173,6 +184,11 @@ export const CommercialSettingsSchema = z.strictObject({
   enabled: z.boolean().default(false),
   /** 허용한 프로젝트 폴더(그 아래 폴더도 허용). codeagent model allow 로 더한다 */
   projects: z.array(z.string().min(1)).default([]),
+  /**
+   * 월 한도(5단계 M35). 이번 달 외부 모델 비용(이 통화)이 넘으면 외부 모델로 작업을 시작하지 않고, 작업 중이면 멈춘다
+   * (경고가 아니라 막기). 단가가 없는 연결의 호출은 세지 못한다 — 외부 모델에는 단가를 적는다.
+   */
+  monthlyLimit: z.strictObject({ currency: z.string().regex(/^[A-Z]{3}$/), amount: z.number().positive() }).optional(),
 });
 export type CommercialSettings = z.infer<typeof CommercialSettingsSchema>;
 

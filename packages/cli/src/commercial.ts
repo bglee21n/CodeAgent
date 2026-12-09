@@ -8,7 +8,10 @@ import {
   SecretStore,
   secretsDir,
   addModelConnection,
+  formatCost,
   isModelApi,
+  parseModelCost,
+  setModelCost,
   removeModelConnection,
   SettingsError,
   agentDirs,
@@ -19,6 +22,7 @@ import {
   withoutAllowedProject,
   writeUserSetting,
   type ExternalConsentHandler,
+  type ModelCost,
 } from "@codeagent/core";
 import type { LineAsker } from "./approval.js";
 import { parseArgs } from "./args.js";
@@ -33,11 +37,19 @@ export const MODEL_POLICY_USAGE = [
   "  deny [<폴더>]          허용을 거두고 처음 보낼 때 받은 확인도 지운다",
   "  list                   켜짐·허용 프로젝트·외부 모델·확인 기록",
   "  add <id> --api openai|anthropic --base-url <주소> --model <이름>",
-  "      [--profile <프로필>] [--label <이름>] [--key-env <환경변수> | --no-key] [--internal]",
+  "      [--profile <프로필>] [--label <이름>] [--key-env <환경변수> | --no-key] [--internal] [--cost \"<입력> <출력> [<캐시>] <통화>\"]",
   "                         모델 연결 등록(사용자 설정). 기본은 외부(상용) 공급자, 키는 codeagent login --model <id>",
   "  remove <id>            모델 연결 삭제(DPAPI 에 보관한 그 연결의 키도 지운다)",
+  "  cost <id> <입력> <출력> [<캐시 입력>] <통화> | cost <id> off",
+  "                         1M 토큰당 단가(예: cost claude 3 15 0.3 USD). 호출량·비용 표시와 월 한도가 쓴다",
+  "  limit <금액> <통화> | limit off",
+  "                         이번 달 외부 모델 비용 한도 — 닿으면 외부 모델로 시작하지 않고 작업 중이면 멈춘다",
   "  check [옵션]           모델 연결·도구 호출 확인(codeagent model check --help)",
 ].join("\n");
+
+function describeCost(c: ModelCost): string {
+  return `1M 토큰당 입력 ${c.inputPer1M}${c.cachedInputPer1M === undefined ? "" : `(캐시 ${c.cachedInputPer1M})`} · 출력 ${c.outputPer1M} ${c.currency}`;
+}
 
 function fail(io: CliIo, error: unknown): number {
   io.err(error instanceof SettingsError ? error.message : error instanceof Error ? error.message : String(error));
@@ -87,6 +99,36 @@ export function modelPolicyCommand(args: readonly string[], io: CliIo): number {
       }
       case "add":
         return addModel(rest, file, io);
+      case "cost": {
+        const [id, ...words] = rest;
+        if (id === undefined || words.length === 0) break;
+        if (words.length === 1 && words[0] === "off") {
+          setModelCost(file, id, undefined);
+          io.out(`${id} 의 단가를 지웠습니다(토큰 수만 셉니다)`);
+          return 0;
+        }
+        const cost = parseModelCost(words);
+        if (cost === undefined) break;
+        setModelCost(file, id, cost);
+        io.out(`${id} 단가: ${describeCost(cost)}`);
+        return 0;
+      }
+      case "limit": {
+        if (rest.length === 1 && rest[0] === "off") {
+          writeUserSetting(file, "commercial.monthlyLimit", undefined);
+          io.out("월 한도를 지웠습니다");
+          return 0;
+        }
+        const amount = Number(rest[0]);
+        const currency = rest[1];
+        if (rest.length !== 2 || !Number.isFinite(amount) || amount <= 0 || currency === undefined) break;
+        writeUserSetting(file, "commercial.monthlyLimit", { currency, amount });
+        io.out(`월 한도: ${formatCost(amount, currency)} — 이번 달 외부 모델 비용이 닿으면 막습니다(codeagent usage 로 확인)`);
+        const settings = loadSettings(file).settings;
+        const uncounted = settings.models.filter((m) => m.external && m.cost?.currency !== currency).map((m) => m.id);
+        if (uncounted.length > 0) io.out(`  단가가 없거나 통화가 달라 셀 수 없는 외부 모델은 막힙니다: ${uncounted.join(", ")} (codeagent model cost <id> …)`);
+        return 0;
+      }
       case "remove": {
         if (rest.length !== 1 || rest[0] === undefined) break;
         const id = rest[0];
@@ -111,7 +153,9 @@ export function modelPolicyCommand(args: readonly string[], io: CliIo): number {
         const external = settings.models.filter((m) => m.external);
         io.out("외부 모델:");
         if (external.length === 0) io.out("  (없음 — 설정의 models 에 external: true 인 연결이 없습니다)");
-        for (const m of external) io.out(`  ${m.id} — ${m.model} @ ${m.baseUrl}`);
+        for (const m of external) io.out(`  ${m.id} — ${m.model} @ ${m.baseUrl}${m.cost === undefined ? " (단가 없음)" : ` · ${describeCost(m.cost)}`}`);
+        const limit = settings.commercial.monthlyLimit;
+        io.out(`월 한도: ${limit === undefined ? "없음" : formatCost(limit.amount, limit.currency)}`);
         const consents = new ExternalConsentStore(agentDirs().dataDir).list();
         io.out("처음 보낼 때 확인한 기록:");
         if (consents.length === 0) io.out("  (없음)");
@@ -129,7 +173,7 @@ export function modelPolicyCommand(args: readonly string[], io: CliIo): number {
 }
 
 function addModel(args: readonly string[], file: string, io: CliIo): number {
-  const parsed = parseArgs(args, ["api", "base-url", "model", "profile", "label", "key-env"], ["internal", "no-key"]);
+  const parsed = parseArgs(args, ["api", "base-url", "model", "profile", "label", "key-env", "cost"], ["internal", "no-key"]);
   if (!parsed.ok || parsed.positionals.length !== 1) {
     io.err(parsed.ok ? "모델 id 하나가 필요합니다" : parsed.error);
     io.err(MODEL_POLICY_USAGE);
@@ -145,6 +189,12 @@ function addModel(args: readonly string[], file: string, io: CliIo): number {
   const profile = parsed.values.get("profile");
   const label = parsed.values.get("label");
   const keyEnv = parsed.values.get("key-env");
+  const costText = parsed.values.get("cost");
+  const cost = costText === undefined ? undefined : parseModelCost(costText.trim().split(/\s+/));
+  if (costText !== undefined && cost === undefined) {
+    io.err("--cost 형식: \"<입력> <출력> [<캐시 입력>] <통화>\" (1M 토큰당, 예: \"3 15 0.3 USD\")");
+    return 2;
+  }
   const connection = addModelConnection(file, {
     id: parsed.positionals[0] as string,
     api,
@@ -155,6 +205,7 @@ function addModel(args: readonly string[], file: string, io: CliIo): number {
     ...(label === undefined ? {} : { label }),
     ...(keyEnv === undefined ? {} : { apiKeyEnv: keyEnv }),
     ...(parsed.flags.has("no-key") ? { noKey: true } : {}),
+    ...(cost === undefined ? {} : { cost }),
   });
   io.out(`모델 연결을 더했습니다: ${connection.id} — ${connection.model} @ ${connection.baseUrl} (${connection.api}, 프로필 ${connection.profile}${connection.external ? ", 외부" : ""})`);
   if (connection.secret !== undefined) io.out(`  키 넣기: codeagent login --model ${connection.id}`);

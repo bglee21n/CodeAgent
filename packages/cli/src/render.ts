@@ -1,4 +1,4 @@
-import { displayPath, verifyLabel, type TaskEvent } from "@codeagent/core";
+import { describeTotals, displayPath, formatCost, verifyLabel, type TaskEvent } from "@codeagent/core";
 import { printPolicyEvent } from "./approval.js";
 import type { CliIo } from "./io.js";
 
@@ -131,8 +131,10 @@ export class TaskRenderer {
         io.out(`  ${event.format ? "형식 오류로 다시 묻기" : "재시도"} ${event.attempt}회: ${event.reason}`);
         return;
       case "model_done": {
-        const tokens = event.promptTokens === undefined ? "" : `, 토큰 ${event.promptTokens}+${event.completionTokens ?? 0}`;
-        io.out(`  (${(event.durationMs / 1000).toFixed(1)}초${tokens})`);
+        const cached = event.cachedPromptTokens === undefined ? "" : `(캐시 ${event.cachedPromptTokens})`;
+        const tokens = event.promptTokens === undefined ? "" : `, 토큰 ${event.promptTokens}${cached}+${event.completionTokens ?? 0}`;
+        const cost = event.cost === undefined || event.currency === undefined ? "" : `, ${formatCost(event.cost, event.currency)}`;
+        io.out(`  (${(event.durationMs / 1000).toFixed(1)}초${tokens}${cost})`);
         return;
       }
       case "assistant":
@@ -180,6 +182,7 @@ export class TaskRenderer {
         io.out(`${STATUS_LABEL[event.status] ?? event.status} — ${event.steps}단계`);
         if (event.status !== "done") io.out(`  ${event.summary}`);
         if (event.changedFiles.length > 0) io.out(`  바뀐 파일: ${event.changedFiles.join(", ")}`);
+        if (event.usage !== undefined && event.usage.calls > 0) io.out(`  ${describeTotals(event.usage)}`);
         return;
     }
   }

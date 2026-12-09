@@ -345,3 +345,61 @@ describe.runIf(process.platform === "win32")("codeagent model add|remove — 공
     }
   }, 60000);
 });
+
+describe.runIf(process.platform === "win32")("codeagent usage·model cost|limit — 호출량·월 한도(M35)", () => {
+  it("단가가 있는 외부 모델의 비용이 장부에 쌓이고, 월 한도에 닿으면 다음 작업을 시작하지 않는다", async () => {
+    server = await startFakeServer((res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      for (const e of [
+        { type: "message_start", message: { usage: { input_tokens: 5, output_tokens: 1 } } },
+        { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+        { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "끝났습니다." } },
+        { type: "content_block_stop", index: 0 },
+        { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 3 } },
+        { type: "message_stop" },
+      ]) res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
+      res.end();
+    });
+    writeSettings("http://127.0.0.1:9/v1");
+    process.env["CODEAGENT_TEST_CLAUDE_KEY"] = "claude-key-abcdef";
+    try {
+      expect((await cli(["model", "add", "claude", "--api", "anthropic", "--base-url", server.url, "--model", "claude-x", "--key-env", "CODEAGENT_TEST_CLAUDE_KEY", "--cost", "bad"])).code).toBe(2);
+      expect((await cli(["model", "add", "claude", "--api", "anthropic", "--base-url", server.url, "--model", "claude-x", "--key-env", "CODEAGENT_TEST_CLAUDE_KEY", "--cost", "3 15 USD"])).code).toBe(0);
+      await cli(["trust", "add", project]);
+      await cli(["model", "enable"]);
+      await cli(["model", "allow", project]);
+      const limited = await cli(["model", "limit", "0.00001", "USD"]);
+      expect(limited.code).toBe(0);
+      expect(limited.out).toContain("월 한도: 0.000010 USD");
+      expect((await cli(["model", "list"])).out).toContain("claude — claude-x");
+
+      const go = async (): Promise<{ code: number; out: string }> => {
+        const out: string[] = [];
+        const answers = ["y"];
+        const code = await run(
+          ["run", "답하라", "--project", project, "--model", "claude", "--no-plan", "--mode", "auto"],
+          { out: (l) => out.push(l), err: (l) => out.push(l) },
+          { asker: { question: () => Promise.resolve(answers.shift() ?? "") }, interactive: true },
+        );
+        return { code, out: out.join("\n") };
+      };
+      const first = await go();
+      expect(first.code).toBe(0);
+      expect(first.out).toContain("모델 호출 1회 · 입력 5 · 출력 3 토큰 · 0.000060 USD");
+      const second = await go();
+      expect(second.code).not.toBe(0);
+      expect(second.out).toContain("월 한도에 닿았습니다");
+      expect(server.requests).toHaveLength(1);
+
+      const usage = await cli(["usage"]);
+      expect(usage.code).toBe(0);
+      expect(usage.out).toContain("외부(상용): 모델 호출 1회");
+      expect(usage.out).toContain("닿음");
+      expect((await cli(["usage", "--month", "12"])).code).toBe(2);
+      expect((await cli(["model", "limit", "off"])).code).toBe(0);
+      expect((await cli(["model", "cost", "claude", "off"])).out).toContain("단가를 지웠습니다");
+    } finally {
+      delete process.env["CODEAGENT_TEST_CLAUDE_KEY"];
+    }
+  }, 60000);
+});

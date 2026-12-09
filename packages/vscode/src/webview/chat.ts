@@ -183,6 +183,7 @@ function renderEntry(e: Entry, readOnly: boolean): HTMLElement {
       const box = el("div", `summary ${e.status}`);
       box.append(el("div", "title", `${STATUS[e.status] ?? e.status}${e.steps > 0 ? ` — ${e.steps}단계` : ""}`));
       if (e.summary !== "") box.append(el("div", "text", e.summary));
+      if (e.usage !== undefined) box.append(el("div", "label", e.usage));
       if (e.changedFiles.length > 0) {
         box.append(el("div", "label", `바뀐 파일 ${e.changedFiles.length}개`), fileLinks(e.changedFiles, e.startCheckpoint));
         const checkpoint = e.startCheckpoint;

@@ -19,6 +19,8 @@ export {
   type ModelApi,
   type LanguageProfile,
   type ModelConnection,
+  type ModelCost,
+  ModelCostSchema,
   type ModelProfile,
   type ReasoningLevel,
   type Settings,
@@ -104,6 +106,8 @@ export * from "./config/layers.js";
 export * from "./config/trust.js";
 export * from "./config/commercial.js";
 export * from "./config/models.js";
+export * from "./model/cost.js";
+export * from "./usage/ledger.js";
 export * from "./config/watch.js";
 export * from "./config/editor.js";
 export * from "./project/subprojects.js";

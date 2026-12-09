@@ -23,6 +23,16 @@ export function suggestModelId(model: string): string {
   return id === "" ? "model" : id;
 }
 
+/** "3 15 USD" · "3 15 0.3 USD" → 단가(코어 parseModelCost 와 같은 형식) */
+export function parseCost(text: string): { currency: string; inputPer1M: number; outputPer1M: number; cachedInputPer1M?: number } | undefined {
+  const words = text.trim().split(/\s+/);
+  const currency = words[words.length - 1];
+  const nums = words.slice(0, -1).map(Number);
+  if (currency === undefined || !/^[A-Z]{3}$/.test(currency) || (nums.length !== 2 && nums.length !== 3) || nums.some((n) => !Number.isFinite(n) || n < 0)) return undefined;
+  const [inputPer1M, outputPer1M, cachedInputPer1M] = nums as [number, number, number | undefined];
+  return { currency, inputPer1M, outputPer1M, ...(cachedInputPer1M === undefined ? {} : { cachedInputPer1M }) };
+}
+
 function validUrl(value: string): string | undefined {
   try {
     const url = new URL(value);
@@ -54,9 +64,25 @@ export async function addModel(core: CoreClient, secrets: Secrets): Promise<Conf
     { title: "모델 추가 (5/5) — 어디에 있는 모델인가" },
   );
   if (where === undefined) return undefined;
+  // 단가(선택, M35): 호출량·비용 표시와 월 한도가 쓴다. 비우면 토큰 수만 센다
+  const costText = await vscode.window.showInputBox({
+    title: "단가(선택) — 1M 토큰당",
+    prompt: "입력 출력 [캐시 입력] 통화 — 예: 3 15 0.3 USD. 비우면 토큰 수만 셉니다(월 한도가 있으면 외부 모델은 막힙니다)",
+    validateInput: (v) => (v.trim() === "" || parseCost(v) !== undefined ? undefined : "예: 3 15 USD 또는 3 15 0.3 USD"),
+    ignoreFocusOut: true,
+  });
+  if (costText === undefined) return undefined;
+  const cost = parseCost(costText);
   let result: ConfigModelAddResult;
   try {
-    result = await core.request<ConfigModelAddResult>(Methods.configModelAdd, { id, api: kind.api, baseUrl: baseUrl.trim(), model: model.trim(), external: where.external });
+    result = await core.request<ConfigModelAddResult>(Methods.configModelAdd, {
+      id,
+      api: kind.api,
+      baseUrl: baseUrl.trim(),
+      model: model.trim(),
+      external: where.external,
+      ...(cost === undefined ? {} : { cost }),
+    });
   } catch (error) {
     void vscode.window.showErrorMessage(`CodeAgent: 모델을 더하지 못했습니다 — ${error instanceof Error ? error.message : String(error)}`);
     return undefined;

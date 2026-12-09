@@ -400,6 +400,8 @@ export const ConfigModelAddParamsSchema = z.object({
   external: z.boolean().optional(),
   /** 키가 필요 없는 서버 */
   noKey: z.boolean().optional(),
+  /** 1M 토큰당 단가(5단계 M35). 검증은 코어 설정 스키마 */
+  cost: z.object({ currency: z.string(), inputPer1M: z.number(), outputPer1M: z.number(), cachedInputPer1M: z.number().optional() }).optional(),
 });
 export type ConfigModelAddParams = z.input<typeof ConfigModelAddParamsSchema>;
 export interface ConfigModelAddResult {

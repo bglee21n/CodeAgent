@@ -378,9 +378,14 @@ export class OpenAICompatibleProvider implements ModelProvider {
       const message = typeof error.message === "string" ? error.message : JSON.stringify(error);
       throw new ModelError("http", `모델 서버 오류${status === undefined ? "" : ` HTTP ${status}`}: ${message}`, status);
     }
-    const usage = chunk["usage"] as { prompt_tokens?: number; completion_tokens?: number } | null | undefined;
+    const usage = chunk["usage"] as
+      | { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } | null }
+      | null
+      | undefined;
     if (usage !== null && usage !== undefined) {
-      acc.usage = { promptTokens: usage.prompt_tokens ?? 0, completionTokens: usage.completion_tokens ?? 0 };
+      // 캐시에서 읽은 입력 토큰(M35 비용 계산). prompt_tokens 에 이미 들어 있다
+      const cached = usage.prompt_tokens_details?.cached_tokens ?? 0;
+      acc.usage = { promptTokens: usage.prompt_tokens ?? 0, completionTokens: usage.completion_tokens ?? 0, ...(cached > 0 ? { cachedPromptTokens: cached } : {}) };
     }
     const choices = chunk["choices"] as Array<Record<string, unknown>> | undefined;
     const choice = choices?.[0];
