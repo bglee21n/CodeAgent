@@ -1,4 +1,4 @@
-import { displayPath, type TaskEvent } from "@codeagent/core";
+import { displayPath, verifyLabel, type TaskEvent } from "@codeagent/core";
 import { printPolicyEvent } from "./approval.js";
 import type { CliIo } from "./io.js";
 
@@ -56,7 +56,7 @@ export class TaskRenderer {
         );
         if (event.subprojects.length === 0) io.out("  서브 프로젝트 없음(언어 프로필이 감지되지 않음)");
         for (const sp of event.subprojects) {
-          io.out(`  ${displayPath(sp.path)}: ${sp.languages.join(", ")} — 검증 ${sp.verifyCommands.join(" / ") || "(없음)"}`);
+          io.out(`  ${displayPath(sp.path)}: ${sp.languages.join(", ")} — 검증 ${verifyLabel(sp)}`);
         }
         return;
       case "agents_md_loaded": {

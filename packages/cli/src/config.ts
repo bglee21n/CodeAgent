@@ -15,6 +15,7 @@ import {
   settingsFile,
   sourceOf,
   type EffectiveSettings,
+  verifyLabel,
 } from "@codeagent/core";
 import { parseArgs } from "./args.js";
 import type { CliIo } from "./io.js";
@@ -174,7 +175,7 @@ export async function projectCommand(args: readonly string[], io: CliIo): Promis
   const rows = result.subprojects.map((sp) => [
     displayPath(sp.path),
     sp.languages.join(", "),
-    sp.verifyCommands.join(" / ") || "(없음)",
+    verifyLabel(sp),
     sp.agentsMd ? "있음" : "-",
   ]);
   const header = ["폴더", "언어", "검증 명령", "AGENTS.md"];

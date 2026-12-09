@@ -9,7 +9,7 @@ import { applyWorkspace } from "../../src/config/narrow.js";
 import { runNexacroCheck } from "../../src/nexacro/check.js";
 import { lintXfdl, newDiagnostics, type NexacroDiagnostic } from "../../src/nexacro/lint.js";
 import { parseXml } from "../../src/nexacro/xml.js";
-import { detectSubprojects } from "../../src/project/subprojects.js";
+import { detectSubprojects, verifyLabel } from "../../src/project/subprojects.js";
 import { actionFor, MODES } from "../../src/policy/table.js";
 import { nexacroLintTool } from "../../src/tools/nexacro-tools.js";
 import { settings, tempProject, type TempProject } from "../helpers/project.js";
@@ -168,6 +168,8 @@ describe("검사기·도구·설정", () => {
   it("서브 프로젝트에 검사기가 붙는다, 워크스페이스는 빼기만", () => {
     const sp = detectSubprojects(project.ctx().fs, settings).subprojects[0];
     expect(sp).toMatchObject({ languages: ["nexacro"], verifyCommands: [], verifyCheckers: ["nexacro-lint"] });
+    // 시스템 프롬프트·CLI 의 검증 표시(검사기만 있어도 "(없음)" 이 아니다)
+    expect(sp === undefined ? "" : verifyLabel(sp)).toBe("nexacro-lint(내장 검사)");
     const off = applyWorkspace(settings, { languages: { nexacro: { verifyCheckers: [] } } });
     expect(off.settings.languages["nexacro"]?.verifyCheckers).toEqual([]);
     const add = applyWorkspace(settings, { languages: { html: { verifyCheckers: ["nexacro-lint"] } } });

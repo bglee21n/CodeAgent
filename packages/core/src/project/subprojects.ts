@@ -187,3 +187,9 @@ export function ownersOf(subprojects: readonly Subproject[], rels: Iterable<stri
 export function displayPath(rel: string): string {
   return rel === "" ? "." : rel;
 }
+
+/** 검증 표시(명령 + 내장 검사기, 4단계 M28). 둘 다 없으면 "(없음)" */
+export function verifyLabel(sp: Subproject): string {
+  const parts = [...sp.verifyCommands, ...(sp.verifyCheckers ?? []).map((c) => `${c}(내장 검사)`)];
+  return parts.length === 0 ? "(없음)" : parts.join(" / ");
+}

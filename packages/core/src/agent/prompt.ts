@@ -1,4 +1,4 @@
-import type { Subproject } from "../project/subprojects.js";
+import { verifyLabel, type Subproject } from "../project/subprojects.js";
 
 /**
  * 프롬프트 앞부분(PRD 6장 프리픽스 고정 순서: 시스템 프롬프트 → 도구 정의 → 참조 자료 → 대화).
@@ -59,7 +59,7 @@ export function subprojectLines(subprojects: readonly Subproject[]): string[] {
     "  | --- | --- | --- | --- |",
   ];
   for (const sp of subprojects) {
-    const verify = sp.verifyCommands.length === 0 ? "(없음)" : sp.verifyCommands.join(" / ");
+    const verify = verifyLabel(sp);
     lines.push(`  | ${sp.path === "" ? "." : sp.path} | ${sp.languages.join(", ")} | ${verify} | ${sp.agentsMd ? "있음" : "-"} |`);
   }
   return lines;
