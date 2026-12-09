@@ -27,7 +27,7 @@ import {
 } from "@codeagent/protocol";
 import { createMessageConnection, ResponseError, StreamMessageReader, StreamMessageWriter, type MessageConnection } from "vscode-jsonrpc/node";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { delta, sse, startFakeServer, type FakeServer, type Handler } from "../../core/test/helpers/fake-server.js";
+import { delta, sse, startFakeServer, status, type FakeServer, type Handler } from "../../core/test/helpers/fake-server.js";
 import { CoreServer } from "../src/server.js";
 
 let home: string;
@@ -573,6 +573,34 @@ describe.runIf(process.platform === "win32")("규칙 후보(M30)", () => {
     expect(event.candidates.map((c) => c.rule)).toEqual(["로그를 남기지 않는다"]);
     expect(asked).toHaveLength(0);
     expect(readFileSync(path.join(project, "AGENTS.md"), "utf8")).toBe("## 코딩 규칙\n\n- 탭으로 들여 쓴다\n");
+  }, 60000);
+});
+
+describe.runIf(process.platform === "win32")("모델 서버 장애 일시 정지(PRD 7.7)", () => {
+  it("modelPause 능력이면 task/modelPaused 로 묻고, 다시 시도하면 이어 간다. 능력이 없으면 failed", async () => {
+    model = await startFakeServer(say("1. 답한다"), status(503, "busy"), say("끝났습니다."));
+    writeSettings(model.url);
+    const asked: { code: string; pause: number }[] = [];
+    const client = connect((conn) =>
+      conn.onRequest(Methods.taskModelPaused, (p: { code: string; pause: number }) => {
+        asked.push({ code: p.code, pause: p.pause });
+        return { resume: true };
+      }),
+    );
+    await initialize(client, { capabilities: { modelPause: true } });
+    const started: TaskStartResult = await client.conn.sendRequest(Methods.taskStart, { goal: "답하라", mode: "auto" });
+    const done = await client.finished(started.taskId);
+    expect(done.result?.status).toBe("done");
+    expect(asked).toEqual([{ code: "http", pause: 1 }]);
+    expect(client.events.some((e) => e.event.type === "model_paused")).toBe(true);
+
+    await model.close();
+    model = await startFakeServer(say("1. 답한다"), status(503, "busy"));
+    writeSettings(model.url);
+    const plain = connect();
+    await initialize(plain);
+    const second: TaskStartResult = await plain.conn.sendRequest(Methods.taskStart, { goal: "답하라", mode: "auto" });
+    expect((await plain.finished(second.taskId)).result?.status).toBe("failed");
   }, 60000);
 });
 

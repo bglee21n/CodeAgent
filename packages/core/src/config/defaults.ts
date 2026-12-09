@@ -110,6 +110,7 @@ export const DEFAULT_SETTINGS = {
   vcs: {
     lockRetries: 3,
     lockRetryDelayMs: 500,
+    svnServerQueries: true,
   },
   agentsMd: {
     keepHeadings: ["수정 금지", "금지 명령"],

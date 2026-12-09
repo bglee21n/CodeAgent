@@ -14,6 +14,7 @@ import type { ApprovalAnswer, ApprovalRequest } from "../../src/policy/gate.js";
 import type { ChatMessage, ChatResponse, ModelProvider } from "../../src/model/types.js";
 import { tempProject, type TempProject } from "../helpers/project.js";
 import { ScriptedProvider, answer, call } from "../helpers/scripted.js";
+import { ModelError } from "../../src/model/errors.js";
 
 const windows = process.platform === "win32";
 
@@ -357,6 +358,47 @@ describe.runIf(windows)("에이전트 루프(가짜 모델)", () => {
     const result = await a.run("무엇이든");
     expect(result).toMatchObject({ status: "failed", summary: "서버 없음" });
     expect(existsSync(result.logFile)).toBe(true);
+  }, 60000);
+});
+
+describe.runIf(windows)("모델 서버 장애 일시 정지(PRD 7.7)", () => {
+  const down = () => (): never => {
+    throw new ModelError("network", "연결 거부");
+  };
+
+  it("멈춘 채 묻고, 다시 시도하면 같은 대화로 이어 간다", async () => {
+    project = tempProject({ "a.txt": "hello\n" });
+    const provider = new ScriptedProvider([answer("1. 읽는다"), down(), down(), call("read_file", { path: "a.txt" }), answer("읽었다")]);
+    const asked: number[] = [];
+    const { a, events } = agent(provider, {
+      onModelFailure: (failure) => {
+        asked.push(failure.pause);
+        expect(failure.code).toBe("network");
+        return Promise.resolve(true);
+      },
+    });
+    const result = await a.run("a.txt 를 읽어라");
+    expect(result.status).toBe("done");
+    expect(asked).toEqual([1, 2]);
+    expect(events.filter((e) => e.type === "model_paused").length).toBe(2);
+    expect(events.filter((e) => e.type === "model_resumed").length).toBe(2);
+    // 다시 부를 때 대화가 그대로다(계획이 남아 있다)
+    expect(provider.requests[3]?.messages.map((m) => m.content)).toEqual(provider.requests[1]?.messages.map((m) => m.content));
+  }, 60000);
+
+  it("중지하면 failed, 묻는 쪽이 없으면(평가·비대화형) 묻지 않고 failed, 형식 오류는 멈추지 않는다", async () => {
+    project = tempProject({ "a.txt": "x" });
+    let r = await agent(new ScriptedProvider([answer("1."), down()]), { onModelFailure: () => Promise.resolve(false) }).a.run("읽어라");
+    expect(r).toMatchObject({ status: "failed", summary: expect.stringContaining("network") });
+    r = await agent(new ScriptedProvider([answer("1."), down()])).a.run("읽어라");
+    expect(r.status).toBe("failed");
+    let asked = 0;
+    const badFormat = () => (): never => {
+      throw new ModelError("tool_format", "형식");
+    };
+    r = await agent(new ScriptedProvider([answer("1."), badFormat()]), { onModelFailure: () => Promise.resolve(++asked > 0) }).a.run("읽어라");
+    expect(r.status).toBe("failed");
+    expect(asked).toBe(0);
   }, 60000);
 });
 

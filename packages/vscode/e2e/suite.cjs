@@ -186,6 +186,21 @@ exports.run = async function run() {
     assert.match(edit, /src\/lib\.ts 에 새 오류/);
   });
 
+  await step("AGENTS.md 없는 폴더를 처음 열면 초안 만들기를 한 번 권한다(PRD 3장 2번)", async () => {
+    const asked = [];
+    const ask = (message, ...items) => {
+      asked.push({ message, items });
+      return Promise.resolve(undefined);
+    };
+    assert.equal(await api.suggestAgentsMd(folder, ask), "declined");
+    assert.equal(asked.length, 1);
+    assert.match(asked[0].message, /AGENTS\.md/);
+    assert.ok(asked[0].items.includes("초안 만들기"), JSON.stringify(asked[0].items));
+    // 닫아도 다시 묻지 않는다
+    assert.equal(await api.suggestAgentsMd(folder, ask), "skipped");
+    assert.equal(asked.length, 1);
+  });
+
   await step("규칙 후보 카드(4단계 M30): 작업 뒤 후보 → 반영 → diff 승인 → AGENTS.md", async () => {
     const agentsMd = path.join(folder.uri.fsPath, "AGENTS.md");
     assert.equal(fs.existsSync(agentsMd), false);

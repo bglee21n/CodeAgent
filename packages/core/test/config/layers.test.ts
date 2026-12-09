@@ -92,7 +92,7 @@ describe("applyWorkspace — 좁히기 규칙", () => {
         "profiles.gemma-small.toolCallMode",
         "profiles.nope",
         "checkpoint",
-        "vcs",
+        "vcs.svnPath",
         "version",
       ]),
     );
@@ -111,6 +111,16 @@ describe("applyWorkspace — 좁히기 규칙", () => {
     autoUser.policy.defaultMode = "auto";
     expect(applyWorkspace(autoUser, { policy: { defaultMode: "approve" } }).settings.policy.defaultMode).toBe("approve");
     expect(applyWorkspace(autoUser, { policy: { defaultMode: "auto" } }).rejected).toEqual([]);
+  });
+
+  it("워크스페이스는 SVN 서버 조회를 끄기만 한다(PRD 15.9)", () => {
+    const off = applyWorkspace(user, { vcs: { svnServerQueries: false, lockRetries: 9 } });
+    expect(off.settings.vcs.svnServerQueries).toBe(false);
+    expect(off.applied).toContain("vcs.svnServerQueries");
+    expect(off.rejected.map((r) => r.key)).toContain("vcs.lockRetries");
+    const base = applyWorkspace(user, {}).settings;
+    base.vcs.svnServerQueries = false;
+    expect(applyWorkspace(base, { vcs: { svnServerQueries: true } }).rejected.map((r) => r.key)).toEqual(["vcs.svnServerQueries"]);
   });
 
   it("워크스페이스는 모델 목록을 빼기만 하고 자동 모드를 끄기만 한다(M21)", () => {

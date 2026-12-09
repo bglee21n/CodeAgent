@@ -61,6 +61,15 @@ describe.runIf(process.platform === "win32")("셸 명령 판정(PowerShell 파�
       expect(await grade(command)).toMatchObject({ grade: "read" });
     });
 
+    it("SVN 서버 조회를 끄면 svn log·status -u 는 network, 작업 사본 조회는 그대로(PRD 15.9)", async () => {
+      const off = async (c: string) => classifyParsed(await parser.parse(c), { fs, verifyCommands: VERIFY, svnServerQueries: false });
+      expect(await off("svn log -l 10")).toMatchObject({ grade: "network" });
+      expect(await off("svn st -u")).toMatchObject({ grade: "network" });
+      expect(await off("svn status")).toMatchObject({ grade: "read" });
+      expect(await off("svn info")).toMatchObject({ grade: "read" });
+      expect(await off("git log -n 5")).toMatchObject({ grade: "read" });
+    });
+
     it("읽는 경로를 상대 경로로 돌려준다", async () => {
       expect((await grade("Get-Content src/App.java")).paths).toEqual(["src/App.java"]);
     });

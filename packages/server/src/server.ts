@@ -38,6 +38,7 @@ import {
   probeGateway,
   registeredSecretNames,
   type EditorLsp,
+  type ModelFailure,
   mcpSecretNames,
   projectDirs,
   type AgentDirs,
@@ -86,6 +87,7 @@ import {
   QueueStatusParamsSchema,
   SecretGetResultSchema,
   EditorConfirmOverwriteResultSchema,
+  TaskModelPausedResultSchema,
   EditorDirtyFilesResultSchema,
   TaskCancelParamsSchema,
   TaskHistoryParamsSchema,
@@ -105,6 +107,7 @@ import {
   type QueueStatusResult,
   type SecretGetParams,
   type EditorConfirmOverwriteParams,
+  type TaskModelPausedParams,
   type EditorDirtyFilesParams,
   type SettingsSummary,
   type TaskEventParams,
@@ -279,6 +282,7 @@ export class CoreServer {
       },
       ...(params.capabilities.editor === true ? { beforeWrite: this.beforeWrite } : {}),
       ...(params.capabilities.lsp === true ? { lsp: this.lsp } : {}),
+      ...(params.capabilities.modelPause === true ? { onModelFailure: this.onModelFailure } : {}),
       ...(this.options.gitExe === undefined ? {} : { gitExe: this.options.gitExe }),
       ...(this.options.watchIntervalMs === undefined ? {} : { watchIntervalMs: this.options.watchIntervalMs }),
     });
@@ -332,6 +336,20 @@ export class CoreServer {
         return { proceed: false, reason: `편집기에 아직 저장하지 않은 변경이 있습니다: ${dirty.data.dirty.join(", ")}.` };
       }
       return { proceed: false, reason: `사용자가 편집기에서 고치는 중인 파일이라 에이전트 수정을 취소했습니다: ${dirty.data.dirty.join(", ")}.` };
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+    }
+  };
+
+  /** 모델 서버 장애(PRD 7.7): 확장에 묻고 답할 때까지 작업을 멈춘다. 작업 취소는 요청 취소로 넘긴다 */
+  private readonly onModelFailure = async (failure: ModelFailure, signal?: AbortSignal): Promise<boolean> => {
+    const source = new CancellationTokenSource();
+    const onAbort = (): void => source.cancel();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      const params: TaskModelPausedParams = failure;
+      const answer = TaskModelPausedResultSchema.safeParse(await this.connection.sendRequest(Methods.taskModelPaused, params, source.token));
+      return answer.success && answer.data.resume;
     } finally {
       signal?.removeEventListener("abort", onAbort);
     }

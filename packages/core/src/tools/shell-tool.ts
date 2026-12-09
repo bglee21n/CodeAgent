@@ -69,7 +69,7 @@ export const runCommandTool: AgentTool<RunCommandInput> = {
       return { grade: "exec", reason: (error as Error).message, paths: [] };
     }
     const parsed = await parser.parse(input.command, ctx.signal);
-    return classifyParsed(parsed, { fs: ctx.fs, verifyCommands: verifyCommandsAt(cwd, ctx), cwd });
+    return classifyParsed(parsed, { fs: ctx.fs, verifyCommands: verifyCommandsAt(cwd, ctx), cwd, svnServerQueries: ctx.settings.vcs.svnServerQueries });
   },
   async run(input, ctx: ToolContext) {
     const shell = ctx.settings.shell;

@@ -125,6 +125,9 @@
 | 9-13 | 규칙 후보 오탐 | 평소 쓰는 지시문 열 개쯤으로 작업(예: "항상 실패하는 테스트를 고쳐") | 이번 작업 지시인데 후보가 뜬 것의 수와 문장을 적는다 | |
 | 9-14 | CLI 규칙 후보 | 터미널에서 `.\agent.cmd run "… 앞으로 …" --project <사본>` | 작업 요약 뒤 후보와 diff 승인 질문(y/n), `y` 면 반영·되돌리기 명령 표시 | |
 | 9-15 | 설정 화면 | `CodeAgent: 설정 열기` → 도구·MCP·LSP·규칙 후보 항목 | `tools.registered`·`mcp.servers`·`agentsMd.autoApplyAdditions` 는 워크스페이스 범위에서 바꿀 수 없다고 표시 | |
+| 9-16 | 모델 서버 장애 일시 정지(PRD 7.7) | 작업 중 게이트웨이를 잠깐 멈춘다(또는 네트워크를 끊는다) → 재시도가 다 실패한 뒤 | 확장: "다시 시도/작업 중지" 알림, 채팅에 멈춤 표시. 게이트웨이를 살리고 다시 시도하면 같은 작업이 이어진다. CLI(터미널): `다시 시도할까요? [y/N]` | |
+| 9-17 | AGENTS.md 초안 권하기 | AGENTS.md 없는 폴더를 VS Code 로 처음 연다 | "초안 만들기" 알림이 한 번 뜬다. 고르면 파일마다 diff 승인. 다시 열면 묻지 않는다 | |
+| 9-18 | SVN 서버 조회 끄기 | `.vscode/settings.json` 에 `"codeagent.vcs.svnServerQueries": false` → `svn log` 를 시키는 작업 | `svn log`·`svn status -u` 가 승인(network)으로 바뀐다. `svn status`·`svn info` 는 그대로 자동 | |
 
 ## 결과 요약
 

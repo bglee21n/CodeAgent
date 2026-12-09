@@ -69,6 +69,8 @@ export const Methods = {
   editorDirtyFiles: "editor/dirtyFiles",
   /** 코어 → 확장 요청(M23): 수정 중인 파일을 고치기 전에 묻기 */
   editorConfirmOverwrite: "editor/confirmOverwrite",
+  /** 코어 → 확장 요청(PRD 7.7): 모델 서버 장애로 작업을 일시 정지했다 — 다시 시도할지. capabilities.modelPause 일 때만 */
+  taskModelPaused: "task/modelPaused",
   /** 코어 → 확장 요청(4단계 M27): 파일의 진단(오류·경고). capabilities.lsp 일 때만 */
   editorLspDiagnostics: "editor/lspDiagnostics",
   /** 코어 → 확장 요청(M27): 정의 위치 */
@@ -138,6 +140,8 @@ export const InitializeParamsSchema = z.object({
       editor: z.boolean().optional(),
       /** editor/lsp* 에 답한다(4단계 M27). 없으면 LSP 도구를 싣지 않는다 */
       lsp: z.boolean().optional(),
+      /** task/modelPaused 에 답한다(PRD 7.7). 없으면 모델 서버 장애가 작업 실패로 끝난다 */
+      modelPause: z.boolean().optional(),
     })
     .default({}),
   /** 화면 이름·버전(로그용) */
@@ -448,6 +452,18 @@ export interface EditorConfirmOverwriteParams {
 }
 export const EditorConfirmOverwriteResultSchema = z.object({ choice: z.enum(["saved", "cancel"]) });
 export type EditorConfirmOverwriteResult = z.input<typeof EditorConfirmOverwriteResultSchema>;
+
+/** task/modelPaused(PRD 7.7): 재시도까지 실패한 모델 호출. 답할 때까지 작업은 멈춰 있다 */
+export interface TaskModelPausedParams {
+  taskId: string;
+  /** network · timeout · stream_interrupted · http */
+  code: string;
+  message: string;
+  /** 같은 호출에서 몇 번째 정지인지(1부터) */
+  pause: number;
+}
+export const TaskModelPausedResultSchema = z.object({ resume: z.boolean() });
+export type TaskModelPausedResult = z.input<typeof TaskModelPausedResultSchema>;
 
 /**
  * LSP(4단계 M27). 경로는 프로젝트 기준 상대 경로('/' 구분), 줄·열은 1부터(열은 UTF-16 단위 — VS Code 와 같다).

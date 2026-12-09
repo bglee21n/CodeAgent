@@ -44,6 +44,9 @@ export type TaskEvent =
   | { type: "model_retry"; reason: string; attempt: number; format: boolean }
   /** 게이트웨이 대기 순번. position 0 = 대기가 끝나 처리 시작 */
   | { type: "model_queue"; position: number; ahead: number }
+  /** 모델 서버 장애로 일시 정지했다(PRD 7.7). 대화·체크포인트는 그대로 — 사용자가 다시 시도하거나 중지한다 */
+  | { type: "model_paused"; code: string; message: string; pause: number }
+  | { type: "model_resumed"; pause: number }
   | { type: "model_done"; step: number; promptTokens?: number; completionTokens?: number; durationMs: number }
   | { type: "assistant"; text: string }
   | { type: "tool_call"; step: number; callId: string; tool: string; input: unknown; grade: Grade; action: PolicyAction; reason?: string }

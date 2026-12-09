@@ -5,7 +5,7 @@ import { fail, type AgentTool, type ToolContext, type ToolResult } from "./types
 const MAX_DIFF_CHARS = 30000;
 
 function grade(op: VcsOperation, ctx: ToolContext) {
-  return operationGrade(ctx.vcs?.kind ?? "git", op);
+  return operationGrade(ctx.vcs?.kind ?? "git", op, ctx.settings.vcs.svnServerQueries);
 }
 
 async function withVcs(ctx: ToolContext, run: (vcs: NonNullable<ToolContext["vcs"]>) => Promise<ToolResult>): Promise<ToolResult> {

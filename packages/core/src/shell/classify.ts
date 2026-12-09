@@ -31,6 +31,8 @@ export interface ClassifyOptions {
   verifyCommands: readonly string[];
   /** 명령의 작업 폴더(프로젝트 루트 기준 상대 경로). 인자의 상대 경로는 이 폴더 기준으로 푼다. 기본은 루트 */
   cwd?: string;
+  /** false 면 SVN 서버를 부르는 조회(svn log, svn status -u)를 network 등급으로(PRD 15.9). 기본 true */
+  svnServerQueries?: boolean;
 }
 
 interface Part {
@@ -241,6 +243,9 @@ function classifyVcs(name: string, tokens: string[], options: ClassifyOptions): 
     }
     const problem = checkPath(token, options, paths, false);
     if (problem !== undefined) return execPart(problem);
+  }
+  if (name === "svn" && options.svnServerQueries === false && (sub === "log" || rest.some((t) => t === "-u" || t === "--show-updates"))) {
+    return { grade: "network", reason: `SVN 서버 조회 — 설정에서 자동 실행을 껐습니다(svn ${sub})`, paths };
   }
   return { grade: "read", reason: `형상 관리 조회(${name} ${sub})`, paths };
 }

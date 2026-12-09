@@ -15,7 +15,7 @@ import {
   type PreparedTask,
   type ReasoningLevel,
 } from "@codeagent/core";
-import { createCliApprover, type LineAsker } from "./approval.js";
+import { createCliApprover, createCliModelFailure, type LineAsker } from "./approval.js";
 import { parseArgs } from "./args.js";
 import type { CliIo } from "./io.js";
 import { TaskRenderer } from "./render.js";
@@ -95,6 +95,7 @@ export async function runCommand(args: readonly string[], io: CliIo, deps: RunDe
       trusted,
       dirs,
       approver: createCliApprover(io, deps.asker),
+      ...(deps.interactive === true ? { onModelFailure: createCliModelFailure(io, deps.asker) } : {}),
       onEvent: (event) => renderer.render(event),
     });
   } catch (error) {

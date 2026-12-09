@@ -147,6 +147,11 @@ export const VcsSettingsSchema = z.strictObject({
   /** 작업 사본 잠금(E155004) 재시도 */
   lockRetries: z.int().min(0).max(10),
   lockRetryDelayMs: z.int().min(0),
+  /**
+   * SVN 서버를 부르는 조회(svn log, svn status -u)를 자동으로 돌릴지(PRD 15.9). 끄면 network 등급(승인)이다.
+   * 워크스페이스는 끄기만 한다.
+   */
+  svnServerQueries: z.boolean().default(true),
 });
 export type VcsSettings = z.infer<typeof VcsSettingsSchema>;
 

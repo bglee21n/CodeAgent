@@ -4,7 +4,7 @@
  * (CLI 는 신뢰 목록·DPAPI·터미널, 서버는 Workspace Trust·SecretStorage·승인 화면).
  */
 import type { EditorLsp } from "../tools/lsp-tools.js";
-import { Agent, type BeforeWrite, type TaskResult } from "../agent/agent.js";
+import { Agent, type BeforeWrite, type ModelFailureHandler, type TaskResult } from "../agent/agent.js";
 import type { TaskEvent } from "../agent/events.js";
 import { newTaskId } from "../agent/log.js";
 import { loadLayers, workspaceSettingsFile, type EffectiveSettings } from "../config/layers.js";
@@ -46,6 +46,8 @@ export interface ProjectSessionOptions {
   beforeWrite?: BeforeWrite;
   /** 편집기 언어 기능(확장, 4단계 M27) */
   lsp?: EditorLsp;
+  /** 모델 서버 장애 시 일시 정지하고 묻는다(PRD 7.7). 없으면 작업이 failed 로 끝난다 */
+  onModelFailure?: ModelFailureHandler;
 }
 
 export interface SettingsReload {
@@ -262,6 +264,7 @@ export class ProjectSession {
       ...(this.options.gitExe === undefined ? {} : { gitExe: this.options.gitExe }),
       ...(this.options.commandParser === undefined ? {} : { commandParser: this.options.commandParser }),
       ...(this.options.beforeWrite === undefined ? {} : { beforeWrite: this.options.beforeWrite }),
+      ...(this.options.onModelFailure === undefined ? {} : { onModelFailure: this.options.onModelFailure }),
       ...(this.options.lsp === undefined ? {} : { lsp: this.options.lsp }),
       // 등록 도구·MCP 서버의 토큰은 모델 연결과 같은 보관소에서(확장: SecretStorage, CLI: DPAPI)
       readSecret: this.readSecret,

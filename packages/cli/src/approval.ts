@@ -1,4 +1,4 @@
-import type { ApprovalAnswer, ApprovalRequest, Approver, PolicyEvent } from "@codeagent/core";
+import type { ApprovalAnswer, ApprovalRequest, Approver, ModelFailureHandler, PolicyEvent } from "@codeagent/core";
 import type { CliIo } from "./io.js";
 
 /** 한 줄을 묻는 쪽(readline/promises 의 Interface 가 이 모양이다) */
@@ -46,6 +46,24 @@ export function createCliApprover(io: CliIo, asker: LineAsker): Approver {
       return parseAnswer(answer);
     } catch (error) {
       if (signal.aborted) return { approved: false };
+      throw error;
+    }
+  };
+}
+
+/**
+ * 모델 서버 장애로 일시 정지했을 때(PRD 7.7) 터미널에서 묻는다. 터미널에서 실행할 때만 — 아니면 작업이 failed 로 끝난다.
+ * 작업 상태(대화·체크포인트)는 그대로라 서버를 살린 뒤 y 면 같은 호출부터 이어 간다.
+ */
+export function createCliModelFailure(io: CliIo, asker: LineAsker): ModelFailureHandler {
+  return async (failure, signal) => {
+    io.out(`⏸ 모델 서버에 닿지 못해 작업을 멈췄습니다(${failure.code}): ${failure.message}`);
+    io.out("  대화와 체크포인트는 그대로입니다. 서버·연결을 확인한 뒤 다시 시도할 수 있습니다.");
+    try {
+      const answer = await asker.question("다시 시도할까요? [y/N] ", { signal: signal ?? new AbortController().signal });
+      return /^(y|yes|예|ㅛ)$/i.test(answer.trim());
+    } catch (error) {
+      if (signal?.aborted === true) return false;
       throw error;
     }
   };

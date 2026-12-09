@@ -101,6 +101,11 @@ export class TaskRenderer {
         io.out(event.position > 0 ? `  대기 중 — 순번 ${event.position} (앞에 ${event.ahead}건)` : "  차례가 와서 처리 시작");
         return;
       }
+      case "model_paused":
+        return; // 묻는 쪽(createCliModelFailure)이 그린다
+      case "model_resumed":
+        io.out("  ▶ 다시 시도합니다");
+        return;
       case "model_retry":
         io.out(`  ${event.format ? "형식 오류로 다시 묻기" : "재시도"} ${event.attempt}회: ${event.reason}`);
         return;

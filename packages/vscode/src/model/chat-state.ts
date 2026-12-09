@@ -243,6 +243,12 @@ export class ChatState {
         }
         return;
       }
+      case "model_paused":
+        this.info(`모델 서버에 닿지 못해 작업을 멈췄습니다(${event.code}): ${event.message} — 대화와 체크포인트는 그대로입니다. 알림에서 다시 시도하거나 중지하세요.`, "warn");
+        return;
+      case "model_resumed":
+        this.info("모델 호출을 다시 시도합니다.");
+        return;
       case "model_retry":
         this.info(`모델 응답 재시도 ${event.attempt}회: ${event.reason}`, "warn");
         return;

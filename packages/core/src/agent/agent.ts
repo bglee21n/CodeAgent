@@ -55,6 +55,20 @@ export interface LiveModel {
 /** 파일 도구가 쓰기 직전 화면에 묻는 결과(3단계 M23): 저장하지 않은 편집기 변경이 있으면 보류하고 묻는다 */
 export type BeforeWrite = (request: { taskId: string; paths: string[] }, signal?: AbortSignal) => Promise<{ proceed: true } | { proceed: false; reason: string }>;
 
+/** 모델 서버 장애로 일시 정지했을 때 묻는다(PRD 7.7). true 면 같은 대화로 다시 부른다, false 면 작업을 끝낸다 */
+export type ModelFailureHandler = (failure: ModelFailure, signal?: AbortSignal) => Promise<boolean>;
+
+export interface ModelFailure {
+  taskId: string;
+  code: string;
+  message: string;
+  /** 이 호출에서 몇 번째 일시 정지인지(1부터) */
+  pause: number;
+}
+
+/** 일시 정지할 오류: 서버·연결 쪽. 응답 형식·설정 오류는 다시 불러도 같으니 끝낸다 */
+const PAUSABLE: ReadonlySet<string> = new Set(["network", "timeout", "stream_interrupted", "http"]);
+
 export interface AgentOptions {
   projectRoot: string;
   settings: Settings;
@@ -92,6 +106,11 @@ export interface AgentOptions {
   mcp?: McpHub;
   /** 편집기 언어 기능(확장, 4단계 M27). 없으면(CLI·평가) LSP 도구·편집 뒤 진단이 없다 */
   lsp?: EditorLsp;
+  /**
+   * 모델 서버 장애(재시도까지 실패)에서 일시 정지하고 묻는다(PRD 7.7). 없으면(평가·비대화형 CLI) 작업을 failed 로 끝낸다.
+   * 정지 동안 대화·체크포인트·도구 문맥은 그대로다 — 다시 시도하면 같은 호출부터 이어 간다.
+   */
+  onModelFailure?: ModelFailureHandler;
 }
 
 export interface TaskResult {
@@ -363,6 +382,23 @@ export class Agent {
       if (signal?.aborted === true) throw new Cancelled();
     };
 
+    /** 모델 호출 하나: 서버 장애로 실패하면 일시 정지하고 사용자에게 다시 시도할지 묻는다(PRD 7.7) */
+    const resilient = async <T>(call: () => Promise<T>): Promise<T> => {
+      for (let pause = 1; ; pause++) {
+        try {
+          return await call();
+        } catch (error) {
+          const handler = o.onModelFailure;
+          if (handler === undefined || !(error instanceof ModelError) || !PAUSABLE.has(error.code) || signal?.aborted === true) throw error;
+          emit({ type: "model_paused", code: error.code, message: error.message, pause });
+          const resume = await handler({ taskId, code: error.code, message: error.message, pause }, signal).catch(() => false);
+          checkCancel();
+          if (!resume) throw error;
+          emit({ type: "model_resumed", pause });
+        }
+      }
+    };
+
     /** 도구 하나: 판정 → 정책 → 체크포인트 → 실행. 모델 호출과 자동 검증이 같은 길을 쓴다. */
     const execute = async (tool: AgentTool, input: unknown, callId: string): Promise<{ result: ToolResult; ran: boolean }> => {
       let classification: Classification;
@@ -471,7 +507,7 @@ export class Agent {
     const reasoning = (): { reasoning?: ReasoningLevel } => (this.live.reasoning === undefined ? {} : { reasoning: this.live.reasoning });
 
     const summarize: Summarizer = async (body, maxChars) => {
-      const response = await this.live.provider.chat(
+      const response = await resilient(() => this.live.provider.chat(
         {
           messages: [
             { role: "system", content: "너는 문서를 짧게 줄이는 도우미다." },
@@ -479,7 +515,7 @@ export class Agent {
           ],
         },
         signal === undefined ? {} : { signal },
-      );
+      ));
       return response.content;
     };
 
@@ -592,7 +628,7 @@ export class Agent {
         messages.push({ role: "user", content: `${goal}\n\n${PLAN_INSTRUCTION}` });
         emit({ type: "model_start", step: 0, phase: "plan" });
         const started = Date.now();
-        const planned = await this.live.provider.chat({ messages, ...reasoning() }, modelOptions());
+        const planned = await resilient(() => this.live.provider.chat({ messages, ...reasoning() }, modelOptions()));
         emit({
           type: "model_done",
           step: 0,
@@ -634,7 +670,7 @@ export class Agent {
 
         emit({ type: "model_start", step: steps, phase: "act" });
         const started = Date.now();
-        const turn = await callWithTools(this.live.provider, this.live.profile, { messages: current, tools, ...reasoning() }, modelOptions());
+        const turn = await resilient(() => callWithTools(this.live.provider, this.live.profile, { messages: current, tools, ...reasoning() }, modelOptions()));
         emit({
           type: "model_done",
           step: steps,

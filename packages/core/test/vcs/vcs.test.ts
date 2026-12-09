@@ -216,5 +216,8 @@ describe("도우미", () => {
     expect(operationGrade("git", "commit")).toBe("exec");
     expect(operationGrade("git", "revert")).toBe("destructive");
     expect(operationGrade("svn", "diff")).toBe("read");
+    expect(operationGrade("svn", "log")).toBe("read");
+    expect(operationGrade("svn", "log", false)).toBe("network");
+    expect(operationGrade("git", "log", false)).toBe("read");
   });
 });

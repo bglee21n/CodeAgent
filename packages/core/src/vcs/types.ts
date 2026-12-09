@@ -52,11 +52,13 @@ export interface VcsAdapter {
 export type VcsOperation = "status" | "diff" | "log" | "info" | "revert" | "commit";
 
 /** 연산의 등급. SVN 커밋은 곧바로 서버에 반영되므로 원격 반영(network)이다. */
-export function operationGrade(kind: VcsKind, op: VcsOperation): Grade {
+/** svnServerQueries: SVN 서버를 부르는 조회(log)를 자동으로 둘지(PRD 15.9, 설정 vcs.svnServerQueries) */
+export function operationGrade(kind: VcsKind, op: VcsOperation, svnServerQueries = true): Grade {
   switch (op) {
+    case "log":
+      return kind === "svn" && !svnServerQueries ? "network" : "read";
     case "status":
     case "diff":
-    case "log":
     case "info":
       return "read";
     case "revert":

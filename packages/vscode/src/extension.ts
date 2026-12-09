@@ -3,6 +3,7 @@
  * 이 패키지는 @codeagent/core 를 import 하지 않는다(ESLint 가 막는다) — 코어와는 @codeagent/protocol 메시지로만.
  */
 import * as vscode from "vscode";
+import { suggestAgentsMd, type Ask, type SuggestResult } from "./agents-md-suggest.js";
 import { DiffApprovals } from "./approval-ui.js";
 import { confirmOverwrite, dirtyFiles } from "./host/editor.js";
 import { lspDefinition, lspDiagnostics, lspReferences } from "./host/lsp.js";
@@ -21,6 +22,8 @@ export interface CodeAgentApi {
   statusBar: StatusBar;
   secrets: Secrets;
   settings: SettingsPanel;
+  /** AGENTS.md 초안 권하기(시험은 ask 를 바꿔 부른다) */
+  suggestAgentsMd: (folder: vscode.WorkspaceFolder, ask?: Ask) => Promise<SuggestResult>;
 }
 
 export function activate(context: vscode.ExtensionContext): CodeAgentApi {
@@ -41,6 +44,8 @@ export function activate(context: vscode.ExtensionContext): CodeAgentApi {
       // 사용자 동시 편집(M23): 저장하지 않은 편집기 변경이 있는 파일은 보류하고 묻는다
       dirtyFiles: (params) => dirtyFiles(folder, params),
       confirmOverwrite: (params, token) => confirmOverwrite(folder, params, token),
+      // 모델 서버 장애(PRD 7.7): 작업은 멈춘 채 답을 기다린다 — 다시 시도하거나 중지한다
+      modelPaused: (params, token) => askModelPaused(folder, params, token),
       // 편집기 언어 기능(M27): 진단·정의·참조
       lsp: {
         diagnostics: (params, token) => lspDiagnostics(folder, params, token),
@@ -59,9 +64,22 @@ export function activate(context: vscode.ExtensionContext): CodeAgentApi {
   const settings = new SettingsPanel(context, chat, secrets);
   context.subscriptions.push(statusBar, settings);
 
+  // AGENTS.md 가 없는 폴더를 처음 열면 초안 만들기를 한 번 권한다(PRD 3장 2번)
+  const suggest = (folder: vscode.WorkspaceFolder, ask?: Ask): Promise<SuggestResult> =>
+    suggestAgentsMd(context, folder, () => settings.initAgentsMd(chat.viewFor(folder)), ask).catch((error: unknown) => {
+      log.warn(`[${folder.name}] AGENTS.md 권유 실패: ${error instanceof Error ? error.message : String(error)}`);
+      return "skipped" as const;
+    });
+  const suggestAll = (folders: readonly vscode.WorkspaceFolder[]): void => {
+    if (context.extensionMode === vscode.ExtensionMode.Test) return; // 시험은 api.suggestAgentsMd 로 직접 부른다
+    for (const folder of folders) void suggest(folder);
+  };
+  suggestAll(vscode.workspace.workspaceFolders ?? []);
+
   // Workspace Trust 가 신뢰의 유일한 출처다. 신뢰를 주면 코어 세션을 다시 연다(진행 중 작업은 끝난 뒤)
   context.subscriptions.push(
     vscode.workspace.onDidGrantWorkspaceTrust(async () => {
+      suggestAll(vscode.workspace.workspaceFolders ?? []);
       for (const folder of vscode.workspace.workspaceFolders ?? []) {
         const sup = sessions.existing(folder);
         if (sup?.current() === undefined) continue;
@@ -86,6 +104,7 @@ export function activate(context: vscode.ExtensionContext): CodeAgentApi {
   context.subscriptions.push(
     vscode.workspace.onDidChangeWorkspaceFolders((e) => {
       for (const folder of e.removed) void sessions.remove(folder);
+      suggestAll(e.added);
     }),
   );
 
@@ -141,9 +160,30 @@ export function activate(context: vscode.ExtensionContext): CodeAgentApi {
     }),
   );
 
-  return { sessions, chat: view, approvals, statusBar, secrets, settings };
+  return { sessions, chat: view, approvals, statusBar, secrets, settings, suggestAgentsMd: suggest };
 }
 
 export function deactivate(): void {
   // Sessions 는 context.subscriptions 로 정리된다(코어에 shutdown)
+}
+
+const RETRY = "다시 시도";
+const STOP = "작업 중지";
+
+/** 모델 서버 장애로 멈춘 작업(PRD 7.7). 알림을 닫으면 중지로 본다. 작업을 취소하면(토큰) 알림 답을 기다리지 않는다 */
+async function askModelPaused(
+  folder: vscode.WorkspaceFolder,
+  params: { code: string; message: string },
+  token: vscode.CancellationToken | { isCancellationRequested: boolean; onCancellationRequested: (cb: () => void) => unknown },
+): Promise<{ resume: boolean }> {
+  const cancelled = new Promise<undefined>((resolve) => token.onCancellationRequested(() => resolve(undefined)));
+  const choice = await Promise.race([
+    vscode.window.showWarningMessage(
+      `CodeAgent(${folder.name}): 모델 서버에 닿지 못해 작업을 멈췄습니다(${params.code}) — ${params.message}. 대화와 체크포인트는 그대로입니다. 서버·연결을 확인한 뒤 다시 시도하세요.`,
+      RETRY,
+      STOP,
+    ),
+    cancelled,
+  ]);
+  return { resume: choice === RETRY };
 }

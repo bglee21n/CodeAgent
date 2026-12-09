@@ -262,6 +262,20 @@ export function applyWorkspace(user: Settings, workspace: unknown): WorkspaceRes
         break;
       }
 
+      case "vcs":
+        // SVN 서버 조회는 끄기만(PRD 15.9). 실행 파일·잠금 재시도는 사용자 범위에만
+        section(top, value, {
+          svnServerQueries: (key, v) => {
+            if (typeof v !== "boolean") return reject(key, "true 또는 false 입니다");
+            if (v && !settings.vcs.svnServerQueries) return reject(key, "워크스페이스는 SVN 서버 조회를 켤 수 없습니다");
+            if (v !== settings.vcs.svnServerQueries) {
+              settings.vcs.svnServerQueries = v;
+              applied.push(key);
+            }
+          },
+        });
+        break;
+
       case "lsp": {
         // 편집 뒤 진단은 권한이 아니라 되돌림이라 켜고 끄기를 모두 받는다(4단계 M27). 대기·상한은 사용자 범위에만
         const l = settings.lsp;

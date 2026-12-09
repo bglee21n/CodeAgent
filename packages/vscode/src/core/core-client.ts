@@ -17,6 +17,8 @@ import {
   type ConfigSetResult,
   type EditorConfirmOverwriteParams,
   type EditorConfirmOverwriteResult,
+  type TaskModelPausedParams,
+  type TaskModelPausedResult,
   type EditorLspDiagnosticsParams,
   type EditorLspDiagnosticsResult,
   type EditorLspLocationsResult,
@@ -48,6 +50,8 @@ export interface CoreHost {
   /** 있으면 capabilities.editor = true (M23) */
   dirtyFiles?(params: EditorDirtyFilesParams): Promise<EditorDirtyFilesResult>;
   confirmOverwrite?(params: EditorConfirmOverwriteParams, token: CancellationToken): Promise<EditorConfirmOverwriteResult>;
+  /** 있으면 capabilities.modelPause = true (PRD 7.7): 모델 서버 장애로 멈춘 작업을 다시 시도할지 */
+  modelPaused?(params: TaskModelPausedParams, token: CancellationToken): Promise<TaskModelPausedResult>;
   /** 있으면 capabilities.lsp = true (4단계 M27) */
   lsp?: {
     diagnostics(params: EditorLspDiagnosticsParams, token: CancellationToken): Promise<EditorLspDiagnosticsResult>;
@@ -141,6 +145,8 @@ export class CoreClient {
     if (dirty !== undefined) conn.onRequest(Methods.editorDirtyFiles, (p: EditorDirtyFilesParams) => dirty(p));
     const confirm = o.host.confirmOverwrite?.bind(o.host);
     if (confirm !== undefined) conn.onRequest(Methods.editorConfirmOverwrite, (p: EditorConfirmOverwriteParams, token) => confirm(p, token));
+    const paused = o.host.modelPaused?.bind(o.host);
+    if (paused !== undefined) conn.onRequest(Methods.taskModelPaused, (p: TaskModelPausedParams, token) => paused(p, token));
     const lsp = o.host.lsp;
     if (lsp !== undefined) {
       conn.onRequest(Methods.editorLspDiagnostics, (p: EditorLspDiagnosticsParams, token) => lsp.diagnostics(p, token));
@@ -155,7 +161,7 @@ export class CoreClient {
       protocolVersion: PROTOCOL_VERSION,
       projectRoot: o.projectRoot,
       trusted: o.trusted,
-      capabilities: { secrets: secrets !== undefined, editor: dirty !== undefined, lsp: lsp !== undefined },
+      capabilities: { secrets: secrets !== undefined, editor: dirty !== undefined, lsp: lsp !== undefined, modelPause: paused !== undefined },
       ...(o.client === undefined ? {} : { client: o.client }),
     });
     try {
