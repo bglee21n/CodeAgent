@@ -338,6 +338,12 @@
           "default": true,
           "markdownDescription": "SVN 서버를 부르는 조회(svn log, svn status -u)를 승인 없이 실행합니다. 끄면 승인을 받습니다(끄기만). CodeAgent 는 이 키를 워크스페이스(.vscode/settings.json)에서만 읽고, 사용자 설정을 좁히는 쪽으로만 적용합니다. VS Code 사용자 설정의 값은 읽지 않습니다(사용자 범위는 %APPDATA%\\CodeAgent\\settings.json).",
           "scope": "resource"
+        },
+        "codeagent.commercial.enabled": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "이 폴더에서 상용(외부) 모델을 쓰지 않으려면 false 로 둡니다(끄기만 — 켜기·프로젝트 허용은 사용자 설정과 codeagent model allow 로만). CodeAgent 는 이 키를 워크스페이스(.vscode/settings.json)에서만 읽고, 사용자 설정을 좁히는 쪽으로만 적용합니다. VS Code 사용자 설정의 값은 읽지 않습니다(사용자 범위는 %APPDATA%\\CodeAgent\\settings.json).",
+          "scope": "resource"
         }
       }
     }

@@ -98,6 +98,7 @@ export * from "./agent/agent.js";
 export * from "./config/narrow.js";
 export * from "./config/layers.js";
 export * from "./config/trust.js";
+export * from "./config/commercial.js";
 export * from "./config/watch.js";
 export * from "./config/editor.js";
 export * from "./project/subprojects.js";

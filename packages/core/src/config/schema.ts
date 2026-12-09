@@ -155,6 +155,18 @@ export const VcsSettingsSchema = z.strictObject({
 });
 export type VcsSettings = z.infer<typeof VcsSettingsSchema>;
 
+/**
+ * 상용(외부) 모델 허용 정책(5단계 M32, PRD 5장·7.6). 기본 차단 — external 모델은 enabled 이고 이 프로젝트가
+ * projects 에 있고 신뢰한 폴더일 때만 고를 수 있다(판정은 config/commercial.ts 한 곳).
+ * 사용자 범위에만 — 워크스페이스는 enabled 를 끄기만 한다. 이 설정을 켠 PC 가 인터넷 가능 PC 다(탐지하지 않는다).
+ */
+export const CommercialSettingsSchema = z.strictObject({
+  enabled: z.boolean().default(false),
+  /** 허용한 프로젝트 폴더(그 아래 폴더도 허용). codeagent model allow 로 더한다 */
+  projects: z.array(z.string().min(1)).default([]),
+});
+export type CommercialSettings = z.infer<typeof CommercialSettingsSchema>;
+
 /** 프로필에 AGENTS.md 상한이 없을 때 */
 export const AGENTS_MD_FILE_CHARS = 12000;
 export const AGENTS_MD_TOTAL_CHARS = 24000;
@@ -344,6 +356,7 @@ export const SettingsSchema = z
     tools: ToolsSettingsSchema,
     mcp: McpSettingsSchema,
     lsp: LspSettingsSchema,
+    commercial: CommercialSettingsSchema.default({ enabled: false, projects: [] }),
   })
   .superRefine((s, ctx) => {
     const serverIds = new Set<string>();

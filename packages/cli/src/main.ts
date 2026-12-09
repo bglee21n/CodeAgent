@@ -14,6 +14,7 @@ import type { CliIo } from "./io.js";
 import { LOGIN_USAGE, QUEUE_USAGE, loginCommand, queueCommand, type SecretAsker } from "./login.js";
 import { MCP_USAGE, mcpCommand } from "./mcp.js";
 import { NEXACRO_USAGE, nexacroCommand } from "./nexacro.js";
+import { MODEL_POLICY_USAGE, modelPolicyCommand } from "./commercial.js";
 import { MODEL_CHECK_USAGE, modelCheck } from "./model-check.js";
 import { RUN_USAGE as RUN_HELP, runCommand } from "./run.js";
 
@@ -38,6 +39,7 @@ const USAGE = [
   "  nexacro index --docs <폴더> [--examples <폴더>]  넥사크로 문서·예제 검색 색인 만들기(사용자 데이터 폴더)",
   "  nexacro search \"<질의>\"     색인에서 찾기(상위 5 조각)",
   "  mcp list|test <id>         MCP 서버를 띄워 도구·등급을 보여 준다(도구는 부르지 않는다)",
+  "  model enable|disable|allow|deny|list  상용(외부) 모델 허용 정책(codeagent model --help)",
   "  model check [옵션]         모델 연결·도구 호출을 실제 서버로 확인한다",
   "                             --model <id> --mode native|json_text|both --reasoning <강도>",
   "",
@@ -131,8 +133,13 @@ export async function run(argv: readonly string[], io: CliIo, deps: MainDeps = {
   }
   if (command === "model") {
     if (rest[0] === "check") return modelCheck(rest.slice(1), io);
-    io.err(MODEL_CHECK_USAGE);
-    return 2;
+    if (rest[0] === undefined || rest[0] === "--help" || rest[0] === "-h") {
+      const usage = [MODEL_POLICY_USAGE, MODEL_CHECK_USAGE].join(String.fromCharCode(10));
+      if (rest[0] === undefined) io.err(usage);
+      else io.out(usage);
+      return rest[0] === undefined ? 2 : 0;
+    }
+    return modelPolicyCommand(rest, io);
   }
   io.err(`알 수 없는 명령: ${command}`);
   io.err("codeagent --help 로 명령을 확인하세요.");

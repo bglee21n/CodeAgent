@@ -88,6 +88,7 @@ import {
   SecretGetResultSchema,
   EditorConfirmOverwriteResultSchema,
   TaskModelPausedResultSchema,
+  TaskExternalConsentResultSchema,
   EditorDirtyFilesResultSchema,
   TaskCancelParamsSchema,
   TaskHistoryParamsSchema,
@@ -108,6 +109,7 @@ import {
   type SecretGetParams,
   type EditorConfirmOverwriteParams,
   type TaskModelPausedParams,
+  type TaskExternalConsentParams,
   type EditorDirtyFilesParams,
   type SettingsSummary,
   type TaskEventParams,
@@ -283,6 +285,7 @@ export class CoreServer {
       ...(params.capabilities.editor === true ? { beforeWrite: this.beforeWrite } : {}),
       ...(params.capabilities.lsp === true ? { lsp: this.lsp } : {}),
       ...(params.capabilities.modelPause === true ? { onModelFailure: this.onModelFailure } : {}),
+      ...(params.capabilities.externalConsent === true ? { onExternalConsent: this.onExternalConsent } : {}),
       ...(this.options.gitExe === undefined ? {} : { gitExe: this.options.gitExe }),
       ...(this.options.watchIntervalMs === undefined ? {} : { watchIntervalMs: this.options.watchIntervalMs }),
     });
@@ -350,6 +353,21 @@ export class CoreServer {
       const params: TaskModelPausedParams = failure;
       const answer = TaskModelPausedResultSchema.safeParse(await this.connection.sendRequest(Methods.taskModelPaused, params, source.token));
       return answer.success && answer.data.resume;
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+    }
+  };
+
+  /** 처음 외부(상용) 공급자로 보내기 전(5단계 M32): 확장에 묻는다. 답이 없거나 잘못되면 보내지 않는다 */
+  private readonly onExternalConsent = async (request: TaskExternalConsentParams, signal?: AbortSignal): Promise<boolean> => {
+    const source = new CancellationTokenSource();
+    const onAbort = (): void => source.cancel();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      const answer = TaskExternalConsentResultSchema.safeParse(await this.connection.sendRequest(Methods.taskExternalConsent, request, source.token));
+      return answer.success && answer.data.allow;
+    } catch {
+      return false;
     } finally {
       signal?.removeEventListener("abort", onAbort);
     }

@@ -276,6 +276,20 @@ export function applyWorkspace(user: Settings, workspace: unknown): WorkspaceRes
         });
         break;
 
+      case "commercial":
+        // 상용 모델은 끄기만(5단계 M32). 허용 프로젝트 목록은 사용자 범위에만 — 저장소가 스스로를 허용하지 못한다
+        section(top, value, {
+          enabled: (key, v) => {
+            if (typeof v !== "boolean") return reject(key, "true 또는 false 입니다");
+            if (v && !settings.commercial.enabled) return reject(key, "워크스페이스는 상용 모델을 켤 수 없습니다");
+            if (v !== settings.commercial.enabled) {
+              settings.commercial.enabled = v;
+              applied.push(key);
+            }
+          },
+        });
+        break;
+
       case "lsp": {
         // 편집 뒤 진단은 권한이 아니라 되돌림이라 켜고 끄기를 모두 받는다(4단계 M27). 대기·상한은 사용자 범위에만
         const l = settings.lsp;

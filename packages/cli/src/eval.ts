@@ -16,6 +16,7 @@ import {
   mergeSettings,
   parseSettings,
   newTaskId,
+  assertCommercialEnabled,
   resolveModel,
   settingsFile,
 } from "@codeagent/core";
@@ -101,6 +102,7 @@ export async function evalCommand(args: readonly string[], io: CliIo): Promise<n
       settings = parseSettings(mergeSettings(settings, fragment), fragmentFile);
     }
     const resolved = resolveModel(settings, parsed.values.get("model"));
+    assertCommercialEnabled(settings, resolved.connection, "평가 모델");
     setup = { dirs, settings, resolved, provider: createProvider(resolved, settings) };
   } catch (error) {
     io.err(error instanceof SettingsError || error instanceof ModelError ? error.message : String(error));

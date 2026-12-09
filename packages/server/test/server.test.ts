@@ -602,6 +602,93 @@ describe.runIf(process.platform === "win32")("모델 서버 장애 일시 정지
     const second: TaskStartResult = await plain.conn.sendRequest(Methods.taskStart, { goal: "답하라", mode: "auto" });
     expect((await plain.finished(second.taskId)).result?.status).toBe("failed");
   }, 60000);
+
+  it("상용 모델(M32): 허용 전에는 목록에 없고 고를 수 없다. 허용 뒤 처음 보낼 때 task/externalConsent 로 묻고, 거절·능력 없음이면 보내지 않는다", async () => {
+    model = await startFakeServer(say("끝났습니다."), say("또 끝났습니다."));
+    const writeExternal = (commercial: Record<string, unknown>): void => {
+      mkdirSync(path.join(home, "config"), { recursive: true });
+      writeFileSync(
+        path.join(home, "config", "settings.json"),
+        JSON.stringify({
+          models: [
+            { id: "local-gemma", baseUrl: model?.url, model: "fake", profile: "gemma-small", external: false },
+            { id: "cloud", baseUrl: model?.url, model: "big", profile: "gemma-small", external: true },
+          ],
+          retry: { attempts: 1, baseDelayMs: 0, maxDelayMs: 0 },
+          commercial,
+        }),
+      );
+    };
+    writeExternal({ enabled: true, projects: [] });
+    const blocked = connect();
+    const init = await initialize(blocked, { capabilities: { externalConsent: true } });
+    expect(init.settings.models.map((m) => m.id)).toEqual(["local-gemma"]);
+    expect((await errorOf(blocked.conn.sendRequest(Methods.configSet, { model: "cloud" }))).message).toContain("허용 목록에 없습니다");
+    expect((await errorOf(blocked.conn.sendRequest(Methods.taskStart, { goal: "답하라", model: "cloud" }))).code).toBe(ErrorCodes.settings);
+
+    writeExternal({ enabled: true, projects: [project] });
+    // 확장이 물을 수 없으면(능력 없음) 보내지 않는다
+    const noAsk = connect();
+    await initialize(noAsk);
+    const refused: TaskStartResult = await noAsk.conn.sendRequest(Methods.taskStart, { goal: "답하라", model: "cloud", plan: false, mode: "auto" });
+    expect((await noAsk.finished(refused.taskId)).error).toContain("확인이 필요한데");
+    // 거절
+    const asked: string[] = [];
+    let answer = false;
+    const client = connect((conn) =>
+      conn.onRequest(Methods.taskExternalConsent, (p: { modelId: string; provider: string; redaction: boolean }) => {
+        asked.push(`${p.modelId}@${p.provider}:${String(p.redaction)}`);
+        return { allow: answer };
+      }),
+    );
+    await initialize(client, { capabilities: { externalConsent: true } });
+    const declined: TaskStartResult = await client.conn.sendRequest(Methods.taskStart, { goal: "답하라", model: "cloud", plan: false, mode: "auto" });
+    expect((await client.finished(declined.taskId)).error).toContain("확인하지 않아");
+    expect(model.requests).toHaveLength(0);
+    // 허용 — 보내고, 같은 프로젝트·공급자는 다시 묻지 않는다
+    answer = true;
+    const first: TaskStartResult = await client.conn.sendRequest(Methods.taskStart, { goal: "답하라", model: "cloud", plan: false, mode: "auto" });
+    expect((await client.finished(first.taskId)).result?.status).toBe("done");
+    const again: TaskStartResult = await client.conn.sendRequest(Methods.taskStart, { goal: "답하라", model: "cloud", plan: false, mode: "auto" });
+    expect((await client.finished(again.taskId)).result?.status).toBe("done");
+    expect(asked).toEqual([`cloud@${new URL(model.url).origin}:false`, `cloud@${new URL(model.url).origin}:false`]);
+    expect(model.requests).toHaveLength(2);
+  }, 60000);
+
+  it("상용 모델(M32): 작업 중 사용자 설정이 상용 모델을 끄면 더 보내지 않고 작업을 멈춘다", async () => {
+    model = await startFakeServer(editCall(), say("끝났습니다."));
+    const settingsPath = path.join(home, "config", "settings.json");
+    const write = (enabled: boolean): void => {
+      mkdirSync(path.join(home, "config"), { recursive: true });
+      writeFileSync(
+        settingsPath,
+        JSON.stringify({
+          models: [
+            { id: "local-gemma", baseUrl: model?.url, model: "fake", profile: "gemma-small", external: false },
+            { id: "cloud", baseUrl: model?.url, model: "big", profile: "gemma-small", external: true },
+          ],
+          retry: { attempts: 1, baseDelayMs: 0, maxDelayMs: 0 },
+          commercial: { enabled, projects: [project] },
+        }),
+      );
+    };
+    write(true);
+    const client: Client = connect((conn) => {
+      conn.onRequest(Methods.taskExternalConsent, () => ({ allow: true }));
+      conn.onRequest(Methods.approvalRequest, async (): Promise<ApprovalResponse> => {
+        const before = client.configChanges.length;
+        write(false);
+        for (let i = 0; i < 100 && client.configChanges.length === before; i++) await new Promise((r) => setTimeout(r, 20));
+        return { approved: true };
+      });
+    });
+    await initialize(client, { capabilities: { externalConsent: true } });
+    const started: TaskStartResult = await client.conn.sendRequest(Methods.taskStart, { goal: "고쳐라", model: "cloud", plan: false, mode: "approve" });
+    const done = await client.finished(started.taskId);
+    expect(done.result?.status).toBe("cancelled");
+    expect(model.requests).toHaveLength(1);
+    expect(client.configChanges.at(-1)?.settings.models.map((m) => m.id)).toEqual(["local-gemma"]);
+  }, 60000);
 });
 
 describe.runIf(process.platform === "win32")("사용자 동시 편집(M23)", () => {

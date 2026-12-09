@@ -16,6 +16,7 @@ import {
   type ReasoningLevel,
 } from "@codeagent/core";
 import { createCliApprover, createCliModelFailure, type LineAsker } from "./approval.js";
+import { createCliExternalConsent } from "./commercial.js";
 import { parseArgs } from "./args.js";
 import type { CliIo } from "./io.js";
 import { TaskRenderer } from "./render.js";
@@ -95,7 +96,7 @@ export async function runCommand(args: readonly string[], io: CliIo, deps: RunDe
       trusted,
       dirs,
       approver: createCliApprover(io, deps.asker),
-      ...(deps.interactive === true ? { onModelFailure: createCliModelFailure(io, deps.asker) } : {}),
+      ...(deps.interactive === true ? { onModelFailure: createCliModelFailure(io, deps.asker), onExternalConsent: createCliExternalConsent(io, deps.asker) } : {}),
       onEvent: (event) => renderer.render(event),
     });
   } catch (error) {
@@ -119,7 +120,14 @@ export async function runCommand(args: readonly string[], io: CliIo, deps: RunDe
       io.err(error instanceof SettingsError || error instanceof ModelError ? error.message : String(error));
       return 2;
     }
-    result = await session.run(task, io.signal);
+    try {
+      result = await session.run(task, io.signal);
+    } catch (error) {
+      // 상용 모델 허용·처음 보낼 때 확인(5단계 M32)은 작업을 시작하기 전에 막는다
+      if (!(error instanceof SettingsError)) throw error;
+      io.err(error.message);
+      return 2;
+    }
     if (deps.interactive === true && trusted && result.status !== "cancelled") await offerRules(session, task, io, deps.asker);
   } finally {
     session.close();

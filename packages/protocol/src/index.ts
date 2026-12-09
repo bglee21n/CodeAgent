@@ -71,6 +71,8 @@ export const Methods = {
   editorConfirmOverwrite: "editor/confirmOverwrite",
   /** 코어 → 확장 요청(PRD 7.7): 모델 서버 장애로 작업을 일시 정지했다 — 다시 시도할지. capabilities.modelPause 일 때만 */
   taskModelPaused: "task/modelPaused",
+  /** 코어 → 확장 요청(5단계 M32): 이 프로젝트에서 외부(상용) 공급자로 처음 보내도 되는지. capabilities.externalConsent 일 때만 */
+  taskExternalConsent: "task/externalConsent",
   /** 코어 → 확장 요청(4단계 M27): 파일의 진단(오류·경고). capabilities.lsp 일 때만 */
   editorLspDiagnostics: "editor/lspDiagnostics",
   /** 코어 → 확장 요청(M27): 정의 위치 */
@@ -142,6 +144,8 @@ export const InitializeParamsSchema = z.object({
       lsp: z.boolean().optional(),
       /** task/modelPaused 에 답한다(PRD 7.7). 없으면 모델 서버 장애가 작업 실패로 끝난다 */
       modelPause: z.boolean().optional(),
+      /** task/externalConsent 에 답한다(5단계 M32). 없으면 확인받지 않은 외부 모델로 작업을 시작하지 않는다 */
+      externalConsent: z.boolean().optional(),
     })
     .default({}),
   /** 화면 이름·버전(로그용) */
@@ -464,6 +468,19 @@ export interface TaskModelPausedParams {
 }
 export const TaskModelPausedResultSchema = z.object({ resume: z.boolean() });
 export type TaskModelPausedResult = z.input<typeof TaskModelPausedResultSchema>;
+
+/** task/externalConsent(5단계 M32): 처음 외부로 보내기 전 확인. 답은 사용자 데이터 폴더에 남아 다시 묻지 않는다 */
+export interface TaskExternalConsentParams {
+  projectRoot: string;
+  modelId: string;
+  model: string;
+  /** 공급자 주소(origin) */
+  provider: string;
+  /** 외부 전송 비밀값 필터가 켜져 있는지 */
+  redaction: boolean;
+}
+export const TaskExternalConsentResultSchema = z.object({ allow: z.boolean() });
+export type TaskExternalConsentResult = z.input<typeof TaskExternalConsentResultSchema>;
 
 /**
  * LSP(4단계 M27). 경로는 프로젝트 기준 상대 경로('/' 구분), 줄·열은 1부터(열은 UTF-16 단위 — VS Code 와 같다).

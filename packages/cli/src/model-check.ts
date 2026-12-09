@@ -13,6 +13,7 @@ import {
   loadSettings,
   probeGateway,
   describeQueue,
+  assertCommercialEnabled,
   resolveModel,
   settingsFile,
   type ChatMessage,
@@ -73,6 +74,7 @@ export async function modelCheck(args: readonly string[], io: CliIo): Promise<nu
   try {
     const loaded = loadSettings(settingsFile(agentDirs()));
     const resolved = resolveModel(loaded.settings, parsed.values.get("model"));
+    assertCommercialEnabled(loaded.settings, resolved.connection, "모델 확인");
     provider = createProvider(resolved, loaded.settings);
     profile = resolved.profile;
     io.out(`설정: ${loaded.file ?? "기본값(설정 파일 없음)"}`);

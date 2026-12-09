@@ -19,6 +19,8 @@ import {
   type EditorConfirmOverwriteResult,
   type TaskModelPausedParams,
   type TaskModelPausedResult,
+  type TaskExternalConsentParams,
+  type TaskExternalConsentResult,
   type EditorLspDiagnosticsParams,
   type EditorLspDiagnosticsResult,
   type EditorLspLocationsResult,
@@ -52,6 +54,8 @@ export interface CoreHost {
   confirmOverwrite?(params: EditorConfirmOverwriteParams, token: CancellationToken): Promise<EditorConfirmOverwriteResult>;
   /** 있으면 capabilities.modelPause = true (PRD 7.7): 모델 서버 장애로 멈춘 작업을 다시 시도할지 */
   modelPaused?(params: TaskModelPausedParams, token: CancellationToken): Promise<TaskModelPausedResult>;
+  /** 있으면 capabilities.externalConsent = true (5단계 M32): 이 프로젝트에서 외부 공급자로 처음 보내도 되는지 */
+  externalConsent?(params: TaskExternalConsentParams, token: CancellationToken): Promise<TaskExternalConsentResult>;
   /** 있으면 capabilities.lsp = true (4단계 M27) */
   lsp?: {
     diagnostics(params: EditorLspDiagnosticsParams, token: CancellationToken): Promise<EditorLspDiagnosticsResult>;
@@ -147,6 +151,8 @@ export class CoreClient {
     if (confirm !== undefined) conn.onRequest(Methods.editorConfirmOverwrite, (p: EditorConfirmOverwriteParams, token) => confirm(p, token));
     const paused = o.host.modelPaused?.bind(o.host);
     if (paused !== undefined) conn.onRequest(Methods.taskModelPaused, (p: TaskModelPausedParams, token) => paused(p, token));
+    const consent = o.host.externalConsent?.bind(o.host);
+    if (consent !== undefined) conn.onRequest(Methods.taskExternalConsent, (p: TaskExternalConsentParams, token) => consent(p, token));
     const lsp = o.host.lsp;
     if (lsp !== undefined) {
       conn.onRequest(Methods.editorLspDiagnostics, (p: EditorLspDiagnosticsParams, token) => lsp.diagnostics(p, token));
@@ -161,7 +167,7 @@ export class CoreClient {
       protocolVersion: PROTOCOL_VERSION,
       projectRoot: o.projectRoot,
       trusted: o.trusted,
-      capabilities: { secrets: secrets !== undefined, editor: dirty !== undefined, lsp: lsp !== undefined, modelPause: paused !== undefined },
+      capabilities: { secrets: secrets !== undefined, editor: dirty !== undefined, lsp: lsp !== undefined, modelPause: paused !== undefined, externalConsent: consent !== undefined },
       ...(o.client === undefined ? {} : { client: o.client }),
     });
     try {

@@ -7,6 +7,7 @@ import type { EditorLsp } from "../tools/lsp-tools.js";
 import { Agent, type BeforeWrite, type ModelFailureHandler, type TaskResult } from "../agent/agent.js";
 import type { TaskEvent } from "../agent/events.js";
 import { newTaskId } from "../agent/log.js";
+import { ExternalConsentStore, commercialAccess, providerOrigin } from "../config/commercial.js";
 import { loadLayers, workspaceSettingsFile, type EffectiveSettings } from "../config/layers.js";
 import { SettingsError, resolveModel, type ResolvedModel } from "../config/load.js";
 import { REASONING_LEVELS, type ReasoningLevel, type Settings } from "../config/schema.js";
@@ -48,7 +49,23 @@ export interface ProjectSessionOptions {
   lsp?: EditorLsp;
   /** 모델 서버 장애 시 일시 정지하고 묻는다(PRD 7.7). 없으면 작업이 failed 로 끝난다 */
   onModelFailure?: ModelFailureHandler;
+  /**
+   * 이 프로젝트에서 외부(상용) 공급자로 처음 보내기 전에 묻는다(5단계 M32). 답은 사용자 데이터 폴더에 남아
+   * 같은 프로젝트·공급자는 다시 묻지 않는다. 없으면 확인받지 않은 외부 모델로는 작업을 시작하지 않는다(닫힌 쪽).
+   */
+  onExternalConsent?: ExternalConsentHandler;
 }
+
+export interface ExternalConsentRequest {
+  projectRoot: string;
+  modelId: string;
+  model: string;
+  /** 공급자 주소(origin) */
+  provider: string;
+  /** 외부 전송 비밀값 필터가 켜져 있는지(M33 전에는 false) */
+  redaction: boolean;
+}
+export type ExternalConsentHandler = (request: ExternalConsentRequest, signal?: AbortSignal) => Promise<boolean>;
 
 export interface SettingsReload {
   effective: EffectiveSettings;
@@ -109,7 +126,7 @@ export class ProjectSession {
   private readonly userFile: string;
   private readonly dirs: AgentDirs;
   private selection: SessionSelection = {};
-  private active: { agent: Agent; modeFixed: boolean } | undefined;
+  private active: { agent: Agent; modeFixed: boolean; model: string; abort: AbortController } | undefined;
   private closed = false;
   /** MCP 서버(4단계 M26) — 첫 작업에서 띄우고 세션이 닫히면 끝낸다 */
   private mcpHub: McpHub | undefined;
@@ -145,6 +162,42 @@ export class ProjectSession {
     return this.selection;
   }
 
+  /** 모델 고르기. 상용 정책이 걸러 낸 모델이면 그 이유를 알린다 */
+  private resolve(settings: Settings, id?: string, effective: EffectiveSettings = this.current): ResolvedModel {
+    const wanted = id ?? settings.defaultModel;
+    const commercial = effective.commercial;
+    if (commercial !== undefined && !commercial.access.allowed && (commercial.blocked.includes(wanted) || settings.models.length === 0)) {
+      const which = commercial.blocked.includes(wanted) ? `${wanted}: ` : "";
+      throw new SettingsError("모델 선택", [`${which}외부(상용) 모델 — ${commercial.access.message}`]);
+    }
+    return resolveModel(settings, id);
+  }
+
+  private get consents(): ExternalConsentStore {
+    return new ExternalConsentStore(this.dirs.dataDir);
+  }
+
+  /** 외부 모델이면 지금 설정으로 다시 허용을 보고, 처음이면 확인을 받는다. 안 되면 SettingsError */
+  private async ensureExternal(model: ResolvedModel, signal?: AbortSignal): Promise<void> {
+    if (!model.connection.external) return;
+    const access = commercialAccess(this.current.settings, { projectRoot: this.options.projectRoot, trusted: this.options.trusted });
+    if (!access.allowed || !this.current.settings.models.some((m) => m.id === model.connection.id)) {
+      throw new SettingsError("모델 선택", [`${model.connection.id}: 외부(상용) 모델 — ${access.allowed ? "설정에서 빠졌습니다" : access.message}`]);
+    }
+    const store = this.consents;
+    if (store.has(this.options.projectRoot, model.connection)) return;
+    const ask = this.options.onExternalConsent;
+    if (ask === undefined) {
+      throw new SettingsError("모델 선택", [`${model.connection.id}: 이 프로젝트에서 외부 모델로 처음 보내려면 확인이 필요한데 물을 화면이 없습니다(대화형 터미널이나 VS Code 에서 한 번 시작하세요)`]);
+    }
+    const ok = await ask(
+      { projectRoot: this.options.projectRoot, modelId: model.connection.id, model: model.connection.model, provider: providerOrigin(model.connection), redaction: false },
+      signal,
+    );
+    if (!ok) throw new SettingsError("모델 선택", [`${model.connection.id}: 외부 모델로 보내는 것을 확인하지 않아 작업을 시작하지 않았습니다`]);
+    store.add(this.options.projectRoot, model.connection);
+  }
+
   private load(): EffectiveSettings {
     return loadLayers({ userFile: this.userFile, projectRoot: this.options.projectRoot, trusted: this.options.trusted });
   }
@@ -169,6 +222,11 @@ export class ProjectSession {
     const previous = this.current;
     this.current = next;
     const autoAllowed = allowedModes(next.settings, this.options.trusted).includes("auto");
+    if (this.active !== undefined && next.commercial?.blocked.includes(this.active.model) === true) {
+      // 진행 중 작업의 외부 모델이 막혔다 — 더 보내지 않고 작업을 멈춘다(다음 모델 호출 전에)
+      this.active.agent.reportConfigError(`외부(상용) 모델 ${this.active.model} 이 설정에서 막혀 작업을 멈춥니다 — ${next.commercial.access.allowed ? "" : next.commercial.access.message}`);
+      this.active.abort.abort();
+    }
     if (this.active !== undefined) {
       this.active.agent.updateSettings(next.settings, { applied, rejected });
       if (!this.active.modeFixed && next.settings.policy.defaultMode !== previous.settings.policy.defaultMode) {
@@ -181,7 +239,15 @@ export class ProjectSession {
     const rest = { ...this.selection };
     if (rest.model !== undefined && !next.settings.models.some((m) => m.id === rest.model)) delete rest.model;
     if (rest.mode === "auto" && !autoAllowed) delete rest.mode;
-    if (rest.reasoning !== undefined && !reasoningLevels(resolveModel(next.settings, rest.model)).includes(rest.reasoning)) delete rest.reasoning;
+    if (rest.reasoning !== undefined) {
+      let levels: ReasoningLevel[] = [];
+      try {
+        levels = reasoningLevels(this.resolve(next.settings, rest.model, next));
+      } catch {
+        // 고를 모델이 없다(상용 정책이 모두 걸렀다) — 강도도 버린다
+      }
+      if (!levels.includes(rest.reasoning)) delete rest.reasoning;
+    }
     this.selection = rest;
     this.options.onReload?.({ effective: next, applied, rejected });
   }
@@ -199,8 +265,12 @@ export class ProjectSession {
       throw new SettingsError("모드 선택", [why]);
     }
     const modelId = change.model ?? this.selection.model;
-    const model = resolveModel(settings, modelId);
+    const model = this.resolve(settings, modelId);
     const levels = reasoningLevels(model);
+    // 진행 중 작업을 처음 쓰는 외부 공급자로 바꾸지 않는다 — 확인은 작업을 시작할 때 받는다
+    if (this.active !== undefined && change.model !== undefined && model.connection.external && !this.consents.has(this.options.projectRoot, model.connection)) {
+      throw new SettingsError("모델 선택", [`${model.connection.id}: 이 프로젝트에서 처음 쓰는 외부 모델은 새 작업을 시작할 때 고르세요(보내기 전 확인을 받습니다)`]);
+    }
     if (change.reasoning !== undefined && !levels.includes(change.reasoning)) {
       throw new SettingsError("추론 강도", [`${model.connection.id} 의 프로필이 지원하지 않는 강도: ${String(change.reasoning)} (${levels.join("|")} 중 하나)`]);
     }
@@ -216,6 +286,7 @@ export class ProjectSession {
         this.active.modeFixed = true;
       }
       if (provider !== undefined) {
+        this.active.model = model.connection.id;
         this.active.agent.switchModel({
           provider,
           profile: model.profile,
@@ -232,7 +303,7 @@ export class ProjectSession {
 
   /** 모델 연결 하나를 만든다(대기 순번 조회 등). 없는 모델·비밀값이 없으면 SettingsError */
   provider(modelId?: string): { model: ResolvedModel; provider: OpenAICompatibleProvider } {
-    const model = resolveModel(this.current.settings, modelId ?? this.selection.model);
+    const model = this.resolve(this.current.settings, modelId ?? this.selection.model);
     return { model, provider: createProvider(model, this.current.settings, process.env, this.options.providerDeps) };
   }
 
@@ -240,7 +311,7 @@ export class ProjectSession {
   prepare(request: TaskRequest, onEvent?: (event: TaskEvent) => void): PreparedTask {
     if (this.closed) throw new Error("세션이 닫혔습니다");
     const settings = this.current.settings;
-    const model = resolveModel(settings, request.model ?? this.selection.model);
+    const model = this.resolve(settings, request.model ?? this.selection.model);
     const provider = createProvider(model, settings, process.env, this.options.providerDeps);
     const mode = request.mode ?? this.selection.mode ?? settings.policy.defaultMode;
     if (mode === "auto" && !settings.policy.allowAuto) throw new SettingsError("모드 선택", ["설정(policy.allowAuto)이 자동 모드를 막았습니다"]);
@@ -277,10 +348,18 @@ export class ProjectSession {
   /** 준비한 작업을 돌린다. 한 세션에 작업은 하나씩 */
   async run(task: PreparedTask, signal?: AbortSignal): Promise<TaskResult> {
     if (this.active !== undefined) throw new Error("이미 진행 중인 작업이 있습니다");
-    this.active = { agent: task.agent, modeFixed: task.modeFixed };
+    // 외부(상용) 모델이면 지금 설정으로 다시 허용을 보고, 이 프로젝트·공급자에서 처음이면 확인을 받는다(5단계 M32)
+    await this.ensureExternal(task.model, signal);
+    // 작업 중 설정이 상용 모델을 막으면(reload) 세션이 작업을 멈출 수 있게 신호를 하나 더 둔다
+    const abort = new AbortController();
+    const onAbort = (): void => abort.abort();
+    if (signal?.aborted === true) abort.abort();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    this.active = { agent: task.agent, modeFixed: task.modeFixed, model: task.model.connection.id, abort };
     try {
-      return await task.agent.run(task.goal, signal, task.taskId);
+      return await task.agent.run(task.goal, abort.signal, task.taskId);
     } finally {
+      signal?.removeEventListener("abort", onAbort);
       this.active = undefined;
     }
   }

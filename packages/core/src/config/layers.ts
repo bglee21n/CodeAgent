@@ -6,6 +6,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { parseJsonc } from "../vcs/exec.js";
+import { applyCommercialPolicy, type CommercialAccess } from "./commercial.js";
 import { loadSettings } from "./load.js";
 import { applyWorkspace, workspaceSection, type Rejection } from "./narrow.js";
 import type { Settings } from "./schema.js";
@@ -32,6 +33,8 @@ export interface EffectiveSettings {
   /** 사용자 파일이 바꾼 키(점으로 이은 경로) */
   userKeys: string[];
   workspace?: WorkspaceLayerInfo;
+  /** 상용 모델 허용 정책(5단계 M32). 프로젝트가 있을 때만 — 걸러 낸 외부 모델과 그 이유 */
+  commercial?: { blocked: string[]; access: CommercialAccess };
 }
 
 export interface LoadLayersOptions {
@@ -78,7 +81,10 @@ export function loadLayers(options: LoadLayersOptions): EffectiveSettings {
 
   const layer = workspaceLayer(user.settings, options.projectRoot, options.trusted);
   result.workspace = layer.info;
-  result.settings = layer.settings;
+  // 워크스페이스가 끈 값(commercial.enabled)까지 본 뒤 외부 모델을 거른다
+  const policy = applyCommercialPolicy(layer.settings, { projectRoot: options.projectRoot, trusted: options.trusted });
+  result.settings = policy.settings;
+  result.commercial = { blocked: policy.blocked, access: policy.access };
   return result;
 }
 

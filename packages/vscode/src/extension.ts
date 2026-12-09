@@ -46,6 +46,7 @@ export function activate(context: vscode.ExtensionContext): CodeAgentApi {
       confirmOverwrite: (params, token) => confirmOverwrite(folder, params, token),
       // 모델 서버 장애(PRD 7.7): 작업은 멈춘 채 답을 기다린다 — 다시 시도하거나 중지한다
       modelPaused: (params, token) => askModelPaused(folder, params, token),
+      externalConsent: (params, token) => askExternalConsent(folder, params, token),
       // 편집기 언어 기능(M27): 진단·정의·참조
       lsp: {
         diagnostics: (params, token) => lspDiagnostics(folder, params, token),
@@ -171,6 +172,39 @@ const RETRY = "다시 시도";
 const STOP = "작업 중지";
 
 /** 모델 서버 장애로 멈춘 작업(PRD 7.7). 알림을 닫으면 중지로 본다. 작업을 취소하면(토큰) 알림 답을 기다리지 않는다 */
+const SEND_EXTERNAL = "보내기 허용";
+
+/**
+ * 처음 외부(상용) 공급자로 보내기 전(5단계 M32): 모달 확인. 닫으면 보내지 않는다.
+ * 답은 코어가 사용자 데이터 폴더에 남긴다(이 프로젝트·공급자는 다시 묻지 않는다).
+ */
+async function askExternalConsent(
+  folder: vscode.WorkspaceFolder,
+  params: { modelId: string; model: string; provider: string; redaction: boolean },
+  token: vscode.CancellationToken | { isCancellationRequested: boolean; onCancellationRequested: (cb: () => void) => unknown },
+): Promise<{ allow: boolean }> {
+  const cancelled = new Promise<undefined>((resolve) => token.onCancellationRequested(() => resolve(undefined)));
+  const filter = params.redaction ? "켜짐" : "없음";
+  const choice = await Promise.race([
+    vscode.window.showWarningMessage(
+      `CodeAgent(${folder.name}): 이 프로젝트의 코드를 외부 모델로 처음 보냅니다.`,
+      {
+        modal: true,
+        detail: [
+          `모델: ${params.modelId} (${params.model})`,
+          `공급자: ${params.provider}`,
+          `비밀값 필터: ${filter}`,
+          "",
+          "허용하면 이 프로젝트·공급자는 다시 묻지 않습니다(codeagent model deny 로 거둘 수 있습니다).",
+        ].join("\n"),
+      },
+      SEND_EXTERNAL,
+    ),
+    cancelled,
+  ]);
+  return { allow: choice === SEND_EXTERNAL };
+}
+
 async function askModelPaused(
   folder: vscode.WorkspaceFolder,
   params: { code: string; message: string },

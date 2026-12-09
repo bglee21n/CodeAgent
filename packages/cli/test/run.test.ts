@@ -237,3 +237,63 @@ describe.runIf(process.platform === "win32")("codeagent run · checkpoint", () =
     expect((await cli(["run", "--help"])).out).toContain("--no-verify");
   });
 });
+
+describe.runIf(process.platform === "win32")("codeagent model enable|allow|deny|list · 처음 보낼 때 확인(M32)", () => {
+  function writeExternal(baseUrl: string): void {
+    mkdirSync(path.join(home, "config"), { recursive: true });
+    writeFileSync(
+      path.join(home, "config", "settings.json"),
+      JSON.stringify({
+        models: [
+          { id: "local-gemma", baseUrl, model: "fake", profile: "gemma-small", external: false },
+          { id: "cloud", baseUrl, model: "big", profile: "gemma-small", external: true },
+        ],
+        retry: { attempts: 1, baseDelayMs: 0, maxDelayMs: 0 },
+      }),
+    );
+  }
+  async function interactive(args: string[], answers: string[]): Promise<{ code: number; out: string }> {
+    const out: string[] = [];
+    const asker: LineAsker = { question: () => Promise.resolve(answers.shift() ?? "") };
+    const code = await run(args, { out: (l) => out.push(l), err: (l) => out.push(l) }, { asker, interactive: true });
+    return { code, out: out.join("\n") };
+  }
+
+  it("허용 전에는 고를 수 없고, 허용 뒤 처음 한 번 묻는다. deny 하면 다시 막힌다", async () => {
+    server = await startFakeServer(sse(delta({ content: "끝났습니다." }, "stop")));
+    writeExternal(server.url);
+    await cli(["trust", "add", project]);
+    const task = ["run", "답하라", "--project", project, "--model", "cloud", "--no-plan", "--mode", "auto"];
+
+    const off = await interactive(task, []);
+    expect(off.code).toBe(2);
+    expect(off.out).toContain("상용 모델이 꺼져 있습니다");
+
+    expect((await cli(["model", "enable"])).code).toBe(0);
+    const notAllowed = await interactive(task, []);
+    expect(notAllowed.out).toContain("허용 목록에 없습니다");
+    expect((await cli(["model", "allow", project])).code).toBe(0);
+    expect((await cli(["model", "list"])).out).toContain(project);
+
+    // 비대화형(묻는 곳 없음)이면 보내지 않는다
+    const batch = await cli(task);
+    expect(batch.code).toBe(2);
+    expect(batch.out).toContain("확인이 필요한데");
+    const declined = await interactive(task, ["n"]);
+    expect(declined.out).toContain("외부 모델로 처음 보냅니다");
+    expect(declined.code).toBe(2);
+    expect(server.requests).toHaveLength(0);
+
+    const accepted = await interactive(task, ["y"]);
+    expect(accepted.code).toBe(0);
+    const again = await interactive(task, []);
+    expect(again.out).not.toContain("처음 보냅니다");
+    expect(again.code).toBe(0);
+    expect((await cli(["model", "list"])).out).toContain("처음 보낼 때 확인한 기록");
+
+    const denied = await cli(["model", "deny", project]);
+    expect(denied.out).toContain("확인 기록 1건 삭제");
+    expect((await interactive(task, [])).out).toContain("허용 목록에 없습니다");
+    expect((await cli(["model", "nope"])).code).toBe(2);
+  }, 60000);
+});
