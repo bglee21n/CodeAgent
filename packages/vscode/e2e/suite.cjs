@@ -29,8 +29,63 @@ async function step(name, body) {
   }
 }
 
+/**
+ * 실제 모델(--real): 로컬 Ollama 로 작은 버그 하나. 파일 수정은 diff 편집기의 ✓ 명령으로 승인하고,
+ * 그 밖의 명령 승인은 이유를 붙여 거절한다(검증 명령은 자동). 모델 답이 달라도 되는 것만 본다.
+ */
+async function runReal(folder) {
+  const ext = vscode.extensions.getExtension("codeagent.codeagent-vscode");
+  const api = await ext.activate();
+  const file = path.join(folder.uri.fsPath, "calc.js");
+  const v = api.chat.viewFor(folder);
+  let result;
+  await step("코어 시작", async () => {
+    const core = await api.chat.ensureCore(v);
+    console.log(`    모델 ${core.info.settings.defaultModel}, 모드 ${core.info.selection.mode ?? core.info.settings.defaultMode}`);
+  });
+  await step("실제 모델로 작업: diff 승인 → 검증 → 완료", async () => {
+    const done = api.chat.waitFinished(folder);
+    const goal = "calc.js 의 add 함수가 두 수를 빼고 있다. 더하도록 고쳐라. npm test 가 통과해야 한다.";
+    assert.ok(await api.chat.startTask(goal, folder), "작업을 시작하지 못했습니다");
+    let settled = false;
+    let approvedDiffs = 0;
+    let rejected = 0;
+    done.then(() => (settled = true));
+    const end = Date.now() + 300000;
+    while (!settled) {
+      if (Date.now() > end) throw new Error("5분 안에 끝나지 않았습니다");
+      const doc = vscode.window.activeTextEditor?.document;
+      if (doc?.uri.scheme === "codeagent-proposed" && api.approvals.flow.forDocument(doc.uri.toString()) !== undefined) {
+        await vscode.commands.executeCommand("codeagent.approveProposal", doc.uri);
+        approvedDiffs++;
+      } else {
+        for (const e of v.state.snapshot().entries) {
+          if (e.kind === "approval" && e.state === "pending" && e.tool !== "edit_file" && e.tool !== "write_file") {
+            api.chat.answer(e.id, { approved: false, feedback: "이 시험에서는 그 명령을 쓰지 말고 파일만 고쳐라" }, folder.uri.toString());
+            rejected++;
+          }
+        }
+      }
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    result = (await done).result;
+    const entries = v.state.snapshot().entries;
+    const kinds = entries.map((e) => e.kind);
+    console.log(`    상태 ${result?.status}, ${result?.steps}단계, diff 승인 ${approvedDiffs}회, 명령 거절 ${rejected}회, 검증 ${kinds.filter((k) => k === "verify").length}회`);
+    console.log(`    요약: ${String(result?.summary ?? "").split("\n")[0].slice(0, 160)}`);
+    assert.equal(result?.status, "done", JSON.stringify(result));
+    assert.ok(approvedDiffs >= 1, "diff 승인이 한 번도 없었습니다");
+    assert.match(fs.readFileSync(file, "utf8"), /a\s*\+\s*b/);
+  });
+  await step("되돌리기", async () => {
+    await api.chat.sessionsFor(folder).current().checkpointRestore(result.startCheckpoint);
+    assert.match(fs.readFileSync(file, "utf8"), /a\s*-\s*b/);
+  });
+}
+
 exports.run = async function run() {
   const folder = vscode.workspace.workspaceFolders?.[0];
+  if (process.env.CODEAGENT_E2E_REAL === "1") return runReal(folder);
   assert.ok(folder, "워크스페이스 폴더가 없습니다");
   const file = path.join(folder.uri.fsPath, "a.txt");
   let api;

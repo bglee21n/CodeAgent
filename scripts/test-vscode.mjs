@@ -3,6 +3,7 @@
  * 확장 시험(3단계 계획 M24): 설치된 VS Code(Code.exe)로 확장을 개발 모드로 띄워 packages/vscode/e2e/suite.cjs 를 돌린다.
  *   npm run build:vscode && npm run test:vscode
  *   npm run test:vscode -- --extension <설치된 확장 폴더>   반입 모의 설치본을 그대로 시험(VSIX 를 설치한 폴더)
+ *   npm run test:vscode -- --real   가짜 서버 없이 기본 모델(로컬 Ollama)로 작은 버그 하나(diff 승인·검증·되돌리기)
  * VS Code 를 내려받지 않는다(2026-12-09 결정) — CODEAGENT_VSCODE 또는 흔한 설치 위치에서 찾는다.
  * 사용자 데이터·확장 폴더·CODEAGENT_HOME 은 임시 폴더로 격리하고, 모델은 이 스크립트가 띄운 가짜 서버다.
  */
@@ -52,24 +53,33 @@ const model = createServer((req, res) => {
     res.writeHead(200, { "content-type": "text/event-stream" }).end(script[Math.min(served++, script.length - 1)]);
   });
 });
-await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
-const baseUrl = `http://127.0.0.1:${model.address().port}/v1`;
+// --real: 가짜 서버 없이 기본 모델 연결(local-gemma → 로컬 Ollama gemma4:e4b)로 작은 Node 버그 하나
+const real = process.argv.includes("--real");
+if (!real) await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
+const baseUrl = real ? "" : `http://127.0.0.1:${model.address().port}/v1`;
 
 const base = mkdtempSync(path.join(tmpdir(), "codeagent-vscode-e2e-"));
 const home = path.join(base, "home");
 const project = path.join(base, "project");
 mkdirSync(path.join(home, "config"), { recursive: true });
 mkdirSync(project);
-writeFileSync(path.join(project, "a.txt"), "hello\n");
-writeFileSync(
-  path.join(home, "config", "settings.json"),
-  JSON.stringify({
-    models: [{ id: "local-gemma", baseUrl, model: "fake", profile: "gemma-small", external: false }],
-    retry: { attempts: 1, baseDelayMs: 0, maxDelayMs: 0 },
-  }),
-);
+if (real) {
+  writeFileSync(path.join(project, "calc.js"), "function add(a, b) {\n  return a - b;\n}\n\nmodule.exports = { add };\n");
+  writeFileSync(path.join(project, "test.js"), 'const assert = require("node:assert");\nconst { add } = require("./calc.js");\nassert.strictEqual(add(2, 3), 5);\nconsole.log("ok");\n');
+  writeFileSync(path.join(project, "package.json"), `${JSON.stringify({ name: "calc", version: "1.0.0", scripts: { test: "node test.js" } }, null, 2)}\n`);
+  writeFileSync(path.join(home, "config", "settings.json"), "{}\n");
+} else {
+  writeFileSync(path.join(project, "a.txt"), "hello\n");
+  writeFileSync(
+    path.join(home, "config", "settings.json"),
+    JSON.stringify({
+      models: [{ id: "local-gemma", baseUrl, model: "fake", profile: "gemma-small", external: false }],
+      retry: { attempts: 1, baseDelayMs: 0, maxDelayMs: 0 },
+    }),
+  );
+}
 
-const env = { ...process.env, CODEAGENT_HOME: home };
+const env = { ...process.env, CODEAGENT_HOME: home, ...(real ? { CODEAGENT_E2E_REAL: "1" } : {}) };
 for (const key of Object.keys(env)) if (key.startsWith("ELECTRON_") || key.startsWith("VSCODE_")) delete env[key];
 
 console.log(`VS Code: ${code}\n확장: ${ext}\n임시 폴더: ${base}`);
@@ -100,8 +110,8 @@ const show = (chunk) => {
 child.stdout.on("data", show);
 child.stderr.on("data", show);
 const exitCode = await new Promise((resolve) => child.on("exit", (c) => resolve(c ?? 1)));
-model.close();
-console.log(`${exitCode === 0 ? "통과" : "실패"} — ${((Date.now() - started) / 1000).toFixed(1)} 초, 모델 요청 ${served}회`);
+if (!real) model.close();
+console.log(`${exitCode === 0 ? "통과" : "실패"} — ${((Date.now() - started) / 1000).toFixed(1)} 초${real ? ", 실제 모델" : `, 모델 요청 ${served}회`}`);
 if (exitCode === 0) rmSync(base, { recursive: true, force: true });
 else console.log(`실패 기록을 남겼습니다: ${base}`);
 process.exit(exitCode);

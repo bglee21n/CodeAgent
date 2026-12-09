@@ -15,7 +15,7 @@ export default tseslint.config(
   // 확장 시험(M24)은 VS Code 확장 호스트가 require 로 싣는 CJS 파일이다
   {
     files: ["packages/vscode/e2e/**/*.cjs"],
-    languageOptions: { sourceType: "commonjs", globals: { require: "readonly", exports: "writable", console: "readonly", setTimeout: "readonly" } },
+    languageOptions: { sourceType: "commonjs", globals: { require: "readonly", exports: "writable", console: "readonly", setTimeout: "readonly", process: "readonly" } },
     rules: { "@typescript-eslint/no-require-imports": "off" },
   },
   // 규약 패키지는 실행 시 zod 만 쓴다(웹뷰 번들에도 들어간다) — 코어는 타입만, Node 모듈은 쓰지 않는다
