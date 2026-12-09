@@ -64,6 +64,11 @@ export class Sessions implements vscode.Disposable {
     return sup;
   }
 
+  /** 이미 만든 코어 감독자(없으면 만들지 않는다) */
+  existing(folder: vscode.WorkspaceFolder): CoreSupervisor | undefined {
+    return this.map.get(folder.uri.toString());
+  }
+
   all(): CoreSupervisor[] {
     return [...this.map.values()];
   }

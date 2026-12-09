@@ -5,7 +5,7 @@
  * (TaskEvent·ApprovalRequest·TaskResult)은 코어의 타입을 그대로 쓰고, 여기서는 모양의 바깥만 확인한다.
  * 이 패키지는 실행 시 zod 만 쓴다(코어는 타입만 가져온다) — 웹뷰 번들에도 들어갈 수 있다.
  */
-import type { ApprovalRequest, GatewayQueueStatus, Mode, ReasoningLevel, TaskEvent, TaskResult, TaskSummary } from "@codeagent/core";
+import type { ApprovalRequest, GatewayQueueStatus, Mode, ReasoningLevel, SettingField, TaskEvent, TaskResult, TaskSummary } from "@codeagent/core";
 import { z } from "zod";
 
 /** 확장이 코어를 import 하지 않고도 쓰도록 코어 타입을 다시 내보낸다(타입만 — 실행 시 코드는 없다) */
@@ -24,6 +24,8 @@ export type {
   TaskResult,
   TaskStatus,
   TaskSummary,
+  SettingField,
+  SettingScope,
 } from "@codeagent/core";
 
 /** 규약 버전. 메시지의 뜻이 바뀌면 올린다(필드 추가처럼 옛 쪽이 무시해도 되는 변경은 그대로) */
@@ -65,6 +67,22 @@ export const Methods = {
   editorDirtyFiles: "editor/dirtyFiles",
   /** 코어 → 확장 요청(M23): 수정 중인 파일을 고치기 전에 묻기 */
   editorConfirmOverwrite: "editor/confirmOverwrite",
+  /** 확장 → 코어 요청(M22): 설정 화면의 값 목록(출처·범위별 편집 가능 여부) */
+  configDescribe: "config/describe",
+  /** 확장 → 코어 요청(M22): 바꾸기 전 검증(규칙은 코어에만 — 확장에 복제하지 않는다) */
+  configValidate: "config/validate",
+  /** 확장 → 코어 요청(M22): 사용자 설정 파일의 키 하나 쓰기. 워크스페이스 파일은 확장이 VS Code 설정 API 로 쓴다 */
+  configUpdate: "config/update",
+  /** 확장 → 코어 요청(M22): 게이트웨이 로그인 전 토큰 확인(저장하지 않는다) */
+  authCheck: "auth/check",
+  /** 확장 → 코어 요청(M22): CLI 가 DPAPI 에 넣어 둔 토큰(한 번 가져오기용) */
+  secretLegacy: "secret/legacy",
+  /** 확장 → 코어 요청(M22): AGENTS.md 템플릿 목록 */
+  templateList: "template/list",
+  /** 확장 → 코어 요청(M22): 사용자 템플릿 파일을 준비(없으면 내장 템플릿으로 만든다) */
+  templatePrepare: "template/prepare",
+  /** 확장 → 코어 요청(M22): 이 폴더에 AGENTS.md 초안 만들기(파일마다 approval/request) */
+  agentsMdInit: "agentsMd/init",
 } as const;
 
 /** 응답 오류 코드(JSON-RPC 표준 코드 밖의 것은 1000 번대) */
@@ -316,6 +334,64 @@ export type TaskLogParams = z.input<typeof TaskLogParamsSchema>;
 export interface TaskLogResult {
   taskId: string;
   events: TaskEvent[];
+}
+
+// ── 설정 화면(M22) ─────────────────────────────────────────────────────
+
+const ScopeSchema = z.enum(["user", "workspace"]);
+export interface ConfigDescribeResult {
+  fields: SettingField[];
+  userFile: string;
+  workspaceFile: string;
+  /** 신뢰하지 않은 폴더면 워크스페이스 범위를 쓰지 않는다 */
+  trusted: boolean;
+}
+export const ConfigValidateParamsSchema = z.object({
+  scope: ScopeSchema,
+  key: z.string().min(1),
+  /** 없으면 그 범위에서 키를 지운다 */
+  value: z.unknown().optional(),
+});
+export type ConfigValidateParams = z.input<typeof ConfigValidateParamsSchema>;
+export interface ConfigValidateResult {
+  ok: boolean;
+  issues: string[];
+}
+export const ConfigUpdateParamsSchema = z.object({ scope: z.literal("user"), key: z.string().min(1), value: z.unknown().optional() });
+export type ConfigUpdateParams = z.input<typeof ConfigUpdateParamsSchema>;
+
+export const AuthCheckParamsSchema = z.object({ model: z.string().min(1), token: z.string().min(1) });
+export type AuthCheckParams = z.input<typeof AuthCheckParamsSchema>;
+export type AuthCheckResult = QueueStatusResult;
+
+export const SecretLegacyParamsSchema = z.object({ names: z.array(z.string().min(1)) });
+export type SecretLegacyParams = z.input<typeof SecretLegacyParamsSchema>;
+export interface SecretLegacyResult {
+  values: Record<string, string | null>;
+}
+
+export interface TemplateInfo {
+  name: string;
+  /** 사용자 템플릿 파일 */
+  file: string;
+  /** 사용자 템플릿이 있다(없으면 내장 템플릿을 쓴다) */
+  overridden: boolean;
+}
+export interface TemplateListResult {
+  dir: string;
+  templates: TemplateInfo[];
+}
+export const TemplatePrepareParamsSchema = z.object({ name: z.string().min(1) });
+export type TemplatePrepareParams = z.input<typeof TemplatePrepareParamsSchema>;
+export interface TemplatePrepareResult {
+  file: string;
+  created: boolean;
+}
+export interface AgentsMdInitResult {
+  /** 초안 수(AGENTS.md 가 없는 루트·서브 프로젝트) */
+  drafts: number;
+  written: string[];
+  skipped: string[];
 }
 
 // ── 코어 → 확장: 비밀값·편집기 ─────────────────────────────────────────

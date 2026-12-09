@@ -4,6 +4,8 @@
  */
 import * as vscode from "vscode";
 import { DiffApprovals } from "./approval-ui.js";
+import { Secrets } from "./host/secrets.js";
+import { SettingsPanel } from "./settings/panel.js";
 import { ChatView } from "./chat-view.js";
 import { Sessions, pickFolder } from "./sessions.js";
 import { StatusBar } from "./status-bar.js";
@@ -15,20 +17,25 @@ export interface CodeAgentApi {
   chat: ChatView;
   approvals: DiffApprovals;
   statusBar: StatusBar;
+  secrets: Secrets;
+  settings: SettingsPanel;
 }
 
 export function activate(context: vscode.ExtensionContext): CodeAgentApi {
   const log = vscode.window.createOutputChannel("CodeAgent", { log: true });
   const docs = new VirtualDocs();
+  const secrets = new Secrets(context.secrets, log);
   context.subscriptions.push(log, docs);
 
   // ChatView 와 Sessions 는 서로를 부른다 — 늦게 묶는다
   const ref: { chat?: ChatView } = {};
-  const sessions = new Sessions({
+  const sessions: Sessions = new Sessions({
     context,
     log,
     host: (folder) => ({
       approve: (params, token) => (ref.chat === undefined ? Promise.resolve({ approved: false }) : ref.chat.approve(folder, params, token)),
+      // 비밀값은 SecretStorage 에서만(코어는 메모리에만 둔다)
+      secrets: (params) => secrets.get(params, () => sessions.existing(folder)?.current()),
     }),
     listeners: (folder) => (ref.chat === undefined ? {} : ref.chat.listenersFor(folder)),
   });
@@ -38,7 +45,32 @@ export function activate(context: vscode.ExtensionContext): CodeAgentApi {
   chat.approvalUi = approvals;
   context.subscriptions.push(approvals);
   const statusBar = new StatusBar(chat);
-  context.subscriptions.push(statusBar);
+  const settings = new SettingsPanel(context, chat, secrets);
+  context.subscriptions.push(statusBar, settings);
+
+  // Workspace Trust 가 신뢰의 유일한 출처다. 신뢰를 주면 코어 세션을 다시 연다(진행 중 작업은 끝난 뒤)
+  context.subscriptions.push(
+    vscode.workspace.onDidGrantWorkspaceTrust(async () => {
+      for (const folder of vscode.workspace.workspaceFolders ?? []) {
+        const sup = sessions.existing(folder);
+        if (sup?.current() === undefined) continue;
+        const reopen = async (): Promise<void> => {
+          try {
+            chat.coreRestarted(folder, await sup.restart(true));
+            log.info(`[${folder.name}] 신뢰를 받아 코어 세션을 다시 열었습니다`);
+          } catch (error) {
+            log.error(`[${folder.name}] 코어를 다시 열지 못했습니다: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        };
+        if (chat.viewFor(folder).state.isBusy) {
+          void vscode.window.showInformationMessage(`CodeAgent: ${folder.name} 의 작업이 끝나면 신뢰한 폴더로 다시 엽니다.`);
+          void chat.waitFinished(folder).then(reopen);
+        } else {
+          await reopen();
+        }
+      }
+    }),
+  );
   context.subscriptions.push(sessions, chat, vscode.window.registerWebviewViewProvider(ChatView.viewId, chat, { webviewOptions: { retainContextWhenHidden: false } }));
   context.subscriptions.push(
     vscode.workspace.onDidChangeWorkspaceFolders((e) => {
@@ -50,6 +82,41 @@ export function activate(context: vscode.ExtensionContext): CodeAgentApi {
   context.subscriptions.push(
     vscode.commands.registerCommand("codeagent.openChat", () => view.reveal()),
     vscode.commands.registerCommand("codeagent.showLog", () => log.show()),
+    vscode.commands.registerCommand("codeagent.openSettings", () => settings.open()),
+    vscode.commands.registerCommand("codeagent.initAgentsMd", () => settings.initAgentsMd()),
+    vscode.commands.registerCommand("codeagent.login", async (modelId?: string) => {
+      const v = chat.current();
+      if (v === undefined) return;
+      let core;
+      try {
+        core = await chat.ensureCore(v);
+      } catch (error) {
+        void vscode.window.showErrorMessage(`CodeAgent: 코어를 시작하지 못했습니다 — ${error instanceof Error ? error.message : String(error)}`);
+        return;
+      }
+      const models = (v.settings?.models ?? []).filter((m): m is typeof m & { secret: string } => m.secret !== undefined);
+      if (models.length === 0) {
+        void vscode.window.showInformationMessage("CodeAgent: 토큰이 필요한 모델이 설정에 없습니다(모델 연결의 secret 이름).");
+        return;
+      }
+      const model =
+        models.find((m) => m.id === modelId) ??
+        (models.length === 1
+          ? models[0]
+          : (await vscode.window.showQuickPick(
+              models.map((m) => ({ label: m.label ?? m.id, description: `토큰 이름 ${m.secret}`, model: m })),
+              { title: "게이트웨이 로그인 — 모델" },
+            ))?.model);
+      if (model === undefined) return;
+      await secrets.login(core, { id: model.id, secret: model.secret, ...(model.label === undefined ? {} : { label: model.label }) });
+    }),
+    vscode.commands.registerCommand("codeagent.logout", async () => {
+      const names = [...new Set((chat.current()?.settings?.models ?? []).flatMap((m) => (m.secret === undefined ? [] : [m.secret])))];
+      const name = names.length === 1 ? names[0] : await vscode.window.showQuickPick(names, { title: "로그아웃할 토큰" });
+      if (name === undefined) return;
+      await secrets.remove(name);
+      void vscode.window.showInformationMessage(`CodeAgent: 토큰 ${name} 를 지웠습니다(VS Code SecretStorage).`);
+    }),
     vscode.commands.registerCommand("codeagent.cancelTask", () => view.cancel()),
     vscode.commands.registerCommand("codeagent.restartCore", async () => {
       const folder = await pickFolder();
@@ -63,7 +130,7 @@ export function activate(context: vscode.ExtensionContext): CodeAgentApi {
     }),
   );
 
-  return { sessions, chat: view, approvals, statusBar };
+  return { sessions, chat: view, approvals, statusBar, secrets, settings };
 }
 
 export function deactivate(): void {

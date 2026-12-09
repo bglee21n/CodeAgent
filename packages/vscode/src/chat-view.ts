@@ -256,6 +256,19 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
     }
   }
 
+  /** 코어를 다시 띄웠다(신뢰 부여 등) — 설정 요약·선택을 새 세션 값으로 */
+  coreRestarted(folder: vscode.WorkspaceFolder, core: CoreClient): void {
+    const v = this.viewFor(folder);
+    v.core = "ready";
+    delete v.coreError;
+    delete v.gateway;
+    if (core.info !== undefined) {
+      v.settings = core.info.settings;
+      v.selection = core.info.selection;
+    }
+    this.post();
+  }
+
   /** 폴더의 코어 감독자(상태바가 쓴다) */
   sessionsFor(folder: vscode.WorkspaceFolder): ReturnType<Sessions["for"]> {
     return this.sessions.for(folder);

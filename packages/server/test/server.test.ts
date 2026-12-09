@@ -18,6 +18,11 @@ import {
   type TaskEventParams,
   type TaskFinishedParams,
   type TaskStartResult,
+  type AgentsMdInitResult,
+  type ConfigDescribeResult,
+  type ConfigValidateResult,
+  type TemplateListResult,
+  type TemplatePrepareResult,
 } from "@codeagent/protocol";
 import { createMessageConnection, ResponseError, StreamMessageReader, StreamMessageWriter, type MessageConnection } from "vscode-jsonrpc/node";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -459,6 +464,112 @@ describe.runIf(process.platform === "win32")("코어 서버 작업", () => {
     await client.finished(started.taskId);
     expect(types(client.events)).toEqual(direct.map((e) => e.type));
   }, 60000);
+});
+
+/** 순번 경로만 있는 가짜 게이트웨이(토큰 tok-good 만 받는다) */
+async function fakeGateway(): Promise<string> {
+  const gateway = createServer((req, res) => {
+    if (req.method === "GET" && req.url === "/v1/queue") {
+      if (req.headers.authorization !== "Bearer tok-good-1234567890") {
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "토큰이 없거나 틀렸습니다" } }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ user: "kim", waiting: 0, running: 1, concurrency: 4, mine: [] }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>((resolve) => gateway.listen(0, "127.0.0.1", resolve));
+  closers.push(() => gateway.close());
+  return `http://127.0.0.1:${(gateway.address() as AddressInfo).port}/v1`;
+}
+
+describe("설정 화면·로그인·템플릿(M22)", () => {
+  it("config/describe·validate·update: 워크스페이스에서 넓히는 값은 막고, 사용자 범위는 파일에 쓴다", async () => {
+    model = await startFakeServer(say("끝"));
+    writeSettings(model.url);
+    const client = connect();
+    await initialize(client);
+    const described: ConfigDescribeResult = await client.conn.sendRequest(Methods.configDescribe, {});
+    expect(described.trusted).toBe(true);
+    expect(described.fields.find((f) => f.key === "files.maxReadLines")).toMatchObject({ source: "default", workspaceEditable: true });
+    const wide: ConfigValidateResult = await client.conn.sendRequest(Methods.configValidate, { scope: "workspace", key: "files.maxReadLines", value: 999999 });
+    expect(wide.ok).toBe(false);
+    const auto: ConfigValidateResult = await client.conn.sendRequest(Methods.configValidate, { scope: "workspace", key: "policy.defaultMode", value: "auto" });
+    expect(auto.ok).toBe(false);
+    // 사용자 범위 쓰기 → 유효 설정에 반영
+    await client.conn.sendRequest(Methods.configUpdate, { scope: "user", key: "files.maxReadLines", value: 777 });
+    const settings = JSON.parse(readFileSync(path.join(home, "config", "settings.json"), "utf8")) as { files: { maxReadLines: number }; models: unknown[] };
+    expect(settings.files.maxReadLines).toBe(777);
+    expect(settings.models).toHaveLength(1);
+    const again: ConfigDescribeResult = await client.conn.sendRequest(Methods.configDescribe, {});
+    expect(again.fields.find((f) => f.key === "files.maxReadLines")).toMatchObject({ value: 777, source: "user" });
+    expect((await errorOf(client.conn.sendRequest(Methods.configUpdate, { scope: "user", key: "files.maxReadLines", value: "많이" }))).code).toBe(ErrorCodes.settings);
+    expect((await errorOf(client.conn.sendRequest(Methods.configUpdate, { scope: "workspace", key: "files.maxReadLines", value: 1 }))).code).toBe(ErrorCodes.invalidParams);
+  });
+
+  it("신뢰하지 않은 폴더는 워크스페이스 범위 검증을 거부한다", async () => {
+    model = await startFakeServer(say("끝"));
+    writeSettings(model.url);
+    const client = connect();
+    await initialize(client, { trusted: false });
+    const check: ConfigValidateResult = await client.conn.sendRequest(Methods.configValidate, { scope: "workspace", key: "files.maxReadLines", value: 10 });
+    expect(check.ok).toBe(false);
+    expect((await errorOf(client.conn.sendRequest(Methods.agentsMdInit, {}))).code).toBe(ErrorCodes.readOnly);
+  });
+
+  it("auth/check: 받은 토큰으로 게이트웨이를 확인하고, 토큰을 어디에도 남기지 않는다", async () => {
+    writeSettings(await fakeGateway(), { secret: "gw" });
+    const client = connect((conn) => conn.onRequest(Methods.secretGet, () => ({ values: { gw: null } })));
+    await initialize(client, { capabilities: { secrets: true } });
+    const good: { kind: string } = await client.conn.sendRequest(Methods.authCheck, { model: "local-gemma", token: "tok-good-1234567890" });
+    expect(good.kind).toBe("gateway");
+    const bad: { kind: string } = await client.conn.sendRequest(Methods.authCheck, { model: "local-gemma", token: "tok-bad-1234567890" });
+    expect(bad.kind).toBe("unauthorized");
+    const files = readdirSync(home, { recursive: true, withFileTypes: true }).filter((d) => d.isFile());
+    for (const f of files) expect(readFileSync(path.join(f.parentPath, f.name), "utf8")).not.toContain("tok-good");
+  });
+
+  it("template/list·prepare: 사용자 템플릿 파일을 내장 템플릿으로 만든다", async () => {
+    model = await startFakeServer(say("끝"));
+    writeSettings(model.url);
+    const client = connect();
+    await initialize(client);
+    const list: TemplateListResult = await client.conn.sendRequest(Methods.templateList, {});
+    expect(list.templates.map((t) => t.name)).toContain("root");
+    expect(list.templates.every((t) => !t.overridden)).toBe(true);
+    const prepared: TemplatePrepareResult = await client.conn.sendRequest(Methods.templatePrepare, { name: "python" });
+    expect(prepared.created).toBe(true);
+    expect(readFileSync(prepared.file, "utf8")).toContain("{{title}}");
+    const again: TemplatePrepareResult = await client.conn.sendRequest(Methods.templatePrepare, { name: "python" });
+    expect(again.created).toBe(false);
+    expect((await errorOf(client.conn.sendRequest(Methods.templatePrepare, { name: "../x" }))).code).toBe(ErrorCodes.invalidParams);
+  });
+
+  it("agentsMd/init: 파일마다 approval/request(제안 내용 포함)로 묻고 승인한 것만 쓴다", async () => {
+    model = await startFakeServer(say("끝"));
+    writeSettings(model.url);
+    mkdirSync(path.join(project, "web"));
+    writeFileSync(path.join(project, "web", "package.json"), JSON.stringify({ name: "web", scripts: { test: "vitest" } }));
+    const asked: ApprovalRequest[] = [];
+    const client = connect((conn) =>
+      conn.onRequest(Methods.approvalRequest, (p: ApprovalRequestParams): ApprovalResponse => {
+        asked.push(p.request);
+        return { approved: p.request.proposal?.path === "AGENTS.md" };
+      }),
+    );
+    await initialize(client);
+    const result: AgentsMdInitResult = await client.conn.sendRequest(Methods.agentsMdInit, {});
+    expect(result.drafts).toBe(2);
+    expect(result.written).toEqual(["AGENTS.md"]);
+    expect(result.skipped).toEqual(["web/AGENTS.md"]);
+    expect(asked.every((r) => r.proposal?.created === true)).toBe(true);
+    expect(existsSync(path.join(project, "AGENTS.md"))).toBe(true);
+    expect(existsSync(path.join(project, "web", "AGENTS.md"))).toBe(false);
+  });
 });
 
 const serverMain = fileURLToPath(new URL("../dist/main.js", import.meta.url));

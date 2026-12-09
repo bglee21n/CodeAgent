@@ -2,9 +2,27 @@
  * 코어 서버(3단계 계획 M17): JSON-RPC 연결 하나 = 프로젝트 세션 하나. 확장이 보낸 값은 protocol 스키마로 검사하고,
  * 조립·정책은 코어(ProjectSession)에 맡긴다 — 서버는 메시지를 옮기기만 한다.
  */
-import { realpathSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import {
   allowedModes,
+  resolveModel,
+  DEFAULT_TEMPLATE,
+  PolicyGate,
+  ProtectedFiles,
+  ROOT_TEMPLATE,
+  SecretStore,
+  TEMPLATE_ORDER,
+  describeSettings,
+  detectSubprojects,
+  draftAgentsMd,
+  openVcs,
+  secretsDir,
+  settingsFile,
+  validateSetting,
+  workspaceSettingsFile,
+  writeFileTool,
+  writeUserSetting,
   CheckpointStore,
   ModelError,
   ProjectFs,
@@ -25,9 +43,22 @@ import {
   type EffectiveSettings,
   type ProviderDeps,
   type TaskEvent,
+  type ToolContext,
 } from "@codeagent/core";
 import {
   ApprovalResponseSchema,
+  AuthCheckParamsSchema,
+  ConfigUpdateParamsSchema,
+  ConfigValidateParamsSchema,
+  SecretLegacyParamsSchema,
+  TemplatePrepareParamsSchema,
+  type AgentsMdInitResult,
+  type AuthCheckResult,
+  type ConfigDescribeResult,
+  type ConfigValidateResult,
+  type SecretLegacyResult,
+  type TemplateListResult,
+  type TemplatePrepareResult,
   CheckpointDiffParamsSchema,
   CheckpointFileParamsSchema,
   CheckpointListParamsSchema,
@@ -169,6 +200,14 @@ export class CoreServer {
     handle(Methods.checkpointFile, (p) => this.checkpointFile(p));
     handle(Methods.taskHistory, (p) => this.taskHistory(p));
     handle(Methods.taskLog, (p) => this.taskLog(p));
+    handle(Methods.configDescribe, () => this.configDescribe());
+    handle(Methods.configValidate, (p) => this.configValidate(p));
+    handle(Methods.configUpdate, (p) => this.configUpdate(p));
+    handle(Methods.authCheck, (p) => this.authCheck(p));
+    handle(Methods.secretLegacy, (p) => this.secretLegacy(p));
+    handle(Methods.templateList, () => this.templateList());
+    handle(Methods.templatePrepare, (p) => this.templatePrepare(p));
+    handle(Methods.agentsMdInit, () => this.agentsMdInit());
     connection.onNotification(Methods.taskCancel, (p: unknown) => {
       const parsed = TaskCancelParamsSchema.safeParse(p);
       if (parsed.success && this.task?.id === parsed.data.taskId) this.task.controller.abort();
@@ -374,6 +413,140 @@ export class CoreServer {
     const from = await this.findCheckpoint(store, params.id);
     const to = params.to === undefined ? undefined : await this.findCheckpoint(store, params.to);
     return { diff: await store.diff(from, to, { stat: params.stat ?? false }) };
+  }
+
+  // ── 설정 화면(M22) ────────────────────────────────────────────────────
+
+  private configDescribe(): ConfigDescribeResult {
+    const session = this.requireSession();
+    // 확장이 VS Code 설정 API 로 워크스페이스 파일을 막 고쳤을 수 있다 — 감시 주기를 기다리지 않고 다시 읽는다
+    session.reload();
+    return {
+      fields: describeSettings({ effective: session.effective, projectRoot: session.projectRoot, trusted: session.trusted }),
+      userFile: settingsFile(this.dirs),
+      workspaceFile: workspaceSettingsFile(session.projectRoot),
+      trusted: session.trusted,
+    };
+  }
+
+  private configValidate(raw: unknown): ConfigValidateResult {
+    const session = this.requireSession();
+    const params = parse(ConfigValidateParamsSchema, raw);
+    if (params.scope === "workspace" && !session.trusted) return { ok: false, issues: ["신뢰하지 않은 폴더는 워크스페이스 설정을 쓰지 않습니다"] };
+    return validateSetting(params.scope, params.key, params.value, { userFile: settingsFile(this.dirs), projectRoot: session.projectRoot });
+  }
+
+  private configUpdate(raw: unknown): ConfigValidateResult {
+    this.requireSession();
+    const params = parse(ConfigUpdateParamsSchema, raw);
+    // 쓴 뒤의 반영은 설정 감시가 config/changed 로 알린다(CLI·다른 창과 같은 경로)
+    writeUserSetting(settingsFile(this.dirs), params.key, params.value);
+    this.session?.reload();
+    return { ok: true, issues: [] };
+  }
+
+  /** 게이트웨이 로그인: 받은 토큰으로 순번 경로를 한 번 불러 본다(저장은 확장의 SecretStorage) */
+  private async authCheck(raw: unknown): Promise<AuthCheckResult> {
+    const session = this.requireSession();
+    const params = parse(AuthCheckParamsSchema, raw);
+    const model = resolveModel(session.effective.settings, params.model);
+    try {
+      const probe = await probeGateway(
+        { baseUrl: model.connection.baseUrl, apiKey: params.token },
+        this.options.providerDeps?.fetch === undefined ? {} : { fetch: this.options.providerDeps.fetch },
+      );
+      switch (probe.kind) {
+        case "gateway":
+          return { kind: "gateway", status: probe.status, lines: describeQueue(probe.status) };
+        case "not_gateway":
+          return { kind: "not_gateway", lines: [`게이트웨이가 아닙니다(${model.connection.baseUrl}) — 토큰을 확인할 수 없습니다`] };
+        case "unauthorized":
+          return { kind: "unauthorized", message: probe.message, lines: [`토큰이 거부됐습니다(HTTP ${probe.httpStatus}): ${probe.message}`] };
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { kind: "unreachable", message, lines: [message] };
+    }
+  }
+
+  /** CLI 가 DPAPI 에 넣어 둔 토큰(가져온 뒤에도 파일은 그대로 — CLI 가 계속 쓴다) */
+  private secretLegacy(raw: unknown): SecretLegacyResult {
+    this.requireSession();
+    const params = parse(SecretLegacyParamsSchema, raw);
+    const store = new SecretStore(secretsDir(this.dirs));
+    const values: Record<string, string | null> = {};
+    for (const name of params.names) {
+      try {
+        values[name] = store.get(name) ?? null;
+      } catch {
+        values[name] = null;
+      }
+    }
+    return { values };
+  }
+
+  private templatesDir(): string {
+    return path.join(this.dirs.configDir, "templates");
+  }
+
+  private templateList(): TemplateListResult {
+    const dir = this.templatesDir();
+    return {
+      dir,
+      templates: [ROOT_TEMPLATE, ...TEMPLATE_ORDER].map((name) => {
+        const file = path.join(dir, `${name}.md`);
+        return { name, file, overridden: existsSync(file) };
+      }),
+    };
+  }
+
+  private templatePrepare(raw: unknown): TemplatePrepareResult {
+    const params = parse(TemplatePrepareParamsSchema, raw);
+    if (![ROOT_TEMPLATE, ...TEMPLATE_ORDER].includes(params.name as (typeof TEMPLATE_ORDER)[number])) {
+      throw new ResponseError(ErrorCodes.invalidParams, `없는 템플릿: ${params.name}`);
+    }
+    const file = path.join(this.templatesDir(), `${params.name}.md`);
+    if (existsSync(file)) return { file, created: false };
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, DEFAULT_TEMPLATE, "utf8");
+    return { file, created: true };
+  }
+
+  /** 이 폴더에 AGENTS.md 초안(2단계 init 과 같은 결과). 파일마다 approval/request(diff 승인)를 거쳐 쓴다 */
+  private async agentsMdInit(): Promise<AgentsMdInitResult> {
+    const session = this.requireSession();
+    if (!session.trusted) throw new ResponseError(ErrorCodes.readOnly, "신뢰하지 않은 폴더는 읽기 전용입니다");
+    if (this.task !== undefined) throw new ResponseError(ErrorCodes.busy, "작업이 진행 중일 때는 만들 수 없습니다");
+    const settings = session.effective.settings;
+    const fs = new ProjectFs(session.projectRoot, { files: settings.files });
+    const vcs = openVcs(fs, settings).adapter;
+    if (vcs !== undefined) {
+      try {
+        fs.addSearchExclude(await vcs.ignored());
+      } catch {
+        // 무시 목록 없이도 초안은 만든다
+      }
+    }
+    const drafts = draftAgentsMd(fs, settings, detectSubprojects(fs, settings).subprojects, { templatesDir: this.templatesDir() });
+    const gate = new PolicyGate({ mode: "approve", protectedFiles: ProtectedFiles.fromSettings(settings), approver: this.approve });
+    const ctx: ToolContext = { fs, settings };
+    const written: string[] = [];
+    const skipped: string[] = [];
+    for (const d of drafts) {
+      const input = { path: d.file, content: d.content };
+      const classification = await writeFileTool.classify(input, ctx);
+      const auth = await gate.authorize({
+        tool: writeFileTool.name,
+        input,
+        classification,
+        preview: () => writeFileTool.preview?.(input, ctx) ?? Promise.resolve(undefined),
+        proposal: () => writeFileTool.proposal?.(input, ctx) ?? Promise.resolve(undefined),
+      });
+      const result = auth.allowed ? await writeFileTool.run(input, ctx) : undefined;
+      if (result?.ok === true) written.push(d.file);
+      else skipped.push(d.file);
+    }
+    return { drafts: drafts.length, written, skipped };
   }
 
   private async checkpointRestore(raw: unknown): Promise<CheckpointRestoreResult> {
