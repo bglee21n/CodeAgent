@@ -29,7 +29,8 @@
     "package": "node scripts/package.mjs",
     "package:gateway": "node scripts/package-gateway.mjs",
     "build:vscode": "node scripts/package-vscode.mjs --out-only",
-    "package:vscode": "node scripts/package-vscode.mjs"
+    "package:vscode": "node scripts/package-vscode.mjs",
+    "test:vscode": "node scripts/test-vscode.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

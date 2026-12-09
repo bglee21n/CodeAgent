@@ -1,0 +1,104 @@
+#!/usr/bin/env node
+/**
+ * 확장 시험(3단계 계획 M24): 설치된 VS Code(Code.exe)로 확장을 개발 모드로 띄워 packages/vscode/e2e/suite.cjs 를 돌린다.
+ *   npm run build:vscode && npm run test:vscode
+ * VS Code 를 내려받지 않는다(2026-12-09 결정) — CODEAGENT_VSCODE 또는 흔한 설치 위치에서 찾는다.
+ * 사용자 데이터·확장 폴더·CODEAGENT_HOME 은 임시 폴더로 격리하고, 모델은 이 스크립트가 띄운 가짜 서버다.
+ */
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const ext = path.join(repo, "packages", "vscode");
+
+const candidates = [
+  process.env.CODEAGENT_VSCODE,
+  path.join(process.env.LOCALAPPDATA ?? "", "Programs", "Microsoft VS Code", "Code.exe"),
+  path.join(process.env.ProgramFiles ?? "C:\\Program Files", "Microsoft VS Code", "Code.exe"),
+  "D:\\App\\Microsoft VS Code\\Code.exe",
+].filter((p) => p !== undefined && p !== "");
+const code = candidates.find((p) => existsSync(p));
+if (code === undefined) {
+  console.error(`설치된 VS Code 를 찾지 못했습니다(내려받지 않습니다). CODEAGENT_VSCODE 에 Code.exe 경로를 주세요.\n찾아본 곳: ${candidates.join(", ")}`);
+  process.exit(2);
+}
+if (!existsSync(path.join(ext, "out", "extension.cjs")) || !existsSync(path.join(ext, "out", "server.mjs"))) {
+  console.error("확장 번들이 없습니다 — 먼저 npm run build:vscode");
+  process.exit(2);
+}
+
+// 가짜 모델: 계획 → edit_file 호출 → 끝 답(모자라면 마지막을 되풀이)
+const sse = (delta, finish) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] })}\n\ndata: [DONE]\n\n`;
+const script = [
+  sse({ content: "1. a.txt 를 고친다" }, "stop"),
+  sse({ tool_calls: [{ index: 0, id: "c1", function: { name: "edit_file", arguments: JSON.stringify({ path: "a.txt", old_text: "hello", new_text: "hi" }) } }] }, "tool_calls"),
+  sse({ content: "a.txt 의 hello 를 hi 로 고쳤습니다." }, "stop"),
+];
+let served = 0;
+const model = createServer((req, res) => {
+  req.resume();
+  req.on("end", () => {
+    if (req.method !== "POST") {
+      res.writeHead(404).end();
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/event-stream" }).end(script[Math.min(served++, script.length - 1)]);
+  });
+});
+await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
+const baseUrl = `http://127.0.0.1:${model.address().port}/v1`;
+
+const base = mkdtempSync(path.join(tmpdir(), "codeagent-vscode-e2e-"));
+const home = path.join(base, "home");
+const project = path.join(base, "project");
+mkdirSync(path.join(home, "config"), { recursive: true });
+mkdirSync(project);
+writeFileSync(path.join(project, "a.txt"), "hello\n");
+writeFileSync(
+  path.join(home, "config", "settings.json"),
+  JSON.stringify({
+    models: [{ id: "local-gemma", baseUrl, model: "fake", profile: "gemma-small", external: false }],
+    retry: { attempts: 1, baseDelayMs: 0, maxDelayMs: 0 },
+  }),
+);
+
+const env = { ...process.env, CODEAGENT_HOME: home };
+for (const key of Object.keys(env)) if (key.startsWith("ELECTRON_") || key.startsWith("VSCODE_")) delete env[key];
+
+console.log(`VS Code: ${code}\n임시 폴더: ${base}`);
+const started = Date.now();
+const child = spawn(
+  code,
+  [
+    project,
+    `--extensionDevelopmentPath=${ext}`,
+    `--extensionTestsPath=${path.join(ext, "e2e", "suite.cjs")}`,
+    `--user-data-dir=${path.join(base, "user-data")}`,
+    `--extensions-dir=${path.join(base, "extensions")}`,
+    "--disable-extensions",
+    "--disable-workspace-trust",
+    "--skip-welcome",
+    "--skip-release-notes",
+    "--disable-gpu",
+    "--new-window",
+  ],
+  { env, stdio: ["ignore", "pipe", "pipe"] },
+);
+const show = (chunk) => {
+  for (const line of String(chunk).split(/\r?\n/)) {
+    // 확장 호스트의 잡음(GPU·업데이트·텔레메트리)은 빼고 시험 출력만
+    if (/^\s*(✓|×|코어|AssertionError|Error|at |\s{2,}\S)/.test(line) || line.includes("CodeAgent")) console.log(line);
+  }
+};
+child.stdout.on("data", show);
+child.stderr.on("data", show);
+const exitCode = await new Promise((resolve) => child.on("exit", (c) => resolve(c ?? 1)));
+model.close();
+console.log(`${exitCode === 0 ? "통과" : "실패"} — ${((Date.now() - started) / 1000).toFixed(1)} 초, 모델 요청 ${served}회`);
+if (exitCode === 0) rmSync(base, { recursive: true, force: true });
+else console.log(`실패 기록을 남겼습니다: ${base}`);
+process.exit(exitCode);

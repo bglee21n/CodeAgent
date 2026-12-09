@@ -1,0 +1,100 @@
+/**
+ * 확장 시험(3단계 M24) — 실제 VS Code 의 확장 호스트 안에서 돈다. scripts/test-vscode.mjs 가 띄운다.
+ * 가짜 모델(런처가 띄운 HTTP 서버)로 작업 하나: 활성화 → 코어 시작 → 채팅 이벤트 → diff 승인 → 되돌리기,
+ * 그리고 SecretStorage·저장하지 않은 파일 수·설정 화면 명령.
+ */
+const vscode = require("vscode");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+async function waitFor(what, check, ms = 30000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const value = check();
+    if (value) return value;
+    if (Date.now() > end) throw new Error(`기다렸지만 오지 않음: ${what}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+async function step(name, body) {
+  const started = Date.now();
+  try {
+    await body();
+    console.log(`  ✓ ${name} (${Date.now() - started} ms)`);
+  } catch (error) {
+    console.log(`  × ${name}`);
+    throw error;
+  }
+}
+
+exports.run = async function run() {
+  const folder = vscode.workspace.workspaceFolders?.[0];
+  assert.ok(folder, "워크스페이스 폴더가 없습니다");
+  const file = path.join(folder.uri.fsPath, "a.txt");
+  let api;
+  let finished;
+
+  await step("활성화", async () => {
+    const ext = vscode.extensions.getExtension("codeagent.codeagent-vscode");
+    assert.ok(ext, "확장을 찾지 못했습니다");
+    api = await ext.activate();
+    assert.ok(api.chat && api.approvals && api.secrets && api.settings);
+  });
+
+  await step("코어 시작(Code.exe 를 Node 로)", async () => {
+    const started = Date.now();
+    const core = await api.chat.ensureCore(api.chat.viewFor(folder));
+    assert.equal(core.info.trusted, true);
+    assert.equal(core.info.selection.mode ?? core.info.settings.defaultMode, "approve");
+    assert.deepEqual(core.info.settings.allowedModes, ["approve", "auto"]);
+    console.log(`    코어 initialize ${Date.now() - started} ms`);
+  });
+
+  await step("작업: 채팅 이벤트 → diff 승인 → 완료", async () => {
+    const done = api.chat.waitFinished(folder);
+    const taskId = await api.chat.startTask("a.txt 의 hello 를 hi 로", folder);
+    assert.ok(taskId, "작업을 시작하지 못했습니다");
+    // diff 편집기(오른쪽 = 제안)가 열린다 — 편집기 제목 표시줄 ✓ 단추와 같은 명령으로 승인
+    const proposed = await waitFor("diff 승인 편집기", () => {
+      const doc = vscode.window.activeTextEditor?.document;
+      return doc?.uri.scheme === "codeagent-proposed" ? doc : undefined;
+    });
+    assert.match(proposed.getText(), /^hi/);
+    assert.equal(fs.readFileSync(file, "utf8"), "hello\n", "승인 전에 쓰면 안 됩니다");
+    await vscode.commands.executeCommand("codeagent.approveProposal", proposed.uri);
+    finished = await done;
+    assert.equal(finished.result?.status, "done", JSON.stringify(finished));
+    assert.equal(fs.readFileSync(file, "utf8"), "hi\n");
+    const kinds = api.chat.viewFor(folder).state.snapshot().entries.map((e) => e.kind);
+    for (const k of ["goal", "plan", "approval", "tool", "summary"]) assert.ok(kinds.includes(k), `채팅에 ${k} 항목이 없습니다: ${kinds.join(",")}`);
+  });
+
+  await step("되돌리기(작업 시작 체크포인트)", async () => {
+    const core = api.chat.sessionsFor(folder).current();
+    await core.checkpointRestore(finished.result.startCheckpoint);
+    assert.equal(fs.readFileSync(file, "utf8"), "hello\n");
+  });
+
+  await step("저장하지 않은 편집기 파일 수(셸 명령 승인 카드 경고)", async () => {
+    const doc = await vscode.workspace.openTextDocument(file);
+    const editor = await vscode.window.showTextDocument(doc);
+    await editor.edit((b) => b.insert(new vscode.Position(0, 0), "x"));
+    assert.equal(api.approvals.dirtyCount(folder), 1);
+    await vscode.commands.executeCommand("workbench.action.files.revert");
+    assert.equal(api.approvals.dirtyCount(folder), 0);
+  });
+
+  await step("SecretStorage 에만 토큰", async () => {
+    await api.secrets.store("e2e-token", "tok-e2e-1234567890");
+    assert.equal(await api.secrets.has("e2e-token"), true);
+    await api.secrets.remove("e2e-token");
+    assert.equal(await api.secrets.has("e2e-token"), false);
+  });
+
+  await step("설정 화면 열기", async () => {
+    await vscode.commands.executeCommand("codeagent.openSettings");
+    await waitFor("설정 패널", () => vscode.window.tabGroups.all.flatMap((g) => g.tabs).some((t) => t.label.includes("설정")));
+  });
+};

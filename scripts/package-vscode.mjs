@@ -185,5 +185,6 @@ const manifest = {
   files: Object.fromEntries(files.map((f) => [path.relative(stage, f).replace(/\\/g, "/"), sha(f)])),
 };
 writeFileSync(path.join(releaseDir, `${name}.MANIFEST.json`), `${JSON.stringify(manifest, null, 2)}\n`);
+cpSync(path.join(root, "docs", "vscode", "INSTALL.md"), path.join(releaseDir, `${name}.INSTALL.md`));
 rmSync(stage, { recursive: true, force: true });
 console.log(`완료: ${vsix} (${(manifest.bytes / 1024 / 1024).toFixed(1)} MB, SHA-256 ${manifest.sha256})`);
