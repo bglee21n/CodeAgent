@@ -297,7 +297,8 @@ export class ProjectSession {
       targets: ruleTargets(fs, settings),
       fileLimit: task.model.profile.agentsMdFileChars ?? AGENTS_MD_FILE_CHARS,
       provider,
-      ...(task.model.profile.reasoning.levels.off === undefined ? {} : { reasoning: "off" as const }),
+      // 추론 low(측정: off 는 처음 보는 일반 지시의 오탐 9/15, low 는 0/15 — 4단계 계획 M30 기록). 없으면 프로필 기본
+      ...(task.model.profile.reasoning.levels.low === undefined ? {} : { reasoning: "low" as const }),
       ...(signal === undefined ? {} : { signal }),
     });
   }

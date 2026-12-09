@@ -15,7 +15,7 @@ export interface ProposeRulesInput {
   /** 파일 상한(자) — 넘으면 overLimit */
   fileLimit: number;
   provider: ModelProvider;
-  /** 프로필이 지원하면 "off"(짧은 분류 일이다) */
+  /** 세션은 프로필이 지원하면 "low"(측정으로 정했다) */
   reasoning?: ReasoningLevel;
   signal?: AbortSignal;
   newId?: () => string;

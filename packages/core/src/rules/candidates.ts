@@ -96,9 +96,11 @@ export const RuleOutputSchema = z.object({
   rules: z.array(
     z.object({
       sentence: z.number().int(),
-      rule: z.string(),
+      /** 앞으로도 지킬 규칙인가(false = 이번 작업 지시 — 버린다). 먼저 판단하게 맨 앞에 둔다 */
+      persistent: z.boolean().optional(),
       scope: z.string(),
       heading: z.string(),
+      rule: z.string(),
       conflict: z.string().optional(),
     }),
   ),
@@ -143,6 +145,7 @@ export function checkRuleOutput(out: RuleOutput, sentences: readonly string[], t
   const scopes = new Set(["common", ".", ...targets.map((t) => t.dir).filter((d) => d !== "")]);
   out.rules.forEach((r, i) => {
     const at = `rules[${i}]`;
+    if (r.persistent === false) return;
     if (r.sentence < 1 || r.sentence > sentences.length) errors.push(`${at}.sentence 는 1~${sentences.length} 중 하나`);
     if (r.rule.trim() === "" || r.rule.length > MAX_RULE || r.rule.includes("\n")) errors.push(`${at}.rule 은 한 줄 ${MAX_RULE}자 이하`);
     if (!scopes.has(r.scope)) errors.push(`${at}.scope 는 ${[...scopes].join(", ")} 중 하나`);
@@ -166,6 +169,7 @@ export function toCandidates(
   const seen = new Set<string>();
   const out2: RuleCandidate[] = [];
   for (const r of out.rules) {
+    if (r.persistent === false) continue;
     const sentence = input.sentences[r.sentence - 1];
     if (sentence === undefined) continue;
     const dir = r.scope === "common" ? commonDir : r.scope === "." ? "" : r.scope;
@@ -205,7 +209,8 @@ const SECTION_CHARS = 1500;
 export function ruleExtractionMessages(sentences: readonly string[], targets: readonly RuleTarget[]): { role: "system" | "user"; content: string }[] {
   const system = [
     "너는 사용자 지시문 문장에서 '앞으로도 계속 지켜야 할 프로젝트 규칙'을 골라 AGENTS.md 에 넣을 한 줄로 다듬는다.",
-    "이번 작업 하나에만 해당하는 지시(이 버그를 고쳐라, 이 파일을 바꿔라)는 규칙이 아니다 — 넣지 않는다.",
+    "이번 작업 하나에만 해당하는 지시는 규칙이 아니다. 문장이 특정 파일·함수·화면 요소·문구를 지금 고치거나 바꾸라는 것이면 '항상'·'절대'·'앞으로'·'매번' 같은 말이 들어 있어도 이번 작업 지시다.",
+    "규칙은 앞으로 하는 모든 작업에서 지킬 방식(쓰는 법·금지·형식)을 말하는 문장이다.",
     "JSON 객체 하나만 낸다. 다른 글은 쓰지 않는다.",
   ].join("\n");
   const files = targets.map((t) => {
@@ -224,10 +229,11 @@ export function ruleExtractionMessages(sentences: readonly string[], targets: re
     ...files,
     "",
     "## 출력",
-    '{"rules":[{"sentence":문장번호,"rule":"규칙 한 줄","scope":"범위","heading":"절 제목","conflict":""}]}',
-    "- rule: 명령형 한 줄. '앞으로'·'항상' 같은 말과 이번 작업 이야기는 뺀다. 지시문에 없는 내용을 더하지 않는다.",
-    `- scope: 위 범위 중 하나(${["common", ...targets.map((t) => (t.dir === "" ? "." : t.dir))].join(", ")}). 특정 언어·폴더에만 해당하면 그 범위, 프로젝트 전체에 해당하면 "common".`,
+    '문장마다 하나씩: {"rules":[{"sentence":문장번호,"persistent":true,"scope":"범위","heading":"절 제목","rule":"규칙 한 줄","conflict":""}]}',
+    "- persistent: 앞으로도 지킬 규칙이면 true, 이번 작업 지시면 false(false 면 나머지는 빈 글).",
+    `- scope: ${["common", ...targets.map((t) => (t.dir === "" ? "." : t.dir))].join(", ")} 중 하나. 규칙이 한 언어·기술(위 범위 옆 괄호)이나 한 폴더에만 해당하면 그 범위를 고른다 — 예: 자바 코드·DB 질의 규칙은 자바 범위, 화면 컴포넌트·스타일 규칙은 화면 범위. 어느 언어에도 묶이지 않는 규칙(커밋 메시지·문서·인코딩·테스트 방식 등)만 "common".`,
     "- heading: 그 파일에 있는 ## 절 제목 중 맞는 것. 맞는 절이 없으면 짧은 새 제목.",
+    "- rule: 명령형 한 줄. '앞으로'·'항상' 같은 말과 이번 작업 이야기는 뺀다. 지시문에 없는 내용을 더하지 않는다.",
     "- conflict: 그 파일의 기존 규칙과 반대되면 그 기존 줄을 그대로, 아니면 빈 글.",
     '- 규칙이 없으면 {"rules":[]}.',
   ].join("\n");
