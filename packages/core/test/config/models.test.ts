@@ -45,3 +45,20 @@ describe("모델 연결 등록(M34)", () => {
     expect(() => removeModelConnection(file, "없음")).toThrow(/없는 모델/);
   });
 });
+
+describe("계획 모델 설정(M36)", () => {
+  it("routing.plan 은 models 에 있어야 하고, 워크스페이스는 바꿀 수 없으며, 그 모델을 지우면 같이 지운다", async () => {
+    const { parseSettings } = await import("../../src/config/load.js");
+    const { DEFAULT_SETTINGS } = await import("../../src/config/defaults.js");
+    const { applyWorkspace } = await import("../../src/config/narrow.js");
+    expect(() => parseSettings({ ...DEFAULT_SETTINGS, routing: { plan: "없음" } }, "test")).toThrow(/routing/);
+    const ok = parseSettings({ ...DEFAULT_SETTINGS, routing: { plan: "local-gemma" } }, "test");
+    expect(ok.routing.plan).toBe("local-gemma");
+    expect(applyWorkspace(ok, { routing: { plan: "local-gemma" } }).rejected.map((r) => r.key)).toEqual(["routing"]);
+    addModelConnection(file, { id: "claude", api: "anthropic", baseUrl: "https://api.example.com/v1", model: "claude-x" });
+    const { writeUserSetting } = await import("../../src/config/editor.js");
+    writeUserSetting(file, "routing.plan", "claude");
+    removeModelConnection(file, "claude");
+    expect(loadSettings(file).settings.routing.plan).toBeUndefined();
+  });
+});

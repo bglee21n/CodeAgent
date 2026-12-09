@@ -105,7 +105,7 @@ export class TaskRenderer {
         firstLines(event.text, 20, "  ").forEach((l) => io.out(l));
         return;
       case "model_start":
-        io.out(event.phase === "plan" ? "… 계획 세우는 중" : `… 단계 ${event.step}: 모델 응답 기다리는 중`);
+        io.out(event.phase === "plan" ? `… 계획 세우는 중${event.model === undefined ? "" : ` (계획 모델 ${event.model})`}` : `… 단계 ${event.step}: 모델 응답 기다리는 중`);
         return;
       case "model_delta":
         return;

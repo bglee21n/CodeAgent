@@ -403,3 +403,82 @@ describe.runIf(process.platform === "win32")("codeagent usage·model cost|limit 
     }
   }, 60000);
 });
+
+describe.runIf(process.platform === "win32")("codeagent model route — 계획 모델(M36)", () => {
+  const anthropicSay = (text: string) => (res: import("node:http").ServerResponse): void => {
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    for (const e of [
+      { type: "message_start", message: { usage: { input_tokens: 5, output_tokens: 1 } } },
+      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } },
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 3 } },
+      { type: "message_stop" },
+    ]) res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
+    res.end();
+  };
+
+  it("계획만 외부 모델, 실행은 로컬. 허용이 없거나 확인을 거절하면 로컬로 계획하고 알린다", async () => {
+    // 로컬(작업 모델): 계획이 오면 계획, 실행이 오면 답 — 순서대로
+    server = await startFakeServer(sse(delta({ content: "끝났습니다." }, "stop")));
+    const cloud = await startFakeServer(anthropicSay("1. 읽는다\n2. 답한다"));
+    try {
+      writeSettings(server.url);
+      process.env["CODEAGENT_TEST_CLAUDE_KEY"] = "claude-key-abcdef";
+      await cli(["model", "add", "claude", "--api", "anthropic", "--base-url", cloud.url, "--model", "claude-x", "--key-env", "CODEAGENT_TEST_CLAUDE_KEY"]);
+      expect((await cli(["model", "route", "plan", "없음"])).code).toBe(1);
+      const routed = await cli(["model", "route", "plan", "claude"]);
+      expect(routed.code).toBe(0);
+      expect(routed.out).toContain("외부");
+      await cli(["trust", "add", project]);
+
+      const go = async (answers: string[]): Promise<{ code: number; out: string }> => {
+        const out: string[] = [];
+        const code = await run(
+          ["run", "답하라", "--project", project, "--model", "local-gemma", "--mode", "auto"],
+          { out: (l) => out.push(l), err: (l) => out.push(l) },
+          { asker: { question: () => Promise.resolve(answers.shift() ?? "") }, interactive: true },
+        );
+        return { code, out: out.join("\n") };
+      };
+
+      // 1) 상용 모델이 꺼져 있다 → 로컬로 계획
+      const off = await go([]);
+      expect(off.code).toBe(0);
+      expect(off.out).toContain("계획 모델 claude 를 쓰지 않고 local-gemma 로 계획합니다");
+      expect(cloud.requests).toHaveLength(0);
+      expect(server.requests).toHaveLength(2);
+
+      // 2) 켜고 허용했지만 처음 보낼 때 확인을 거절 → 로컬로 계획(작업은 실패하지 않는다)
+      await cli(["model", "enable"]);
+      await cli(["model", "allow", project]);
+      const declined = await go(["n"]);
+      expect(declined.code).toBe(0);
+      expect(declined.out).toContain("로 계획합니다");
+      expect(cloud.requests).toHaveLength(0);
+
+      // 3) 확인하면 계획 호출 하나만 외부로, 실행은 로컬
+      const before = server.requests.length;
+      const ok = await go(["y"]);
+      expect(ok.code).toBe(0);
+      expect(ok.out).toContain("(계획 모델 claude (claude-x))");
+      expect(cloud.requests).toHaveLength(1);
+      expect(JSON.stringify(cloud.requests[0]?.body)).not.toContain('"tools"');
+      expect(server.requests.length - before).toBe(1);
+      // 실행 단계가 받은 대화에 외부 모델의 계획이 들어 있다
+      expect(JSON.stringify(server.requests.at(-1)?.body)).toContain("1. 읽는다");
+
+      // --no-plan 이면 계획 모델을 쓰지 않는다
+      const noPlan = await cli(["run", "답하라", "--project", project, "--model", "local-gemma", "--mode", "auto", "--no-plan"]);
+      expect(noPlan.code).toBe(0);
+      expect(cloud.requests).toHaveLength(1);
+
+      // 계획 모델을 지우면 routing.plan 도 지운다
+      expect((await cli(["model", "remove", "claude"])).code).toBe(0);
+      expect((await cli(["model", "list"])).out).toContain("계획 모델: 없음");
+    } finally {
+      delete process.env["CODEAGENT_TEST_CLAUDE_KEY"];
+      await cloud.close();
+    }
+  }, 60000);
+});

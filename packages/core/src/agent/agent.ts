@@ -96,6 +96,8 @@ export interface AgentOptions {
   modelLabel: string;
   meter?: ModelMeter;
   usage?: UsageGuard;
+  /** 계획 호출만 이 모델로(5단계 M36 routing.plan). 실행 단계는 provider 그대로 */
+  planner?: LiveModel;
   mode: Mode;
   approver: Approver;
   /** 신뢰하지 않은 폴더: read 가 아닌 도구 호출을 모두 거부한다(PRD 7.6) */
@@ -164,6 +166,10 @@ export class Agent {
   private readonly emitPolicy: { target: ((e: TaskEvent) => void) | undefined } = { target: undefined };
   /** AGENTS.md "수정 금지" 절의 경로(M12). 설정의 보호 파일에 더한다 */
   private extraProtected: string[] = [];
+  /** 계획 모델(M36). 세션이 시작 전에 빼면(허용·확인·한도) 작업 모델로 계획한다 */
+  private planner: LiveModel | undefined;
+  /** 작업 시작 때 알릴 문장(계획 모델을 뺀 이유 등) */
+  private readonly startNotices: string[] = [];
   /** 이 작업만을 위해 띄운 MCP 서버 관리자(세션 것이 없을 때) */
   private ownHub: McpHub | undefined;
 
@@ -175,6 +181,7 @@ export class Agent {
       ...(options.meter === undefined ? {} : { meter: options.meter }),
       ...(options.reasoning === undefined ? {} : { reasoning: options.reasoning }),
     };
+    this.planner = options.planner;
     this.gate = new PolicyGate({
       mode: options.mode,
       protectedFiles: ProtectedFiles.fromSettings(options.settings),
@@ -207,6 +214,17 @@ export class Agent {
     this.live = { ...next };
     this.liveLog?.addSecrets(next.provider.secrets ?? []);
     this.emitPolicy.target?.({ type: "model_changed", model: next.modelLabel, ...(next.reasoning === undefined ? {} : { reasoning: next.reasoning }) });
+  }
+
+  /** 계획 모델 이름(M36). 없으면 작업 모델로 계획한다 */
+  get plannerLabel(): string | undefined {
+    return this.planner?.modelLabel;
+  }
+
+  /** 계획 모델을 빼고 작업 모델로 계획한다(M36) — 이유는 작업 시작 때 notice 로 알린다 */
+  dropPlanner(reason: string): void {
+    this.planner = undefined;
+    this.startNotices.push(reason);
   }
 
   /** 추론 강도를 바꾼다(다음 모델 호출부터). undefined 면 프로필 기본 */
@@ -247,7 +265,7 @@ export class Agent {
       }
       if (value !== undefined && value !== "") toolSecrets.set(name, value);
     }
-    const log = new TaskLog(project.logs, taskId, [...(o.secrets ?? []), ...(this.live.provider.secrets ?? []), ...toolSecrets.values()]);
+    const log = new TaskLog(project.logs, taskId, [...(o.secrets ?? []), ...(this.live.provider.secrets ?? []), ...(this.planner?.provider.secrets ?? []), ...toolSecrets.values()]);
     this.liveLog = log;
     const emit = (event: TaskEvent): void => {
       if (event.type !== "model_delta" && event.type !== "tool_output") log.write({ event });
@@ -365,6 +383,7 @@ export class Agent {
       detectFiles: detected.files,
     });
     for (const message of mcp.notices) emit({ type: "notice", message });
+    for (const message of this.startNotices) emit({ type: "notice", message });
 
     let startCheckpoint: string | undefined;
     let lastCheckpoint: string | undefined;
@@ -418,13 +437,12 @@ export class Agent {
 
     /** 모델 호출 하나: 서버 장애로 실패하면 일시 정지하고 사용자에게 다시 시도할지 묻는다(PRD 7.7) */
     /** 모델 호출 직전: 월 한도(M35). 닿으면 작업을 멈춘다 */
-    const guardUsage = (): void => {
-      const blocked = o.usage?.check(this.live.meter);
+    const guardUsage = (meter: ModelMeter | undefined): void => {
+      const blocked = o.usage?.check(meter);
       if (blocked !== undefined) throw new UsageLimitReached(blocked);
     };
     /** 모델 호출 직후: 작업 합계·장부·model_done */
-    const meterCall = (step: number, started: number, usage: Usage | undefined): void => {
-      const meter = this.live.meter;
+    const meterCall = (step: number, started: number, usage: Usage | undefined, meter: ModelMeter | undefined = this.live.meter): void => {
       const cost = callCost(usage, meter?.cost);
       const call = {
         ...(usage === undefined ? {} : { promptTokens: usage.promptTokens, completionTokens: usage.completionTokens }),
@@ -454,8 +472,8 @@ export class Agent {
       });
     };
 
-    const resilient = async <T>(call: () => Promise<T>): Promise<T> => {
-      guardUsage();
+    const resilient = async <T>(call: () => Promise<T>, meter: ModelMeter | undefined = this.live.meter): Promise<T> => {
+      guardUsage(meter);
       for (let pause = 1; ; pause++) {
         try {
           return await call();
@@ -715,10 +733,18 @@ export class Agent {
       flushRules(messages);
       if (o.plan ?? true) {
         messages.push({ role: "user", content: `${goal}\n\n${PLAN_INSTRUCTION}` });
-        emit({ type: "model_start", step: 0, phase: "plan" });
+        // 계획 모델(M36): 계획 호출 하나만. 추론 강도는 그 모델 프로필의 기본(작업 모델의 선택은 그 모델 것이다)
+        const planner = this.planner;
+        emit({ type: "model_start", step: 0, phase: "plan", ...(planner === undefined ? {} : { model: planner.modelLabel }) });
         const started = Date.now();
-        const planned = await resilient(() => this.live.provider.chat({ messages, ...reasoning() }, modelOptions()));
-        meterCall(0, started, planned.usage);
+        const planned =
+          planner === undefined
+            ? await resilient(() => this.live.provider.chat({ messages, ...reasoning() }, modelOptions()))
+            : await resilient(
+                () => planner.provider.chat({ messages, ...(planner.reasoning === undefined ? {} : { reasoning: planner.reasoning }) }, modelOptions()),
+                planner.meter,
+              );
+        meterCall(0, started, planned.usage, planner === undefined ? this.live.meter : planner.meter);
         const plan = planned.content.trim();
         emit({ type: "plan", text: plan });
         messages.push({ role: "assistant", content: plan }, { role: "user", content: ACT_INSTRUCTION });

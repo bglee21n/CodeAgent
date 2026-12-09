@@ -7,7 +7,7 @@ import { suggestAgentsMd, type Ask, type SuggestResult } from "./agents-md-sugge
 import { DiffApprovals } from "./approval-ui.js";
 import { confirmOverwrite, dirtyFiles } from "./host/editor.js";
 import { lspDefinition, lspDiagnostics, lspReferences } from "./host/lsp.js";
-import { addModel, removeModel } from "./host/models.js";
+import { addModel, removeModel, setPlanModel } from "./host/models.js";
 import { Secrets } from "./host/secrets.js";
 import { Methods, type ConfigModelListResult } from "@codeagent/protocol";
 import { SettingsPanel } from "./settings/panel.js";
@@ -155,6 +155,16 @@ export function activate(context: vscode.ExtensionContext): CodeAgentApi {
       if (v === undefined) return undefined;
       try {
         return await addModel(await chat.ensureCore(v), secrets);
+      } catch (error) {
+        void vscode.window.showErrorMessage(`CodeAgent: ${error instanceof Error ? error.message : String(error)}`);
+        return undefined;
+      }
+    }),
+    vscode.commands.registerCommand("codeagent.setPlanModel", async () => {
+      const v = chat.current();
+      if (v === undefined) return undefined;
+      try {
+        return await setPlanModel(await chat.ensureCore(v));
       } catch (error) {
         void vscode.window.showErrorMessage(`CodeAgent: ${error instanceof Error ? error.message : String(error)}`);
         return undefined;

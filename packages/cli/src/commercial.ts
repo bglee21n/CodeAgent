@@ -44,6 +44,8 @@ export const MODEL_POLICY_USAGE = [
   "                         1M 토큰당 단가(예: cost claude 3 15 0.3 USD). 호출량·비용 표시와 월 한도가 쓴다",
   "  limit <금액> <통화> | limit off",
   "                         이번 달 외부 모델 비용 한도 — 닿으면 외부 모델로 시작하지 않고 작업 중이면 멈춘다",
+  "  route plan <id> | route off",
+  "                         계획 호출만 이 모델로(예: 상용으로 계획, 로컬로 실행). 허용이 없으면 작업 모델로 계획하고 알린다",
   "  check [옵션]           모델 연결·도구 호출 확인(codeagent model check --help)",
 ].join("\n");
 
@@ -113,6 +115,19 @@ export function modelPolicyCommand(args: readonly string[], io: CliIo): number {
         io.out(`${id} 단가: ${describeCost(cost)}`);
         return 0;
       }
+      case "route": {
+        if (rest.length === 1 && rest[0] === "off") {
+          writeUserSetting(file, "routing.plan", undefined);
+          io.out("계획 모델을 지웠습니다(작업 모델로 계획합니다)");
+          return 0;
+        }
+        if (rest.length !== 2 || rest[0] !== "plan" || rest[1] === undefined) break;
+        writeUserSetting(file, "routing.plan", rest[1]);
+        const m = loadSettings(file).settings.models.find((x) => x.id === rest[1]);
+        io.out(`계획 모델: ${rest[1]}${m?.external === true ? " (외부 — 계획 호출에도 AGENTS.md·파일 목록이 실립니다. 허용·처음 보낼 때 확인·월 한도를 지납니다)" : ""}`);
+        io.out("  계획을 세우지 않는 작업(--no-plan)과 작업 모델이 같은 경우에는 쓰지 않습니다.");
+        return 0;
+      }
       case "limit": {
         if (rest.length === 1 && rest[0] === "off") {
           writeUserSetting(file, "commercial.monthlyLimit", undefined);
@@ -156,6 +171,7 @@ export function modelPolicyCommand(args: readonly string[], io: CliIo): number {
         for (const m of external) io.out(`  ${m.id} — ${m.model} @ ${m.baseUrl}${m.cost === undefined ? " (단가 없음)" : ` · ${describeCost(m.cost)}`}`);
         const limit = settings.commercial.monthlyLimit;
         io.out(`월 한도: ${limit === undefined ? "없음" : formatCost(limit.amount, limit.currency)}`);
+        io.out(`계획 모델: ${settings.routing.plan ?? "없음(작업 모델로 계획)"}`);
         const consents = new ExternalConsentStore(agentDirs().dataDir).list();
         io.out("처음 보낼 때 확인한 기록:");
         if (consents.length === 0) io.out("  (없음)");

@@ -121,3 +121,21 @@ export async function removeModel(core: CoreClient, secrets: Secrets): Promise<C
   void vscode.window.showInformationMessage(`CodeAgent: 모델 ${result.id} 를 지웠습니다. 기본 모델: ${result.defaultModel}`);
   return result;
 }
+
+/** 계획 모델 고르기(5단계 M36 routing.plan, 사용자 설정). 규칙·검증은 코어 config/update */
+export async function setPlanModel(core: CoreClient): Promise<string | null | undefined> {
+  const list = await core.request<ConfigModelListResult>(Methods.configModelList, {});
+  const picked = await vscode.window.showQuickPick(
+    [
+      { label: "끄기", description: "작업 모델로 계획한다", id: null as string | null },
+      ...list.models.map((m) => ({ label: m.label ?? m.id, description: `${m.model}${m.external ? " · 외부" : ""}`, id: m.id as string | null })),
+    ],
+    { title: "계획 모델 — 계획 호출만 이 모델로(예: 상용으로 계획, 로컬로 실행)" },
+  );
+  if (picked === undefined) return undefined;
+  await core.request(Methods.configUpdate, { scope: "user", key: "routing.plan", ...(picked.id === null ? {} : { value: picked.id }) });
+  void vscode.window.showInformationMessage(
+    picked.id === null ? "CodeAgent: 계획 모델을 껐습니다" : `CodeAgent: 계획 모델 ${picked.id} — 허용이 없으면 작업 모델로 계획하고 알립니다`,
+  );
+  return picked.id;
+}

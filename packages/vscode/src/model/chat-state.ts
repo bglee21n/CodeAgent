@@ -239,6 +239,8 @@ export class ChatState {
         return;
       case "model_start":
         this.streaming = { phase: event.phase };
+        // 계획 모델(M36)이 작업 모델과 다르면 한 줄 알린다
+        if (event.model !== undefined) this.info(`계획 모델: ${event.model}`);
         return;
       case "model_delta": {
         this.queue = undefined;

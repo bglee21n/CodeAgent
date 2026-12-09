@@ -64,8 +64,9 @@ export function removeModelConnection(userFile: string, id: string): { removed: 
   const first = rest[0];
   if (first === undefined) throw new SettingsError("모델 삭제", ["마지막 모델은 뺄 수 없습니다(모델이 하나는 있어야 합니다)"]);
   const defaultModel = settings.defaultModel === id ? first.id : settings.defaultModel;
-  // 기본 모델을 먼저 옮긴다 — 빠진 모델을 기본으로 둔 채 쓰면 검증에 걸린다
+  // 기본 모델·계획 모델을 먼저 옮긴다 — 빠진 모델을 가리킨 채 쓰면 검증에 걸린다
   if (defaultModel !== settings.defaultModel) writeUserSetting(userFile, "defaultModel", defaultModel);
+  if (settings.routing.plan === id) writeUserSetting(userFile, "routing.plan", undefined);
   writeUserSetting(userFile, "models", rest);
   return { removed, defaultModel };
 }

@@ -5,7 +5,7 @@
  */
 import { UsageLedger, type ModelMeter } from "../usage/ledger.js";
 import type { EditorLsp } from "../tools/lsp-tools.js";
-import { Agent, type BeforeWrite, type ModelFailureHandler, type TaskResult, type UsageGuard } from "../agent/agent.js";
+import { Agent, type BeforeWrite, type ModelFailureHandler, type TaskResult, type UsageGuard, type LiveModel } from "../agent/agent.js";
 import type { TaskEvent } from "../agent/events.js";
 import { newTaskId } from "../agent/log.js";
 import { ExternalConsentStore, commercialAccess, providerOrigin } from "../config/commercial.js";
@@ -96,6 +96,8 @@ export interface PreparedTask {
   mode: Mode;
   /** 모드를 지시(요청·세션 선택)로 정했다 — 설정 파일의 기본 모드 변경을 따르지 않는다 */
   modeFixed: boolean;
+  /** 계획 모델(5단계 M36 routing.plan). 시작 전에 허용·확인·한도를 다시 본다 */
+  planner?: ResolvedModel;
 }
 
 /** 세션에서 고른 값(상태바 전환, 3단계 M21). 설정 파일은 고치지 않는다 */
@@ -186,6 +188,23 @@ export class ProjectSession {
   }
 
   /** 외부 모델이면 지금 설정으로 다시 허용을 보고, 처음이면 확인을 받는다. 안 되면 SettingsError */
+  /**
+   * 계획 모델 고르기(5단계 M36). 결정론적: routing.plan 하나. 계획을 세우지 않거나 같은 모델이면 없음.
+   * 허용 정책(M32)으로 빠졌거나 키가 없으면 작업 모델로 계획하고 알린다(작업을 실패시키지 않는다).
+   */
+  private routePlanner(settings: Settings, model: ResolvedModel, plan: boolean): { planner?: { model: ResolvedModel; live: LiveModel }; notice?: string } {
+    const id = settings.routing.plan;
+    if (id === undefined || !plan || id === model.connection.id) return {};
+    try {
+      const planner = this.resolve(settings, id);
+      const provider = createProvider(planner, settings, process.env, this.options.providerDeps);
+      return { planner: { model: planner, live: { provider, profile: planner.profile, modelLabel: modelLabel(planner), meter: meterOf(planner) } } };
+    } catch (error) {
+      const reason = error instanceof SettingsError ? error.issues.join("; ") : error instanceof Error ? error.message : String(error);
+      return { notice: `계획 모델 ${id} 를 쓰지 않고 ${model.connection.id} 로 계획합니다 — ${reason}` };
+    }
+  }
+
   /** 호출량 장부(M35) — 사용자 데이터 폴더, CLI·확장·평가가 같은 파일 */
   get ledger(): UsageLedger {
     return new UsageLedger(this.dirs.dataDir);
@@ -343,6 +362,7 @@ export class ProjectSession {
     if (mode === "auto" && !settings.policy.allowAuto) throw new SettingsError("모드 선택", ["설정(policy.allowAuto)이 자동 모드를 막았습니다"]);
     const reasoning = request.reasoning ?? this.selection.reasoning;
     const emit = onEvent ?? this.options.onEvent;
+    const routed = this.routePlanner(settings, model, request.plan ?? true);
     const agent = new Agent({
       projectRoot: this.options.projectRoot,
       settings,
@@ -351,6 +371,7 @@ export class ProjectSession {
       modelLabel: modelLabel(model),
       meter: meterOf(model),
       usage: this.usageGuard(),
+      ...(routed.planner === undefined ? {} : { planner: routed.planner.live }),
       mode,
       approver: this.options.approver,
       readOnly: !this.options.trusted,
@@ -370,7 +391,11 @@ export class ProjectSession {
       mcp: this.hub(),
     });
     const modeFixed = request.mode !== undefined || this.selection.mode !== undefined;
-    return { taskId: newTaskId(), goal: request.goal, agent, model, mode, modeFixed };
+    if (routed.notice !== undefined) {
+      // 계획 모델을 못 쓴다: 작업 모델로 계획한다(만들 때 Agent 에 넣지 않았으므로 알림만 남긴다)
+      agent.dropPlanner(routed.notice);
+    }
+    return { taskId: newTaskId(), goal: request.goal, agent, model, mode, modeFixed, ...(routed.planner === undefined ? {} : { planner: routed.planner.model }) };
   }
 
   /** 준비한 작업을 돌린다. 한 세션에 작업은 하나씩 */
@@ -378,6 +403,15 @@ export class ProjectSession {
     if (this.active !== undefined) throw new Error("이미 진행 중인 작업이 있습니다");
     // 외부(상용) 모델이면 지금 설정으로 다시 허용을 보고, 이 프로젝트·공급자에서 처음이면 확인을 받는다(5단계 M32)
     await this.ensureExternal(task.model, signal);
+    // 계획 모델(M36)도 같은 관문을 지난다. 막히면 작업을 실패시키지 않고 작업 모델로 계획한다
+    if (task.planner !== undefined) {
+      try {
+        await this.ensureExternal(task.planner, signal);
+      } catch (error) {
+        const reason = error instanceof SettingsError ? error.issues.join("; ") : error instanceof Error ? error.message : String(error);
+        task.agent.dropPlanner(`계획 모델 ${task.planner.connection.id} 를 쓰지 않고 ${task.model.connection.id} 로 계획합니다 — ${reason}`);
+      }
+    }
     // 작업 중 설정이 상용 모델을 막으면(reload) 세션이 작업을 멈출 수 있게 신호를 하나 더 둔다
     const abort = new AbortController();
     const onAbort = (): void => abort.abort();

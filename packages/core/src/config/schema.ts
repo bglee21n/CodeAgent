@@ -382,6 +382,11 @@ export const SettingsSchema = z
     mcp: McpSettingsSchema,
     lsp: LspSettingsSchema,
     commercial: CommercialSettingsSchema.default({ enabled: false, projects: [] }),
+    /**
+     * 작업별 모델 자동 선택(5단계 M36, 기본 끔, 사용자 범위). plan: 계획 호출만 이 모델로(예: 상용으로 계획, 로컬로 실행).
+     * 결정론적 규칙뿐 — 작업 성격을 LLM 으로 나누지 않는다. 허용 정책(M32)에 걸리면 작업 모델로 계획하고 알린다.
+     */
+    routing: z.strictObject({ plan: z.string().min(1).optional() }).default({}),
   })
   .superRefine((s, ctx) => {
     const serverIds = new Set<string>();
@@ -423,6 +428,9 @@ export const SettingsSchema = z
         ctx.addIssue({ code: "custom", path: ["models", i, "profile"], message: `없는 프로필: ${m.profile}` });
       }
     });
+    if (s.routing.plan !== undefined && !ids.has(s.routing.plan)) {
+      ctx.addIssue({ code: "custom", path: ["routing", "plan"], message: `models 에 없는 모델: ${s.routing.plan}` });
+    }
     if (!ids.has(s.defaultModel)) {
       ctx.addIssue({ code: "custom", path: ["defaultModel"], message: `models 에 없는 모델: ${s.defaultModel}` });
     }

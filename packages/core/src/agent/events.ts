@@ -40,7 +40,8 @@ export type TaskEvent =
   | { type: "plan"; text: string }
   /** 작업 중 모델·추론 강도를 바꿨다(상태바, 3단계 M21). 다음 모델 호출부터 쓴다 */
   | { type: "model_changed"; model: string; reasoning?: ReasoningLevel }
-  | { type: "model_start"; step: number; phase: "plan" | "act" }
+  /** model: 작업 모델과 다른 모델로 부를 때(5단계 M36 계획 모델) 그 이름 */
+  | { type: "model_start"; step: number; phase: "plan" | "act"; model?: string }
   | { type: "model_delta"; channel: "content" | "reasoning"; text: string }
   | { type: "model_retry"; reason: string; attempt: number; format: boolean }
   /** 게이트웨이 대기 순번. position 0 = 대기가 끝나 처리 시작 */
