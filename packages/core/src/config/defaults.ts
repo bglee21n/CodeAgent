@@ -118,6 +118,10 @@ export const DEFAULT_SETTINGS = {
     registered: [],
     disabled: [],
   },
+  mcp: {
+    servers: [],
+    disabled: [],
+  },
   languages: {
     node: {
       detect: ["package.json"],

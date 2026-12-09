@@ -18,6 +18,11 @@ export default tseslint.config(
     languageOptions: { sourceType: "commonjs", globals: { require: "readonly", exports: "writable", console: "readonly", setTimeout: "readonly", process: "readonly" } },
     rules: { "@typescript-eslint/no-require-imports": "off" },
   },
+  // 시험이 띄우는 가짜 서버(Node 스크립트, MCP 가짜 서버 등)
+  {
+    files: ["packages/*/test/fixtures/**/*.mjs"],
+    languageOptions: { sourceType: "module", globals: { console: "readonly", setTimeout: "readonly", process: "readonly" } },
+  },
   // 규약 패키지는 실행 시 zod 만 쓴다(웹뷰 번들에도 들어간다) — 코어는 타입만, Node 모듈은 쓰지 않는다
   {
     files: ["packages/protocol/src/**/*.ts"],

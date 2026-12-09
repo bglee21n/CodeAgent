@@ -252,6 +252,15 @@ export function applyWorkspace(user: Settings, workspace: unknown): WorkspaceRes
         break;
       }
 
+      case "mcp": {
+        // MCP 서버 등록·실행 명령·등급은 사용자 범위에만(4단계 M26). 워크스페이스는 끄는 목록에 더하기만 한다
+        const m = settings.mcp;
+        section(top, value, {
+          disabled: (key, v) => add(key, v, m.disabled, (x) => (m.disabled = x)),
+        });
+        break;
+      }
+
       case "profiles":
         if (!isRecord(value)) {
           reject(top, "객체가 아닙니다");

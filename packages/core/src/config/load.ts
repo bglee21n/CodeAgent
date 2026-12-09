@@ -13,7 +13,7 @@ export class SettingsError extends Error {
 }
 
 /** 키별로 합치는 묶음. 나머지 최상위 키는 통째로 바꾼다(models 는 목록이라 통째로). */
-const MERGED_BY_KEY = new Set(["profiles", "languages", "files", "timeouts", "retry", "shell", "policy", "checkpoint", "vcs", "agentsMd", "tools"]);
+const MERGED_BY_KEY = new Set(["profiles", "languages", "files", "timeouts", "retry", "shell", "policy", "checkpoint", "vcs", "agentsMd", "tools", "mcp"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

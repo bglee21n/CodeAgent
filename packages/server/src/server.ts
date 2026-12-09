@@ -37,6 +37,7 @@ import {
   findBundledGit,
   probeGateway,
   registeredSecretNames,
+  mcpSecretNames,
   projectDirs,
   type AgentDirs,
   type ApprovalAnswer,
@@ -279,7 +280,7 @@ export class CoreServer {
     if (!this.hostSecrets || this.session === undefined) return;
     const settings = this.session.effective.settings;
     // 모델 연결과 등록 도구(http, 4단계 M25)의 토큰
-    const names = [...new Set([...settings.models.flatMap((m) => (m.secret === undefined ? [] : [m.secret])), ...registeredSecretNames(settings)])];
+    const names = [...new Set([...settings.models.flatMap((m) => (m.secret === undefined ? [] : [m.secret])), ...registeredSecretNames(settings), ...mcpSecretNames(settings)])];
     if (names.length === 0) return;
     const request: SecretGetParams = { names };
     const parsed = SecretGetResultSchema.safeParse(await this.connection.sendRequest(Methods.secretGet, request));

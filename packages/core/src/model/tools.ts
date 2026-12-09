@@ -18,9 +18,15 @@ export interface ToolSpec<I = unknown> {
   name: string;
   description: string;
   input: z.ZodType<I>;
+  /**
+   * 모델에 싣는 인자 JSON Schema(MCP 도구처럼 바깥에서 받은 것, 4단계 M26). 있으면 input 대신 이것을 싣고,
+   * input 은 받은 인자의 기본 검사만 한다(자세한 검증은 그 도구 서버가 한다).
+   */
+  parameters?: Record<string, unknown>;
 }
 
 export function toToolDefinition(spec: ToolSpec): ToolDefinition {
+  if (spec.parameters !== undefined) return { name: spec.name, description: spec.description, parameters: spec.parameters };
   const schema = z.toJSONSchema(spec.input) as Record<string, unknown>;
   delete schema["$schema"];
   return { name: spec.name, description: spec.description, parameters: schema };

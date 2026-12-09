@@ -22,6 +22,7 @@ import {
 import { detectSubprojects, displayPath, markerMatcher, ownersOf, type Subproject } from "../project/subprojects.js";
 import type { CommandParser } from "../shell/ps-parser.js";
 import { FILE_TOOLS } from "../tools/file-tools.js";
+import { McpHub } from "../mcp/hub.js";
 import { registeredSecretNames, registeredTools } from "../tools/registry.js";
 import { runCommandTool } from "../tools/shell-tool.js";
 import { fail, type AgentTool, type ToolContext, type ToolResult } from "../tools/types.js";
@@ -82,6 +83,8 @@ export interface AgentOptions {
   readSecret?: (name: string) => string | undefined;
   /** 등록 도구(http)의 fetch(시험용) */
   toolFetch?: typeof fetch;
+  /** MCP 서버 관리자(세션이 가진다, 4단계 M26). 없으면 설정에 서버가 있을 때 이 작업 동안만 띄운다 */
+  mcp?: McpHub;
 }
 
 export interface TaskResult {
@@ -111,6 +114,8 @@ export class Agent {
   private readonly emitPolicy: { target: ((e: TaskEvent) => void) | undefined } = { target: undefined };
   /** AGENTS.md "수정 금지" 절의 경로(M12). 설정의 보호 파일에 더한다 */
   private extraProtected: string[] = [];
+  /** 이 작업만을 위해 띄운 MCP 서버 관리자(세션 것이 없을 때) */
+  private ownHub: McpHub | undefined;
 
   constructor(private readonly options: AgentOptions) {
     this.live = {
@@ -259,7 +264,22 @@ export class Agent {
     };
     this.liveCtx = ctx;
     // 등록 도구(M25)는 내장 도구 뒤에 붙인다. 도구 목록은 작업 중 고정(프리픽스 캐시 앞부분)
-    const tools: AgentTool[] = [...FILE_TOOLS, runCommandTool, ...(vcs === undefined ? [] : VCS_TOOLS), ...registeredTools(settings)] as AgentTool[];
+    // MCP 도구(M26)는 그 뒤. 세션의 서버 관리자가 없으면(평가 등) 이 작업 동안만 띄우고 끝에 닫는다
+    const ownHub =
+      o.mcp === undefined && settings.mcp.servers.some((sv) => !settings.mcp.disabled.includes(sv.id))
+        ? new McpHub({ projectRoot: fs.root, dataDir: (o.dirs ?? agentDirs()).dataDir, ...(o.readSecret === undefined ? {} : { readSecret: o.readSecret }) })
+        : undefined;
+    this.ownHub = ownHub;
+    const hub = o.mcp ?? ownHub;
+    const mcp = hub === undefined ? { tools: [], secrets: [], notices: [] } : await hub.tools(settings);
+    log.addSecrets(mcp.secrets);
+    const tools: AgentTool[] = [
+      ...FILE_TOOLS,
+      runCommandTool,
+      ...(vcs === undefined ? [] : VCS_TOOLS),
+      ...registeredTools(settings),
+      ...mcp.tools,
+    ] as AgentTool[];
     const toolMap = new Map(tools.map((t) => [t.name, t]));
     const toolTokens = estimateTokens([{ role: "system", content: JSON.stringify(tools.map(toToolDefinition)) }]);
 
@@ -278,6 +298,7 @@ export class Agent {
       detectMs: Math.round(detected.durationMs),
       detectFiles: detected.files,
     });
+    for (const message of mcp.notices) emit({ type: "notice", message });
 
     let startCheckpoint: string | undefined;
     let lastCheckpoint: string | undefined;
@@ -657,6 +678,10 @@ export class Agent {
       this.emitPolicy.target = undefined;
       this.liveCtx = undefined;
       this.liveLog = undefined;
+      if (this.ownHub !== undefined) {
+        await this.ownHub.close();
+        this.ownHub = undefined;
+      }
     }
   }
 }

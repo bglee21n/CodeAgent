@@ -176,6 +176,9 @@ export const BUILTIN_TOOL_NAMES = [
 ] as const;
 
 /** 등록 도구의 인자 하나. JSON Schema 전체 대신 이것만 받는다(모델에 싣는 형식·검증이 내장 도구와 같아진다) */
+/** 정책 등급(PRD 15.3) — policy/grades.ts 의 GRADES 와 같다(시험이 맞춘다) */
+export const GradeSchema = z.enum(["read", "write", "write_protected", "verify", "exec", "network", "destructive"]);
+
 export const ToolParameterSchema = z.strictObject({
   type: z.enum(["string", "number", "integer", "boolean"]),
   description: z.string().optional(),
@@ -219,7 +222,7 @@ export const RegisteredToolSchema = z.strictObject({
   description: z.string().min(1),
   parameters: z.record(z.string().regex(PARAM_NAME, "영문자로 시작하는 영문·숫자·_ 만 씁니다"), ToolParameterSchema).default({}),
   /** 정책 등급(PRD 15.3). 등록만 하면 기존 모드 정책이 그대로 적용된다 */
-  grade: z.enum(["read", "write", "write_protected", "verify", "exec", "network", "destructive"]),
+  grade: GradeSchema,
   /** policy: 등급대로 / always: 늘 승인(승인을 더할 수만 있다) */
   approval: z.enum(["policy", "always"]).default("policy"),
   run: RegisteredToolRunSchema,
@@ -233,6 +236,47 @@ export const ToolsSettingsSchema = z.strictObject({
   disabled: z.array(z.string().min(1)),
 });
 export type ToolsSettings = z.infer<typeof ToolsSettingsSchema>;
+
+/** MCP 서버 id. 도구 이름은 "<id>__<서버의 도구 이름>" 으로 싣는다 */
+export const MCP_SERVER_ID = /^[a-z][a-z0-9_]{0,23}$/;
+/** 등록 도구 이름에 쓸 수 없는 구분자(MCP 도구 이름에 쓴다) */
+export const MCP_NAME_SEPARATOR = "__";
+
+export const McpServerSchema = z.strictObject({
+  id: z
+    .string()
+    .regex(MCP_SERVER_ID, "소문자로 시작하는 소문자·숫자·_ 만, 24자까지 씁니다")
+    .refine((v) => !v.includes(MCP_NAME_SEPARATOR), { message: "__ 는 쓸 수 없습니다" }),
+  description: z.string().optional(),
+  /** 서버 실행 파일. 셸 없이 띄운다(.bat·.cmd 는 받지 않는다 — 등록 도구 command 와 같다) */
+  command: z
+    .string()
+    .min(1)
+    .refine((v) => !/\.(bat|cmd)$/i.test(v.trim()), { message: ".bat·.cmd 는 등록할 수 없습니다(cmd.exe 가 인자를 다시 해석한다) — 실행 파일(.exe)을 직접 적습니다" }),
+  /** 인자. "{projectRoot}" 는 프로젝트 폴더로 바꾼다. 작업 폴더는 프로젝트가 아니라 사용자 데이터 폴더다 */
+  args: z.array(z.string()).default([]),
+  /** 더할 환경변수(비밀값이 아닌 값). 나머지는 셸 허용 목록(shell.envAllow)만 넘긴다 */
+  env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string()).default({}),
+  /** 환경변수 이름 → 비밀값 이름(보관소에서 읽어 넘긴다, 설정 파일에 값을 쓰지 않는다) */
+  secretEnv: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string().regex(SECRET_NAME, "소문자·숫자·._- 만 씁니다")).default({}),
+  /**
+   * 도구별 등급. 없는 도구는 exec(승인). 서버가 알려 주는 annotations(readOnlyHint 등)는 믿지 않는다(PRD 7.3) —
+   * 낮추는 것은 사용자가 여기에 적을 때만이다.
+   */
+  grades: z.record(z.string().min(1), GradeSchema).default({}),
+  /** 시작(initialize·tools/list)과 도구 호출 한 번의 제한 시간. 없으면 셸 기본값(호출은 셸 최대값까지) */
+  startTimeoutMs: z.int().positive().optional(),
+  callTimeoutMs: z.int().positive().optional(),
+});
+export type McpServer = z.infer<typeof McpServerSchema>;
+
+export const McpSettingsSchema = z.strictObject({
+  /** 외부 도구 서버(MCP, stdio). 사용자 범위에만 — 서버 실행 명령을 저장소가 정하지 못하게 */
+  servers: z.array(McpServerSchema),
+  /** 끈 서버 id. 워크스페이스는 더하기만 한다 */
+  disabled: z.array(z.string().min(1)),
+});
+export type McpSettings = z.infer<typeof McpSettingsSchema>;
 
 export const SettingsSchema = z
   .strictObject({
@@ -265,14 +309,23 @@ export const SettingsSchema = z
     vcs: VcsSettingsSchema,
     agentsMd: AgentsMdSettingsSchema,
     tools: ToolsSettingsSchema,
+    mcp: McpSettingsSchema,
   })
   .superRefine((s, ctx) => {
+    const serverIds = new Set<string>();
+    s.mcp.servers.forEach((m, i) => {
+      if (serverIds.has(m.id)) ctx.addIssue({ code: "custom", path: ["mcp", "servers", i, "id"], message: `MCP 서버 id 중복: ${m.id}` });
+      serverIds.add(m.id);
+    });
     const toolNames = new Set<string>();
     s.tools.registered.forEach((t, i) => {
       if ((BUILTIN_TOOL_NAMES as readonly string[]).includes(t.name)) {
         ctx.addIssue({ code: "custom", path: ["tools", "registered", i, "name"], message: `내장 도구와 이름이 같습니다: ${t.name}` });
       }
       if (toolNames.has(t.name)) ctx.addIssue({ code: "custom", path: ["tools", "registered", i, "name"], message: `도구 이름 중복: ${t.name}` });
+      if (t.name.includes(MCP_NAME_SEPARATOR)) {
+        ctx.addIssue({ code: "custom", path: ["tools", "registered", i, "name"], message: "__ 는 MCP 도구 이름에 쓰므로 등록 도구 이름에 쓸 수 없습니다" });
+      }
       toolNames.add(t.name);
       Object.entries(t.parameters).forEach(([name, p]) => {
         if (p.enum !== undefined && p.type !== "string") {

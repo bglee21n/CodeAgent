@@ -13,6 +13,7 @@ import { SettingsWatcher } from "../config/watch.js";
 import { createProvider, type OpenAICompatibleProvider, type ProviderDeps } from "../model/openai.js";
 import { agentDirs, settingsFile, type AgentDirs } from "../paths.js";
 import type { Approver } from "../policy/gate.js";
+import { McpHub } from "../mcp/hub.js";
 import { SecretStore, secretsDir } from "../secrets/store.js";
 import type { Mode } from "../policy/table.js";
 import type { CommandParser } from "../shell/ps-parser.js";
@@ -100,6 +101,8 @@ export class ProjectSession {
   private selection: SessionSelection = {};
   private active: { agent: Agent; modeFixed: boolean } | undefined;
   private closed = false;
+  /** MCP 서버(4단계 M26) — 첫 작업에서 띄우고 세션이 닫히면 끝낸다 */
+  private mcpHub: McpHub | undefined;
 
   /** 설정을 읽는다. 사용자 설정이 깨졌으면 SettingsError */
   constructor(private readonly options: ProjectSessionOptions) {
@@ -251,8 +254,9 @@ export class ProjectSession {
       ...(this.options.gitExe === undefined ? {} : { gitExe: this.options.gitExe }),
       ...(this.options.commandParser === undefined ? {} : { commandParser: this.options.commandParser }),
       ...(this.options.beforeWrite === undefined ? {} : { beforeWrite: this.options.beforeWrite }),
-      // 등록 도구의 토큰은 모델 연결과 같은 보관소에서(확장: SecretStorage, CLI: DPAPI)
-      readSecret: this.options.providerDeps?.readSecret ?? new SecretStore(secretsDir(this.dirs)).reader(),
+      // 등록 도구·MCP 서버의 토큰은 모델 연결과 같은 보관소에서(확장: SecretStorage, CLI: DPAPI)
+      readSecret: this.readSecret,
+      mcp: this.hub(),
     });
     const modeFixed = request.mode !== undefined || this.selection.mode !== undefined;
     return { taskId: newTaskId(), goal: request.goal, agent, model, mode, modeFixed };
@@ -269,8 +273,21 @@ export class ProjectSession {
     }
   }
 
+  private get readSecret(): (name: string) => string | undefined {
+    return this.options.providerDeps?.readSecret ?? new SecretStore(secretsDir(this.dirs)).reader();
+  }
+
+  /** MCP 서버 관리자(세션에 하나) */
+  hub(): McpHub {
+    this.mcpHub ??= new McpHub({ projectRoot: this.options.projectRoot, dataDir: this.dirs.dataDir, readSecret: (name) => this.readSecret(name) });
+    return this.mcpHub;
+  }
+
   close(): void {
     this.closed = true;
     this.watcher?.close();
+    // 서버 입력을 닫고(곧 끝난다) 끝나지 않으면 트리째 끝낸다. 코어가 먼저 끝나도 Job Object 가 함께 끝낸다
+    void this.mcpHub?.close();
+    this.mcpHub = undefined;
   }
 }
