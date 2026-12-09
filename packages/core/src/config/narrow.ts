@@ -235,7 +235,8 @@ export function applyWorkspace(user: Settings, workspace: unknown): WorkspaceRes
       }
 
       case "agentsMd": {
-        // 원문 그대로 둘 절은 더하기만(요약되는 규칙이 줄고, 보호 파일이 늘어나는 쪽)
+        // 원문 그대로 둘 절은 더하기만(요약되는 규칙이 줄고, 보호 파일이 늘어나는 쪽).
+        // 규칙 후보 거르기 표현·자동 반영(M30)은 표에 없다 — 저장소가 규칙 자동 반영을 켜지 못한다
         const a = settings.agentsMd;
         section(top, value, {
           keepHeadings: (key, v) => add(key, v, a.keepHeadings, (x) => (a.keepHeadings = x)),

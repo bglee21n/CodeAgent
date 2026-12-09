@@ -18,6 +18,11 @@ import { McpHub } from "../mcp/hub.js";
 import { SecretStore, secretsDir } from "../secrets/store.js";
 import type { Mode } from "../policy/table.js";
 import type { CommandParser } from "../shell/ps-parser.js";
+import { ProjectFs } from "../fs/project-fs.js";
+import { AGENTS_MD_FILE_CHARS } from "../config/schema.js";
+import { applyRuleCandidate, ruleTargets, type ApplyRuleResult } from "../rules/apply.js";
+import type { RuleCandidate } from "../rules/candidates.js";
+import { proposeRules, type ProposeRulesResult } from "../rules/propose.js";
 
 export interface ProjectSessionOptions {
   /** 실제 경로로 푼 프로젝트 폴더 */
@@ -275,6 +280,38 @@ export class ProjectSession {
     } finally {
       this.active = undefined;
     }
+  }
+
+  /**
+   * 규칙 후보(4단계 M30): 작업이 끝난 뒤 그 작업의 지시문(사용자가 입력한 글)만으로 만든다.
+   * 신뢰하지 않은 폴더·거르기 표현이 없는 지시문은 모델을 부르지 않는다. 같은 모델 연결을 쓴다.
+   */
+  async proposeRules(task: Pick<PreparedTask, "goal" | "model">, signal?: AbortSignal): Promise<ProposeRulesResult> {
+    const settings = this.current.settings;
+    if (!this.options.trusted || settings.agentsMd.ruleTriggers.length === 0) return { candidates: [], sentences: [], modelCalls: 0 };
+    const fs = new ProjectFs(this.options.projectRoot, { files: settings.files });
+    const provider = createProvider(task.model, settings, process.env, this.options.providerDeps);
+    return proposeRules({
+      instruction: task.goal,
+      triggers: settings.agentsMd.ruleTriggers,
+      targets: ruleTargets(fs, settings),
+      fileLimit: task.model.profile.agentsMdFileChars ?? AGENTS_MD_FILE_CHARS,
+      provider,
+      ...(task.model.profile.reasoning.levels.off === undefined ? {} : { reasoning: "off" as const }),
+      ...(signal === undefined ? {} : { signal }),
+    });
+  }
+
+  /** 규칙 후보 하나를 반영한다. auto 는 사용자 범위 autoApplyAdditions 가 켜졌을 때만 받아들인다 */
+  async applyRule(candidate: RuleCandidate, options: { toRoot?: boolean; auto?: boolean; signal?: AbortSignal } = {}): Promise<ApplyRuleResult> {
+    if (!this.options.trusted) return { status: "failed", file: candidate.file, message: "신뢰하지 않은 폴더는 읽기 전용입니다" };
+    const settings = this.current.settings;
+    const auto = options.auto === true && settings.agentsMd.autoApplyAdditions;
+    return applyRuleCandidate(
+      { projectRoot: this.options.projectRoot, settings, dirs: this.dirs, approver: this.options.approver, ...(this.options.gitExe === undefined ? {} : { gitExe: this.options.gitExe }) },
+      candidate,
+      { ...options, auto },
+    );
   }
 
   private get readSecret(): (name: string) => string | undefined {

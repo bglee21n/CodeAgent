@@ -86,6 +86,8 @@ export interface PolicyGateOptions {
   /** 읽기 전용(신뢰하지 않은 폴더): read 가 아닌 호출은 묻지 않고 거부한다(PRD 7.6) */
   readOnly?: boolean;
   onEvent?: (event: PolicyEvent) => void;
+  /** 승인 요청 id 접두어(기본 "a"). 작업 밖 관문(규칙 반영 등)이 작업의 id 와 겹치지 않게 */
+  idPrefix?: string;
 }
 
 export const READ_ONLY_FEEDBACK =
@@ -99,6 +101,7 @@ export class PolicyGate {
   private readonly emit: (event: PolicyEvent) => void;
   private readonly pending = new Set<Pending>();
   private nextId = 1;
+  private readonly idPrefix: string;
   private autoNoticeShown = false;
 
   constructor(options: PolicyGateOptions) {
@@ -106,6 +109,7 @@ export class PolicyGate {
     this.readOnlyMode = options.readOnly ?? false;
     this.protectedFiles = options.protectedFiles;
     this.approver = options.approver;
+    this.idPrefix = options.idPrefix ?? "a";
     this.emit = options.onEvent ?? (() => undefined);
     if (this.currentMode === "auto") this.noticeAuto();
   }
@@ -163,7 +167,7 @@ export class PolicyGate {
     const proposal = call.proposal === undefined ? undefined : await call.proposal().catch(() => undefined);
     const c = decision.classification;
     const request: ApprovalRequest = {
-      id: `a${this.nextId++}`,
+      id: `${this.idPrefix}${this.nextId++}`,
       tool: call.tool,
       input: call.input,
       grade: c.grade,

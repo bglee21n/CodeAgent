@@ -141,6 +141,40 @@ function renderEntry(e: Entry, readOnly: boolean): HTMLElement {
       }
       return card;
     }
+    case "rules": {
+      const box = el("div", "rules");
+      box.append(el("div", "title", "AGENTS.md 규칙 후보"));
+      box.append(el("div", "note", "지시문에서 앞으로도 지킬 규칙으로 보이는 문장입니다. 반영하면 diff 승인을 거쳐 AGENTS.md 에 한 줄을 더합니다."));
+      if (e.error !== undefined) box.append(el("div", "info warn", `모델 출력이 형식에 맞지 않아 일부 후보를 만들지 못했습니다: ${e.error.split("\n")[0] ?? ""}`));
+      for (const a of e.applied) {
+        const done = el("div", "rule applied");
+        done.append(el("div", "text", `✓ 자동 반영: ${a.rule}`), el("div", "note", a.file));
+        if (a.diff !== undefined) done.append(diffBlock(a.diff));
+        const checkpoint = a.checkpoint;
+        if (checkpoint !== undefined && !readOnly) done.append(button("반영 전으로 되돌리기", () => send({ type: "restore", checkpoint }), "btn secondary"));
+        box.append(done);
+      }
+      for (const r of e.items) {
+        const item = el("div", `rule ${r.state}`);
+        item.append(el("div", "text", r.rule));
+        item.append(el("div", "note", `원문: ${r.sentence}`));
+        item.append(el("div", "note", `대상: ${r.file} › ${r.heading}${r.newHeading ? " (새 절)" : ""}${r.newFile ? " (새 파일)" : ""}${r.common ? " · 공통 규칙으로 보임" : ""}`));
+        if (r.conflict !== undefined) item.append(el("div", "info warn", `기존 규칙과 충돌할 수 있습니다: ${r.conflict}`));
+        if (r.overLimit === true) item.append(el("div", "info warn", "더하면 AGENTS.md 상한을 넘습니다 — 반영 뒤 규칙을 합치거나 줄이세요."));
+        if (r.state === "pending" && !readOnly) {
+          const actions = el("div", "actions");
+          actions.append(button("반영", () => send({ type: "ruleApply", entry: e.id, candidate: r.id }), "btn primary"));
+          if (r.common && r.file !== "AGENTS.md") actions.append(button("루트로 반영", () => send({ type: "ruleApply", entry: e.id, candidate: r.id, toRoot: true }), "btn secondary"));
+          actions.append(button("버리기", () => send({ type: "ruleDismiss", entry: e.id, candidate: r.id }), "btn secondary"));
+          item.append(actions);
+        } else if (r.state !== "pending") {
+          const label = { working: "반영 중 — diff 승인을 기다립니다", applied: "반영함", rejected: "반영하지 않음(승인 거절)", duplicate: "이미 있는 규칙", failed: "반영 실패", dismissed: "버림" }[r.state];
+          item.append(el("div", "state", r.note === undefined ? label : `${label}: ${r.note}`));
+        }
+        box.append(item);
+      }
+      return box;
+    }
     case "summary": {
       const box = el("div", `summary ${e.status}`);
       box.append(el("div", "title", `${STATUS[e.status] ?? e.status}${e.steps > 0 ? ` — ${e.steps}단계` : ""}`));

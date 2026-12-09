@@ -90,6 +90,23 @@ describe("ChatState", () => {
     expect(s.isBusy).toBe(true);
   });
 
+  it("규칙 후보(M30): 작업이 끝난 뒤 와도 그 작업에 붙고, 반영·버리기 상태를 바꾼다", () => {
+    const s = run([started]);
+    s.finish({ taskId: "t1", error: "x" });
+    const candidate = { id: "c1", sentence: "앞으로 탭", rule: "탭을 쓴다", file: "AGENTS.md", heading: "규칙", newHeading: true, newFile: false, common: false };
+    s.apply({ type: "rule_candidates", candidates: [candidate], applied: [{ candidateId: "c0", rule: "로그 금지", status: "applied", file: "AGENTS.md", diff: "+- 로그 금지" }] });
+    const entry = s.snapshot().entries.at(-1);
+    expect(entry).toMatchObject({ kind: "rules", taskId: "t1", items: [{ id: "c1", state: "pending" }], applied: [{ rule: "로그 금지", diff: "+- 로그 금지" }] });
+    const id = entry?.id ?? "";
+    s.setRule(id, "c1", "working");
+    expect(s.setRule(id, "c1", "applied", "AGENTS.md")).toMatchObject({ state: "applied", note: "AGENTS.md" });
+    expect(s.setRule(id, "없음", "dismissed")).toBeUndefined();
+    // 빈 후보 알림은 그리지 않는다
+    const before = s.snapshot().entries.length;
+    s.apply({ type: "rule_candidates", candidates: [], applied: [] });
+    expect(s.snapshot().entries).toHaveLength(before);
+  });
+
   it("지난 작업을 읽기 전용으로 다시 그린다", () => {
     const s = new ChatState();
     s.showPast("t0", "예전 일", [started, { type: "task_finished", status: "done", summary: "끝", steps: 2, changedFiles: ["a.txt"], startCheckpoint: "abc" }]);

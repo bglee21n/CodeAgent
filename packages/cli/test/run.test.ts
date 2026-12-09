@@ -105,6 +105,26 @@ describe.runIf(process.platform === "win32")("codeagent run · checkpoint", () =
     expect(readFileSync(path.join(project, "a.txt"), "utf8")).toBe("hello\n");
   }, 60000);
 
+  it("규칙 후보(M30): 대화형이면 작업 뒤 diff 승인으로 반영, 비대화형이면 만들지 않는다", async () => {
+    const rules = JSON.stringify({ rules: [{ sentence: 1, rule: "커밋 메시지는 한국어로 쓴다", scope: ".", heading: "공통 규칙" }] });
+    server = await startFakeServer(sse(delta({ content: "끝" }, "stop")), sse(delta({ content: "끝" }, "stop")), sse(delta({ content: rules }, "stop")));
+    writeSettings(server.url);
+    const quiet = await cli(["run", "앞으로 커밋 메시지는 한국어로 써라", "--project", project, "--mode", "auto", "--no-plan"], ["y"]);
+    expect(quiet.code).toBe(0);
+    expect(server.requests).toHaveLength(1);
+    expect(quiet.out).not.toContain("규칙 후보");
+    const out: string[] = [];
+    const answers = ["y"];
+    const asker: LineAsker = { question: () => Promise.resolve(answers.shift() ?? "") };
+    await run(["run", "앞으로 커밋 메시지는 한국어로 써라", "--project", project, "--mode", "auto", "--no-plan"], { out: (l) => out.push(l), err: (l) => out.push(l) }, { asker, interactive: true });
+    const text = out.join("\n");
+    expect(text).toContain("AGENTS.md 규칙 후보 1개");
+    expect(text).toContain("[1] 커밋 메시지는 한국어로 쓴다");
+    expect(text).toContain("보호 파일 수정");
+    expect(text).toContain("→ 반영: AGENTS.md");
+    expect(readFileSync(path.join(project, "AGENTS.md"), "utf8")).toBe("## 공통 규칙\n\n- 커밋 메시지는 한국어로 쓴다\n");
+  }, 60000);
+
   it("신뢰하지 않으면 읽기 전용, 한 번 신뢰하면 다시 묻지 않는다", async () => {
     server = await startFakeServer(
       sse(

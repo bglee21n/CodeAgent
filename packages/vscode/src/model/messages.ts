@@ -36,6 +36,9 @@ export type FromWebview =
   | { type: "history" }
   | { type: "openTask"; taskId: string }
   | { type: "clear" }
+  /** 규칙 후보(M30): 반영(diff 승인을 거친다)·루트로 반영·버리기 */
+  | { type: "ruleApply"; entry: string; candidate: string; toRoot?: boolean }
+  | { type: "ruleDismiss"; entry: string; candidate: string }
   | { type: "selectFolder"; key: string }
   | { type: "showLog" };
 

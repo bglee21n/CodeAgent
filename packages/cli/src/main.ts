@@ -52,6 +52,8 @@ export interface MainDeps {
   asker?: LineAsker;
   /** 토큰처럼 화면에 보이면 안 되는 입력(기본: 받지 않음) */
   askSecret?: SecretAsker;
+  /** 표준 입력이 터미널이다(규칙 후보처럼 사람이 답해야 하는 일만 한다) */
+  interactive?: boolean;
 }
 
 const NO_INPUT: LineAsker = { question: () => Promise.resolve("") };
@@ -72,7 +74,7 @@ export async function run(argv: readonly string[], io: CliIo, deps: MainDeps = {
       io.out(RUN_HELP);
       return 0;
     }
-    return runCommand(rest, io, { asker: deps.asker ?? NO_INPUT });
+    return runCommand(rest, io, { asker: deps.asker ?? NO_INPUT, ...(deps.interactive === true ? { interactive: true } : {}) });
   }
   if (command === "checkpoint") {
     if (rest.length === 0) {
@@ -280,7 +282,7 @@ if (isEntryPoint()) {
         err: (line) => process.stderr.write(`${line}\n`),
         signal: controller.signal,
       },
-      { asker: input.asker, askSecret: stdinSecret },
+      { asker: input.asker, askSecret: stdinSecret, interactive: process.stdin.isTTY === true },
     );
   } finally {
     input.close();

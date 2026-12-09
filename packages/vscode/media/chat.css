@@ -38,6 +38,13 @@ pre { font-family: var(--vscode-editor-font-family); font-size: var(--vscode-edi
 .diff .del { color: var(--vscode-gitDecoration-deletedResourceForeground, var(--vscode-errorForeground)); }
 .diff .hunk, .diff .meta { color: var(--vscode-descriptionForeground); }
 .approval.pending { border-color: var(--vscode-focusBorder); }
+.rules { border: 1px solid var(--vscode-focusBorder); border-radius: 4px; padding: 6px 8px; }
+.rules > .title { font-weight: 600; }
+.rules .rule { border-top: 1px solid var(--vscode-panel-border, var(--vscode-contrastBorder, transparent)); margin-top: 6px; padding-top: 6px; overflow-wrap: anywhere; }
+.rules .rule .text { font-weight: 600; }
+.rules .rule .state { color: var(--vscode-descriptionForeground); margin-top: 4px; }
+.rules .rule.dismissed .text, .rules .rule.duplicate .text { color: var(--vscode-descriptionForeground); text-decoration: line-through; }
+.rules .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .approval .state { color: var(--vscode-descriptionForeground); margin-top: 4px; }
 .approval .feedback { width: 100%; box-sizing: border-box; margin: 6px 0; }
 .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }

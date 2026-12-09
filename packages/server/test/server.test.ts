@@ -18,6 +18,7 @@ import {
   type TaskEventParams,
   type TaskFinishedParams,
   type TaskStartResult,
+  type RulesApplyResult,
   type AgentsMdInitResult,
   type ConfigDescribeResult,
   type ConfigValidateResult,
@@ -486,6 +487,94 @@ async function fakeGateway(): Promise<string> {
   closers.push(() => gateway.close());
   return `http://127.0.0.1:${(gateway.address() as AddressInfo).port}/v1`;
 }
+
+describe.runIf(process.platform === "win32")("규칙 후보(M30)", () => {
+  const rulesJson = (rule = "커밋 메시지는 한국어로 쓴다"): Handler =>
+    say(JSON.stringify({ rules: [{ sentence: 1, rule, scope: "common", heading: "공통 규칙", conflict: "" }] }));
+
+  async function candidatesOf(client: Client, taskId: string): Promise<Extract<TaskEventParams["event"], { type: "rule_candidates" }>> {
+    for (let i = 0; i < 200; i++) {
+      const found = client.events.find((e) => e.taskId === taskId && e.event.type === "rule_candidates");
+      if (found !== undefined) return found.event as Extract<TaskEventParams["event"], { type: "rule_candidates" }>;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error("rule_candidates 가 오지 않았습니다");
+  }
+
+  it("작업이 끝난 뒤 후보를 알리고, rules/apply 는 diff 승인을 거쳐 쓴다", async () => {
+    model = await startFakeServer(say("1. 본다"), say("끝"), rulesJson());
+    writeSettings(model.url);
+    const asked: ApprovalRequest[] = [];
+    const client = connect((conn) =>
+      conn.onRequest(Methods.approvalRequest, (p: ApprovalRequestParams): ApprovalResponse => {
+        asked.push(p.request);
+        return { approved: true };
+      }),
+    );
+    await initialize(client);
+    const started: TaskStartResult = await client.conn.sendRequest(Methods.taskStart, { goal: "a.txt 를 봐라. 앞으로 커밋 메시지는 한국어로 써라.", mode: "auto" });
+    await client.finished(started.taskId);
+    const event = await candidatesOf(client, started.taskId);
+    // task/finished 다음에 온다
+    expect(types(client.events).indexOf("task_finished")).toBeLessThan(types(client.events).indexOf("rule_candidates"));
+    expect(event.candidates).toHaveLength(1);
+    expect(event.candidates[0]).toMatchObject({ rule: "커밋 메시지는 한국어로 쓴다", file: "AGENTS.md", common: true, newFile: true });
+    // 규칙 모델 호출에는 지시문의 걸린 문장만 간다
+    const ruleRequest = JSON.stringify(model.requests.at(-1)?.body);
+    expect(ruleRequest).toContain("1. 앞으로 커밋 메시지는 한국어로 써라.");
+    expect(ruleRequest).not.toContain("a.txt 를 봐라");
+    const id = event.candidates[0]?.id ?? "";
+    const applied: RulesApplyResult = await client.conn.sendRequest(Methods.rulesApply, { taskId: started.taskId, candidateId: id });
+    expect(applied.status).toBe("applied");
+    expect(asked[0]).toMatchObject({ tool: "write_file", grade: "write_protected" });
+    expect(readFileSync(path.join(project, "AGENTS.md"), "utf8")).toBe("## 공통 규칙\n\n- 커밋 메시지는 한국어로 쓴다\n");
+    expect(applied.checkpoint).toBeDefined();
+    expect((await errorOf(client.conn.sendRequest(Methods.rulesApply, { taskId: started.taskId, candidateId: id }))).code).toBe(ErrorCodes.invalidParams);
+  }, 60000);
+
+  it("거르기 표현이 없으면 규칙 모델 호출도 이벤트도 없다, 버리기", async () => {
+    model = await startFakeServer(say("1. 본다"), say("끝"), rulesJson());
+    writeSettings(model.url);
+    const client = connect();
+    await initialize(client);
+    const plain: TaskStartResult = await client.conn.sendRequest(Methods.taskStart, { goal: "a.txt 를 봐라", mode: "auto" });
+    await client.finished(plain.taskId);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(model.requests).toHaveLength(2);
+    expect(types(client.events)).not.toContain("rule_candidates");
+    const ruled: TaskStartResult = await client.conn.sendRequest(Methods.taskStart, { goal: "항상 테스트를 돌려라", mode: "auto" });
+    const event = await candidatesOf(client, ruled.taskId);
+    await client.conn.sendRequest(Methods.rulesDismiss, { taskId: ruled.taskId, candidateId: event.candidates[0]?.id });
+    expect((await errorOf(client.conn.sendRequest(Methods.rulesApply, { taskId: ruled.taskId, candidateId: event.candidates[0]?.id }))).code).toBe(ErrorCodes.invalidParams);
+    expect(existsSync(path.join(project, "AGENTS.md"))).toBe(false);
+  }, 60000);
+
+  it("사용자 범위 autoApplyAdditions: 충돌 없는 추가는 승인 없이 쓰고 applied 로 보고, 공통 규칙은 후보로 남는다", async () => {
+    model = await startFakeServer(
+      say("1. 본다"),
+      say("끝"),
+      say(JSON.stringify({ rules: [{ sentence: 1, rule: "탭으로 들여 쓴다", scope: ".", heading: "코딩 규칙" }, { sentence: 1, rule: "로그를 남기지 않는다", scope: "common", heading: "코딩 규칙" }] })),
+    );
+    writeSettings(model.url);
+    const settingsFile = path.join(home, "config", "settings.json");
+    writeFileSync(settingsFile, JSON.stringify({ ...JSON.parse(readFileSync(settingsFile, "utf8")), agentsMd: { autoApplyAdditions: true } }));
+    const asked: ApprovalRequest[] = [];
+    const client = connect((conn) =>
+      conn.onRequest(Methods.approvalRequest, (p: ApprovalRequestParams): ApprovalResponse => {
+        asked.push(p.request);
+        return { approved: false };
+      }),
+    );
+    await initialize(client);
+    const started: TaskStartResult = await client.conn.sendRequest(Methods.taskStart, { goal: "앞으로 탭을 쓰고 로그를 남기지 마", mode: "auto" });
+    const event = await candidatesOf(client, started.taskId);
+    expect(event.applied.map((a) => [a.rule, a.status, a.file])).toEqual([["탭으로 들여 쓴다", "applied", "AGENTS.md"]]);
+    expect(event.applied[0]?.diff).toContain("+- 탭으로 들여 쓴다");
+    expect(event.candidates.map((c) => c.rule)).toEqual(["로그를 남기지 않는다"]);
+    expect(asked).toHaveLength(0);
+    expect(readFileSync(path.join(project, "AGENTS.md"), "utf8")).toBe("## 코딩 규칙\n\n- 탭으로 들여 쓴다\n");
+  }, 60000);
+});
 
 describe.runIf(process.platform === "win32")("사용자 동시 편집(M23)", () => {
   const editorHost = (dirty: string[], choice: "saved" | "cancel", log: string[]) => (conn: MessageConnection): void => {

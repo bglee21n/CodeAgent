@@ -5,15 +5,17 @@
  * (TaskEvent·ApprovalRequest·TaskResult)은 코어의 타입을 그대로 쓰고, 여기서는 모양의 바깥만 확인한다.
  * 이 패키지는 실행 시 zod 만 쓴다(코어는 타입만 가져온다) — 웹뷰 번들에도 들어갈 수 있다.
  */
-import type { ApprovalRequest, GatewayQueueStatus, Mode, ReasoningLevel, SettingField, TaskEvent, TaskResult, TaskSummary } from "@codeagent/core";
+import type { ApplyRuleResult, ApprovalRequest, GatewayQueueStatus, Mode, ReasoningLevel, SettingField, TaskEvent, TaskResult, TaskSummary } from "@codeagent/core";
 import { z } from "zod";
 
 /** 확장이 코어를 import 하지 않고도 쓰도록 코어 타입을 다시 내보낸다(타입만 — 실행 시 코드는 없다) */
 export type {
   ApprovalAnswer,
   ApprovalRequest,
+  ApplyRuleResult,
   FileProposal,
   GatewayQueueStatus,
+  RuleCandidate,
   Grade,
   Mode,
   PolicyAction,
@@ -89,6 +91,10 @@ export const Methods = {
   templatePrepare: "template/prepare",
   /** 확장 → 코어 요청(M22): 이 폴더에 AGENTS.md 초안 만들기(파일마다 approval/request) */
   agentsMdInit: "agentsMd/init",
+  /** 확장 → 코어 요청(4단계 M30): 규칙 후보 반영(diff 승인을 거친다). toRoot: 루트 AGENTS.md 로 */
+  rulesApply: "rules/apply",
+  /** 확장 → 코어 요청(4단계 M30): 규칙 후보 버리기 */
+  rulesDismiss: "rules/dismiss",
 } as const;
 
 /** 응답 오류 코드(JSON-RPC 표준 코드 밖의 것은 1000 번대) */
@@ -405,6 +411,12 @@ export interface TemplatePrepareResult {
   file: string;
   created: boolean;
 }
+export const RulesApplyParamsSchema = z.object({ taskId: z.string().min(1), candidateId: z.string().min(1), toRoot: z.boolean().optional() });
+export type RulesApplyParams = z.input<typeof RulesApplyParamsSchema>;
+export type RulesApplyResult = ApplyRuleResult;
+export const RulesDismissParamsSchema = z.object({ taskId: z.string().min(1), candidateId: z.string().min(1) });
+export type RulesDismissParams = z.input<typeof RulesDismissParamsSchema>;
+
 export interface AgentsMdInitResult {
   /** 초안 수(AGENTS.md 가 없는 루트·서브 프로젝트) */
   drafts: number;

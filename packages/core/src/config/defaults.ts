@@ -113,6 +113,8 @@ export const DEFAULT_SETTINGS = {
   },
   agentsMd: {
     keepHeadings: ["수정 금지", "금지 명령"],
+    ruleTriggers: ["앞으로", "항상", "언제나", "매번", "절대", "하지 마", "말 것", "규칙으로"],
+    autoApplyAdditions: false,
   },
   tools: {
     registered: [],

@@ -15,6 +15,7 @@ import {
   type TaskFinishedParams,
   type TaskHistoryResult,
   type TaskLogResult,
+  type RulesApplyResult,
 } from "@codeagent/protocol";
 import * as vscode from "vscode";
 import type { CancellationToken } from "vscode-jsonrpc/node";
@@ -323,6 +324,36 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
     }
   }
 
+  /** 규칙 후보 반영(M30): 코어가 diff 승인(approval/request)을 거쳐 쓴다 */
+  private async ruleApply(v: FolderView, entryId: string, candidateId: string, toRoot: boolean): Promise<void> {
+    const entry = v.state.rules(entryId);
+    if (entry === undefined) return;
+    if (v.state.isBusy) {
+      void vscode.window.showInformationMessage("CodeAgent: 작업이 끝난 뒤 반영할 수 있습니다.");
+      return;
+    }
+    v.state.setRule(entryId, candidateId, "working");
+    try {
+      const core = await this.ensureCore(v);
+      const result = await core.request<RulesApplyResult>(Methods.rulesApply, { taskId: entry.taskId, candidateId, ...(toRoot ? { toRoot: true } : {}) });
+      v.state.setRule(entryId, candidateId, result.status, result.status === "applied" ? result.file : result.message);
+    } catch (error) {
+      v.state.setRule(entryId, candidateId, "failed", error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  private async ruleDismiss(v: FolderView, entryId: string, candidateId: string): Promise<void> {
+    const entry = v.state.rules(entryId);
+    if (entry === undefined) return;
+    try {
+      const core = await this.ensureCore(v);
+      await core.request(Methods.rulesDismiss, { taskId: entry.taskId, candidateId });
+    } catch {
+      // 코어가 이미 잊은 후보(다시 시작 등)여도 화면에서는 버린다
+    }
+    v.state.setRule(entryId, candidateId, "dismissed");
+  }
+
   private async history(v: FolderView): Promise<void> {
     try {
       const core = await this.ensureCore(v);
@@ -401,6 +432,12 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
         return;
       case "clear":
         v.state.clear();
+        return;
+      case "ruleApply":
+        await this.ruleApply(v, m.entry, m.candidate, m.toRoot === true);
+        return;
+      case "ruleDismiss":
+        await this.ruleDismiss(v, m.entry, m.candidate);
         return;
     }
   }

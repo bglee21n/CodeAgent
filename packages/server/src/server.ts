@@ -47,8 +47,10 @@ import {
   type ProviderDeps,
   type TaskEvent,
   type ToolContext,
+  autoApplicable,
   listPatterns,
   patternsDir,
+  type RuleCandidate,
   preparePattern,
 } from "@codeagent/core";
 import {
@@ -62,6 +64,9 @@ import {
   ConfigValidateParamsSchema,
   SecretLegacyParamsSchema,
   TemplatePrepareParamsSchema,
+  RulesApplyParamsSchema,
+  RulesDismissParamsSchema,
+  type RulesApplyResult,
   type AgentsMdInitResult,
   type AuthCheckResult,
   type ConfigDescribeResult,
@@ -183,6 +188,8 @@ export function summarize(effective: EffectiveSettings, trusted: boolean): Setti
 export class CoreServer {
   private session: ProjectSession | undefined;
   private task: RunningTask | undefined;
+  /** 마지막 작업의 규칙 후보(4단계 M30) — 반영·버리기 전까지 */
+  private rules: { taskId: string; candidates: Map<string, RuleCandidate> } | undefined;
   /** 확장이 secret/get 에 답하면 비밀값을 여기(메모리)에만 둔다 */
   private hostSecrets = false;
   private readonly secretCache = new Map<string, string>();
@@ -222,6 +229,8 @@ export class CoreServer {
     handle(Methods.templateList, () => this.templateList());
     handle(Methods.templatePrepare, (p) => this.templatePrepare(p));
     handle(Methods.agentsMdInit, () => this.agentsMdInit());
+    handle(Methods.rulesApply, (p) => this.rulesApply(p));
+    handle(Methods.rulesDismiss, (p) => this.rulesDismiss(p));
     connection.onNotification(Methods.taskCancel, (p: unknown) => {
       const parsed = TaskCancelParamsSchema.safeParse(p);
       if (parsed.success && this.task?.id === parsed.data.taskId) this.task.controller.abort();
@@ -414,13 +423,68 @@ export class CoreServer {
           (result) => ({ taskId, result }) satisfies TaskFinishedParams,
           (error: unknown) => ({ taskId, error: error instanceof Error ? error.message : String(error) }) satisfies TaskFinishedParams,
         )
-        .then((finished) => {
+        .then(async (finished) => {
           this.task = undefined;
           void this.connection.sendNotification(Methods.taskFinished, finished);
           release();
+          // 규칙 후보는 작업이 끝난 뒤(작업 중 모델 호출 순서·프리픽스 캐시를 건드리지 않는다)
+          if ("result" in finished && finished.result.status !== "cancelled") await this.proposeRules(session, prepared);
         });
     });
     return { taskId, model: prepared.model.connection.id, mode: prepared.mode };
+  }
+
+  /** 지시문에서 규칙 후보를 만들어 task/event(rule_candidates)로 알린다. 실패해도 작업 결과와 무관하다 */
+  private async proposeRules(session: ProjectSession, prepared: { taskId: string; goal: string; model: Parameters<ProjectSession["proposeRules"]>[0]["model"] }): Promise<void> {
+    const taskId = prepared.taskId;
+    const send = (event: TaskEvent): void => void this.connection.sendNotification(Methods.taskEvent, { taskId, event } satisfies TaskEventParams);
+    let proposed;
+    try {
+      proposed = await session.proposeRules(prepared);
+    } catch (error) {
+      send({ type: "rule_candidates", candidates: [], applied: [], error: error instanceof Error ? error.message : String(error) });
+      return;
+    }
+    if (proposed.modelCalls === 0) return;
+    const applied: Extract<TaskEvent, { type: "rule_candidates" }>["applied"] = [];
+    const left: RuleCandidate[] = [];
+    for (const c of proposed.candidates) {
+      // 자동 반영은 사용자 범위 옵션 + 충돌 없는 추가만, 다른 작업이 시작됐으면 하지 않는다
+      if (session.effective.settings.agentsMd.autoApplyAdditions && autoApplicable(c) && this.task === undefined) {
+        const r = await session.applyRule(c, { auto: true });
+        if (r.status === "applied") {
+          applied.push({ ...r, candidateId: c.id, rule: c.rule });
+          continue;
+        }
+      }
+      left.push(c);
+    }
+    this.rules = { taskId, candidates: new Map(left.map((c) => [c.id, c])) };
+    send({ type: "rule_candidates", candidates: left, applied, ...(proposed.error === undefined ? {} : { error: proposed.error }) });
+  }
+
+  private ruleCandidate(taskId: string, candidateId: string): RuleCandidate {
+    const c = this.rules?.taskId === taskId ? this.rules.candidates.get(candidateId) : undefined;
+    if (c === undefined) throw new ResponseError(ErrorCodes.invalidParams, "없는 규칙 후보입니다(이미 반영했거나 버렸거나 다른 작업의 후보)");
+    return c;
+  }
+
+  private async rulesApply(raw: unknown): Promise<RulesApplyResult> {
+    const session = this.requireSession();
+    const params = parse(RulesApplyParamsSchema, raw);
+    if (!session.trusted) throw new ResponseError(ErrorCodes.readOnly, "신뢰하지 않은 폴더는 읽기 전용입니다");
+    if (this.task !== undefined) throw new ResponseError(ErrorCodes.busy, "작업이 진행 중일 때는 반영할 수 없습니다");
+    const c = this.ruleCandidate(params.taskId, params.candidateId);
+    const result = await session.applyRule(c, params.toRoot === true ? { toRoot: true } : {});
+    if (result.status === "applied" || result.status === "duplicate") this.rules?.candidates.delete(c.id);
+    return result;
+  }
+
+  private rulesDismiss(raw: unknown): Record<string, never> {
+    const params = parse(RulesDismissParamsSchema, raw);
+    const c = this.ruleCandidate(params.taskId, params.candidateId);
+    this.rules?.candidates.delete(c.id);
+    return {};
   }
 
   private configSet(raw: unknown): ConfigSetResult {

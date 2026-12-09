@@ -2,7 +2,7 @@
  * 채팅 화면 상태(3단계 계획 M19). 코어의 TaskEvent 를 화면 항목으로 바꾼다 — 화면 상태는 확장 쪽에 두고 웹뷰는 그리기만 한다
  * (웹뷰를 닫았다 열어도 잃지 않는다). 그리는 규칙은 CLI 렌더러(packages/cli/src/render.ts)와 맞춘다. VS Code API 를 쓰지 않는다.
  */
-import type { ApprovalRequest, Grade, Mode, PolicyAction, TaskEvent, TaskFinishedParams, TaskStatus, TaskSummary } from "@codeagent/protocol";
+import type { ApplyRuleResult, ApprovalRequest, Grade, Mode, PolicyAction, RuleCandidate, TaskEvent, TaskFinishedParams, TaskStatus, TaskSummary } from "@codeagent/protocol";
 
 /** 도구 출력·모델 출력을 화면에 남기는 최대 글자 수(넘으면 앞을 자른다) */
 export const MAX_TEXT = 20_000;
@@ -44,6 +44,16 @@ export type Entry =
       /** 명령 실행 승인 때 저장하지 않은 편집기 파일 수(M23) */
       dirtyFiles?: number;
     }
+  /** AGENTS.md 규칙 후보(4단계 M30) — 작업이 끝난 뒤 온다 */
+  | {
+      kind: "rules";
+      id: string;
+      taskId: string;
+      items: RuleItem[];
+      /** 자동 반영(사용자 범위 autoApplyAdditions)으로 이미 쓴 추가 */
+      applied: { rule: string; file: string; diff?: string; checkpoint?: string }[];
+      error?: string;
+    }
   | {
       kind: "summary";
       id: string;
@@ -53,6 +63,13 @@ export type Entry =
       changedFiles: string[];
       startCheckpoint?: string;
     };
+
+export type RuleState = "pending" | "working" | ApplyRuleResult["status"] | "dismissed";
+
+export interface RuleItem extends RuleCandidate {
+  state: RuleState;
+  note?: string;
+}
 
 export interface ChatHeader {
   model: string;
@@ -317,6 +334,17 @@ export class ChatState {
         else if (p.type === "read_only_changed" && this.header !== undefined) this.header = { ...this.header, readOnly: p.readOnly };
         return;
       }
+      case "rule_candidates":
+        if (event.candidates.length === 0 && event.applied.length === 0 && event.error === undefined) return;
+        this.entries.push({
+          kind: "rules",
+          id: this.nextId("r"),
+          taskId: this.taskId ?? this.viewing ?? "",
+          items: event.candidates.map((c) => ({ ...c, state: "pending" })),
+          applied: event.applied.map((a) => ({ rule: a.rule, file: a.file, ...(a.diff === undefined ? {} : { diff: clip(a.diff) }), ...(a.checkpoint === undefined ? {} : { checkpoint: a.checkpoint }) })),
+          ...(event.error === undefined ? {} : { error: event.error }),
+        });
+        return;
       case "task_finished":
         this.entries.push({
           kind: "summary",
@@ -370,6 +398,22 @@ export class ChatState {
     entry.state = state;
     if (feedback !== undefined && feedback !== "") entry.feedback = feedback;
     this.changed();
+  }
+
+  /** 규칙 후보 하나의 상태를 바꾼다(반영 요청 중·결과) */
+  setRule(entryId: string, candidateId: string, state: RuleState, note?: string): RuleItem | undefined {
+    const entry = this.find("rules", entryId);
+    const item = entry?.items.find((i) => i.id === candidateId);
+    if (item === undefined) return undefined;
+    item.state = state;
+    if (note === undefined) delete item.note;
+    else item.note = note;
+    this.changed();
+    return item;
+  }
+
+  rules(entryId: string): Extract<Entry, { kind: "rules" }> | undefined {
+    return this.find("rules", entryId);
   }
 
   pendingApproval(id: string): boolean {

@@ -160,6 +160,13 @@ export const AgentsMdSettingsSchema = z.strictObject({
    * 이 중 "수정 금지" 절의 경로는 보호 파일에 더한다.
    */
   keepHeadings: z.array(z.string().min(1)),
+  /**
+   * 규칙 후보 거르기 표현(4단계 M30). 지시문에서 이 표현이 든 문장만 모델에 보내 AGENTS.md 규칙 후보를 만든다.
+   * 사용자 범위에만(워크스페이스는 바꿀 수 없다). 빈 목록이면 후보를 만들지 않는다.
+   */
+  ruleTriggers: z.array(z.string().min(1)),
+  /** 충돌 없는 규칙 추가를 승인 없이 쓰고 diff 를 보고한다(기본 끔). 사용자 범위에만 — 워크스페이스로 켤 수 없다 */
+  autoApplyAdditions: z.boolean(),
 });
 export type AgentsMdSettings = z.infer<typeof AgentsMdSettingsSchema>;
 

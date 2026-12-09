@@ -20,6 +20,7 @@ import { parseArgs } from "./args.js";
 import type { CliIo } from "./io.js";
 import { TaskRenderer } from "./render.js";
 import { suggestInit } from "./init.js";
+import { offerRules } from "./rules.js";
 
 export const RUN_USAGE = [
   '사용법: codeagent run "<지시>" [옵션]',
@@ -34,6 +35,8 @@ export const RUN_USAGE = [
 
 export interface RunDeps {
   asker: LineAsker;
+  /** 사람이 답할 수 있는 터미널이다 — 아니면 규칙 후보(M30)를 만들지 않는다 */
+  interactive?: boolean;
 }
 
 export function resolveProject(value: string | undefined): string | undefined {
@@ -116,6 +119,7 @@ export async function runCommand(args: readonly string[], io: CliIo, deps: RunDe
       return 2;
     }
     result = await session.run(task, io.signal);
+    if (deps.interactive === true && trusted && result.status !== "cancelled") await offerRules(session, task, io, deps.asker);
   } finally {
     session.close();
   }

@@ -3,6 +3,8 @@ import type { Grade } from "../policy/grades.js";
 import type { PolicyEvent } from "../policy/gate.js";
 import type { Mode, PolicyAction } from "../policy/table.js";
 import type { Subproject } from "../project/subprojects.js";
+import type { RuleCandidate } from "../rules/candidates.js";
+import type { ApplyRuleResult } from "../rules/apply.js";
 
 /**
  * 작업 이벤트(PRD 15.1 task/event). CLI 는 이것을 터미널에 그리고, 3단계 확장은 JSON-RPC 로 받는다.
@@ -70,6 +72,11 @@ export type TaskEvent =
   | { type: "subprojects_changed"; subprojects: Subproject[] }
   | { type: "context_compacted"; beforeTokens: number; afterTokens: number; removedMessages: number }
   | { type: "policy"; event: PolicyEvent }
+  /**
+   * AGENTS.md 규칙 후보(4단계 M30). 작업이 끝난 뒤(task/finished 다음) 지시문에서 만든다.
+   * applied: 사용자 범위 autoApplyAdditions 로 승인 없이 쓴 추가(diff 보고). error: 모델 출력이 형식에 맞지 않았다
+   */
+  | { type: "rule_candidates"; candidates: RuleCandidate[]; applied: (ApplyRuleResult & { candidateId: string; rule: string })[]; error?: string }
   | {
       type: "task_finished";
       status: TaskStatus;
