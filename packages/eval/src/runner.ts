@@ -15,7 +15,9 @@ import {
   findSvn,
   runCommand,
   runProcess,
+  saveNexacroIndex,
   type AgentDirs,
+  type NexacroBuildResult,
   type ApprovalAnswer,
   type ApprovalRequest,
   type ModelProfile,
@@ -58,6 +60,8 @@ export interface RunTaskOptions {
   onEvent?: (taskId: string, event: TaskEvent) => void;
   signal?: AbortSignal;
   env?: NodeJS.ProcessEnv;
+  /** 넥사크로 색인(M29) — 있으면 과제마다 데이터 폴더에 넣는다(색인 있음·없음 비교) */
+  nexacroIndex?: NexacroBuildResult;
 }
 
 const DEFAULT_CHECK_TIMEOUT_MS = 300000;
@@ -103,6 +107,7 @@ export async function runTask(task: LoadedTask, options: RunTaskOptions): Promis
   }
 
   const dirs: AgentDirs = { configDir: options.configDir, dataDir: path.join(base, "data") };
+  if (options.nexacroIndex !== undefined) saveNexacroIndex(dirs.dataDir, options.nexacroIndex);
   // 운영(codeagent run)과 같은 워크스페이스 층 — 저장소가 권한을 넓히려 하면 버려진다
   const settings = workspaceLayer(options.settings, project, true).settings;
   const agent = new Agent({

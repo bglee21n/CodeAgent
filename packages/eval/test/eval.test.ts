@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_SETTINGS, parseSettings, type Settings } from "@codeagent/core";
+import { DEFAULT_SETTINGS, buildNexacroIndex, parseSettings, type Settings } from "@codeagent/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ScriptedProvider, answer, call } from "../../core/test/helpers/scripted.js";
 import { cpSync, existsSync, writeFileSync } from "node:fs";
@@ -114,6 +114,19 @@ describe.runIf(windows)("runTask(가짜 모델, 운영과 같은 에이전트)",
     );
     expect(outcome).toMatchObject({ status: "passed", agentStatus: "done", verifyRuns: 1, approvalRequests: [] });
     expect(outcome.promptTokens).toBe(20);
+  }, 60000);
+
+  it("넥사크로 색인을 주면 과제의 데이터 폴더에 넣어 검색 도구가 실린다(M29)", async () => {
+    if (profile === undefined) throw new Error("프로필 없음");
+    const repoRoot = path.resolve(import.meta.dirname, "../../..");
+    const nexacroIndex = buildNexacroIndex({ docs: [path.join(repoRoot, "eval", "retrieval", "nexacro", "docs")] });
+    const withIndex = new ScriptedProvider([answer("1. 본다"), answer("끝")]);
+    await runTask(task("nexacro-button-text"), { settings, provider: withIndex, profile, modelLabel: "fake", workDir: work, configDir: path.join(work, "config"), nexacroIndex });
+    expect(withIndex.requests.flatMap((r) => r.tools?.map((t) => t.name) ?? [])).toContain("search_nexacro_docs");
+    const without = new ScriptedProvider([answer("1. 본다"), answer("끝")]);
+    await run(task("nexacro-button-text"), without);
+    expect(without.requests.flatMap((r) => r.tools?.map((t) => t.name) ?? [])).toContain("nexacro_pattern");
+    expect(without.requests.flatMap((r) => r.tools?.map((t) => t.name) ?? [])).not.toContain("search_nexacro_docs");
   }, 60000);
 
   it("SVN 작업 사본에서 새 함수를 구현", async () => {

@@ -1,0 +1,68 @@
+{
+  "format": 1,
+  "runId": "20261209-122342-q7nk",
+  "startedAt": "2026-12-09T12:23:42.075Z",
+  "finishedAt": "2026-12-09T12:24:06.299Z",
+  "model": "local-gemma (gemma4:e4b)",
+  "profile": "gemma-small",
+  "codeagentVersion": "0.1.0",
+  "outcomes": [
+    {
+      "id": "mixed-java-nexacro-ui",
+      "language": "mixed",
+      "vcs": "svn",
+      "status": "passed",
+      "durationMs": 8545,
+      "steps": 4,
+      "promptTokens": 12561,
+      "completionTokens": 347,
+      "toolCalls": 3,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "agentStatus": "done"
+    },
+    {
+      "id": "nexacro-add-column",
+      "language": "nexacro",
+      "vcs": "git",
+      "status": "failed",
+      "durationMs": 7828,
+      "steps": 9,
+      "promptTokens": 35413,
+      "completionTokens": 812,
+      "toolCalls": 8,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "agentStatus": "done",
+      "reason": "Base/EmpList.xfdl 내용이 기대와 다름"
+    },
+    {
+      "id": "nexacro-button-text",
+      "language": "nexacro",
+      "vcs": "none",
+      "status": "passed",
+      "durationMs": 3346,
+      "steps": 4,
+      "promptTokens": 10923,
+      "completionTokens": 352,
+      "toolCalls": 3,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "agentStatus": "done"
+    },
+    {
+      "id": "nexacro-fix-binding",
+      "language": "nexacro",
+      "vcs": "svn",
+      "status": "passed",
+      "durationMs": 4408,
+      "steps": 7,
+      "promptTokens": 25434,
+      "completionTokens": 424,
+      "toolCalls": 6,
+      "approvalRequests": [],
+      "verifyRuns": 1,
+      "agentStatus": "done"
+    }
+  ]
+}

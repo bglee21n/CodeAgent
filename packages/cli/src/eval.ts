@@ -10,6 +10,7 @@ import {
   SettingsError,
   VERSION,
   agentDirs,
+  buildNexacroIndex,
   createProvider,
   loadSettings,
   newTaskId,
@@ -28,6 +29,7 @@ export const EVAL_USAGE = [
   "  --model <id>       설정의 모델 연결",
   "  --out <폴더>       보고서 폴더(기본: 데이터 폴더의 eval)",
   "  --keep             과제 작업 폴더를 지우지 않는다",
+  "  --nexacro-docs <폴더> [--nexacro-examples <폴더>]  넥사크로 색인을 만들어 과제마다 넣는다(색인 있음·없음 비교)",
   "  --verbose          에이전트 진행을 모두 보여 준다",
   "  --list             과제 목록만 보여 준다",
 ].join("\n");
@@ -51,7 +53,7 @@ export function defaultTasksDir(env: NodeJS.ProcessEnv = process.env): string | 
 const MARK: Readonly<Record<TaskOutcome["status"], string>> = { passed: "통과", failed: "실패", skipped: "건너뜀", error: "오류" };
 
 export async function evalCommand(args: readonly string[], io: CliIo): Promise<number> {
-  const parsed = parseArgs(args, ["tasks", "filter", "model", "out"], ["keep", "verbose", "list"]);
+  const parsed = parseArgs(args, ["tasks", "filter", "model", "out", "nexacro-docs", "nexacro-examples"], ["keep", "verbose", "list"]);
   if (!parsed.ok || parsed.positionals.length > 0) {
     io.err(parsed.ok ? `알 수 없는 인자: ${parsed.positionals.join(" ")}` : parsed.error);
     io.err(EVAL_USAGE);
@@ -90,12 +92,26 @@ export async function evalCommand(args: readonly string[], io: CliIo): Promise<n
     return 2;
   }
 
+  const nexacroDocs = parsed.values.get("nexacro-docs");
+  const nexacroExamples = parsed.values.get("nexacro-examples");
+  let nexacroIndex;
+  if (nexacroDocs !== undefined || nexacroExamples !== undefined) {
+    try {
+      nexacroIndex = buildNexacroIndex({ docs: nexacroDocs === undefined ? [] : [nexacroDocs], examples: nexacroExamples === undefined ? [] : [nexacroExamples] });
+    } catch (error) {
+      io.err(error instanceof Error ? error.message : String(error));
+      return 2;
+    }
+  }
+  const nexacroLabel = nexacroIndex === undefined ? undefined : [nexacroDocs, nexacroExamples].filter((d) => d !== undefined).join(", ") + ` (조각 ${nexacroIndex.file.index.chunks.length}개)`;
+
   const runId = newTaskId();
   const outDir = path.resolve(parsed.values.get("out") ?? path.join(setup.dirs.dataDir, "eval"));
   const workDir = mkdtempSync(path.join(tmpdir(), "codeagent-eval-"));
   const model = `${setup.resolved.connection.id} (${setup.resolved.connection.model})`;
   io.out(`평가 ${runId} — 과제 ${tasks.length}개, 모델 ${model}`);
   io.out(`  작업 폴더 ${workDir}`);
+  if (nexacroLabel !== undefined) io.out(`  넥사크로 색인 ${nexacroLabel}`);
 
   const renderer = parsed.flags.has("verbose") ? new TaskRenderer(io) : undefined;
   const startedAt = new Date().toISOString();
@@ -111,6 +127,7 @@ export async function evalCommand(args: readonly string[], io: CliIo): Promise<n
         modelLabel: model,
         workDir,
         configDir: setup.dirs.configDir,
+        ...(nexacroIndex === undefined ? {} : { nexacroIndex }),
         ...(renderer === undefined ? {} : { onEvent: (_id: string, e: Parameters<TaskRenderer["render"]>[0]) => renderer.render(e) }),
         ...(io.signal === undefined ? {} : { signal: io.signal }),
       });
@@ -133,6 +150,7 @@ export async function evalCommand(args: readonly string[], io: CliIo): Promise<n
     model,
     profile: setup.resolved.connection.profile,
     codeagentVersion: VERSION,
+    ...(nexacroLabel === undefined ? {} : { nexacroIndex: nexacroLabel }),
     outcomes,
   };
   mkdirSync(outDir, { recursive: true });

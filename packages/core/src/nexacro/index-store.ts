@@ -32,6 +32,9 @@ export interface NexacroIndexFile {
   index: SearchIndexData;
 }
 
+/** 다른 패키지에서 쓰는 이름 */
+export type NexacroBuildResult = BuildResult;
+
 export interface BuildResult {
   file: NexacroIndexFile;
   catalog: Map<string, Set<string>>;
