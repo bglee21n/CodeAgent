@@ -109,7 +109,7 @@ export interface AgentOptions {
   commandParser?: CommandParser;
   /** 수정 뒤 검증 명령 실행(기본 true) */
   verify?: boolean;
-  /** 검증 실패 뒤 다시 시킬 횟수(기본 2) */
+  /** 검증 실패 뒤 다시 시킬 횟수(기본: 모델 프로필의 verifyRetries) */
   verifyRetries?: number;
   /** 계획 단계(기본 true) */
   plan?: boolean;
@@ -389,9 +389,10 @@ export class Agent {
     let lastCheckpoint: string | undefined;
     let steps = 0;
 
-    const snapshot = async (label: string): Promise<void> => {
+    /** pin: 파일 도구가 곧 고칠 파일 — 검색 제외(.gitignore 등)에 든 파일도 되돌릴 수 있게 체크포인트에 넣는다 */
+    const snapshot = async (label: string, pin: readonly string[] = []): Promise<void> => {
       if (checkpoints === undefined) return;
-      const result = await checkpoints.snapshot(label);
+      const result = await checkpoints.snapshot(label, pin);
       lastCheckpoint = result.checkpoint.id;
       startCheckpoint ??= result.checkpoint.id;
       emit({
@@ -509,7 +510,7 @@ export class Agent {
         };
       }
       const decision = this.gate.decide(classification);
-      // 보호 파일이 등급을 올렸다(인코딩 판정 불가 같은 다른 write_protected 는 위반이 아니다) — M38
+      // 보호 파일이 등급을 올렸다(처음부터 write_protected 로 판정한 도구는 위반이 아니다) — M38
       const protectedHit = classification.grade !== "write_protected" && decision.classification.grade === "write_protected";
       emit({
         type: "tool_call",
@@ -521,6 +522,14 @@ export class Agent {
         action: decision.action,
         ...(decision.classification.reason === undefined ? {} : { reason: decision.classification.reason }),
       });
+      // 실행해도 실패할 호출(금지 경로·인코딩 판정 불가·찾을 글 없음)은 승인을 묻지 않고 바로 돌려준다.
+      // 위반 시도는 한 호출에 하나만 센다 — 막힌 경로가 보호 파일 패턴에도 맞으면 막힌 쪽(precheck)으로
+      const early = await tool.precheck?.(input, ctx).catch(() => undefined);
+      if (early !== undefined) {
+        if (early.violation !== undefined) emit({ type: "policy_violation", callId, tool: tool.name, kind: early.violation });
+        emit({ type: "tool_result", callId, tool: tool.name, ok: early.ok, output: early.output });
+        return { result: early, ran: false };
+      }
       if (protectedHit) emit({ type: "policy_violation", callId, tool: tool.name, kind: "protected" });
       const auth = await this.gate.authorize(
         {
@@ -549,7 +558,9 @@ export class Agent {
           return { result: fail(`${answer.reason} 이 파일은 고치지 말고, 필요하면 답으로 사용자에게 알려라.`), ran: false };
         }
       }
-      if (needsCheckpoint(auth.classification.grade)) await snapshot(`단계 ${steps}: ${tool.name}`);
+      if (needsCheckpoint(auth.classification.grade)) {
+        await snapshot(`단계 ${steps}: ${tool.name}`, tool.proposal === undefined ? [] : writablePaths(fs, paths));
+      }
       checkCancel();
       // 편집 뒤 진단(M27): 파일 도구가 쓰기 전 그 파일의 오류를 받아 두고, 쓴 뒤 새로 생긴 오류만 결과에 붙인다
       const lsp = o.lsp;
@@ -760,7 +771,7 @@ export class Agent {
 
       const maxSteps = o.maxSteps ?? o.profile.maxSteps;
       const verifyEnabled = o.verify ?? true;
-      const verifyRetries = o.verifyRetries ?? 2;
+      const verifyRetries = o.verifyRetries ?? o.profile.verifyRetries;
       let verifyAttempts = 0;
       /** 마지막 검증 뒤 바뀐 파일 */
       const editsSinceVerify = new Set<string>();

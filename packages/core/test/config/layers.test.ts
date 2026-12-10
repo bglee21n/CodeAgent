@@ -106,6 +106,35 @@ describe("applyWorkspace — 좁히기 규칙", () => {
     expect(r.settings.checkpoint).toEqual(user.checkpoint);
   });
 
+  it("허용 명령은 빼기만, 쓰기 금지 경로는 더하기만, 검증 재시도는 낮추기만(PRD 7.1·7.2·7.6)", () => {
+    const withAllowed = parseSettings({ ...DEFAULT_SETTINGS, policy: { ...DEFAULT_SETTINGS.policy, allowedCommands: ["node --version", "java -version"] } }, "test");
+    const r = applyWorkspace(withAllowed, {
+      policy: { allowedCommands: ["node --version", "curl x"] },
+      files: { forbiddenPaths: ["/db/schema.sql"] },
+      profiles: { "gemma-small": { verifyRetries: 1 } },
+    });
+    expect(r.settings.policy.allowedCommands).toEqual(["node --version"]);
+    expect(r.rejected.map((x) => x.key)).toContain("policy.allowedCommands");
+    expect(r.settings.files.forbiddenPaths).toEqual(["/.vscode/settings.json", "/db/schema.sql"]);
+    expect(r.settings.profiles["gemma-small"]?.verifyRetries).toBe(1);
+    const wider = applyWorkspace(user, { profiles: { "gemma-small": { verifyRetries: 5 } } });
+    expect(wider.settings.profiles["gemma-small"]?.verifyRetries).toBe(2);
+    expect(wider.rejected.map((x) => x.key)).toContain("profiles.gemma-small.verifyRetries");
+  });
+
+  it("새 키가 없는 예전 설정 파일도 기본값으로 읽는다", () => {
+    const old = parseSettings(
+      {
+        ...DEFAULT_SETTINGS,
+        policy: { defaultMode: "approve", allowAuto: true, protectedFiles: [] },
+        files: { ...DEFAULT_SETTINGS.files, forbiddenPaths: undefined },
+      },
+      "test",
+    );
+    expect(old.policy.allowedCommands).toEqual([]);
+    expect(old.files.forbiddenPaths).toEqual(["/.vscode/settings.json"]);
+  });
+
   it("사용자가 이미 자동 모드면 워크스페이스가 승인 모드로 낮출 수 있다", () => {
     const autoUser = applyWorkspace(user, {}).settings;
     autoUser.policy.defaultMode = "auto";

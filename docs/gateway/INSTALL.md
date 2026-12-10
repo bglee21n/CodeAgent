@@ -24,6 +24,8 @@ OpenAI 호환 API 를 그대로 넘기므로 클라이언트는 `baseUrl` 만 �
    - `upstream.baseUrl`: 모델 서버의 `/v1` 주소. 상류에 키가 있으면 `upstream.apiKeyEnv` 에 **환경변수 이름**만 적는다.
    - `concurrency`: 동시에 상류로 보내는 요청 수(vLLM `max_num_seqs` 이하, 개발 PC 측정으로는 4 가 1 보다 2배 넘게 빠름).
    - `tls`: 직접 TLS 면 `{ "certFile": "...", "keyFile": "..." }`. 사내 프록시가 TLS 를 끝내면 비우고 `trustedProxies` 에 프록시 주소.
+     `tls` 가 없는데 `listen.host` 가 `127.0.0.1`·`::1` 이 아니고 `trustedProxies` 도 비어 있으면 설정 오류로 기동하지 않는다
+     (토큰이 평문으로 사내망을 지나지 않게, PRD 6장). 다른 장비의 프록시 뒤로 평문 http 를 열면 방화벽으로 프록시에서 온 접속만 받는다.
 3. `gateway config check` 로 설정을 검사한다.
 4. 사용자마다 토큰을 만든다: `gateway token add <사용자>` — 토큰은 **한 번만** 보인다. 파일(`tokens.json`)에는 해시만 남는다.
    토큰은 사용자에게 직접 전달하고, 사용자는 PC 에서 `agent.cmd login` 으로 넣는다(메일·메신저에 남기지 않는다).

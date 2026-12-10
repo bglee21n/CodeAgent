@@ -105,8 +105,8 @@ export function toJsonTextMessages(messages: readonly ChatMessage[], tools: read
     if (m.role === "tool") return { role: "user", content: `도구 결과 (${m.name}):\n${m.content}` };
     return m;
   });
-  let insertAt = converted.findIndex((m) => m.role !== "system");
-  if (insertAt < 0) insertAt = converted.length;
+  // 프리픽스 순서(PRD 6장): 시스템 프롬프트 → 도구 정의 → 루트 AGENTS.md·참조 자료. 첫 시스템 메시지 바로 뒤에 둔다
+  const insertAt = converted[0]?.role === "system" ? 1 : 0;
   converted.splice(insertAt, 0, { role: "system", content: jsonTextInstruction(tools) });
   return converted;
 }

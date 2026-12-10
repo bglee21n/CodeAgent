@@ -35,6 +35,7 @@ export const DEFAULT_SETTINGS = {
         },
       },
       keepReasoning: false,
+      verifyRetries: 2,
       params: { temperature: 0.2 },
     },
     "qwen-large": {
@@ -55,6 +56,7 @@ export const DEFAULT_SETTINGS = {
         },
       },
       keepReasoning: false,
+      verifyRetries: 2,
       params: {},
     },
     // 상용 공급자(5단계 M34) — 등록한 모델 연결이 고른다. 값은 공급자 문서·평가(M38)로 다시 맞춘다
@@ -76,6 +78,7 @@ export const DEFAULT_SETTINGS = {
         },
       },
       keepReasoning: false,
+      verifyRetries: 2,
       params: {},
     },
     "commercial-anthropic": {
@@ -96,6 +99,7 @@ export const DEFAULT_SETTINGS = {
         },
       },
       keepReasoning: false,
+      verifyRetries: 2,
       params: { max_tokens: 32000 },
     },
   },
@@ -118,6 +122,7 @@ export const DEFAULT_SETTINGS = {
     ],
     searchExclude: ["node_modules/", "dist/", "build/", "target/", "out/", "vendor/", ".venv/", "__pycache__/", "*.min.js"],
     forbiddenNames: [".git", ".svn", ".agentignore"],
+    forbiddenPaths: ["/.vscode/settings.json"],
     maxReadLines: 2000,
     maxFileBytes: 2_000_000,
     maxSearchResults: 200,
@@ -143,6 +148,7 @@ export const DEFAULT_SETTINGS = {
     defaultMode: "approve",
     allowAuto: true,
     protectedFiles: ["AGENTS.md", ".vscode/**", ".gitattributes", ".gitmodules"],
+    allowedCommands: [],
   },
   checkpoint: {
     enabled: true,

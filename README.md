@@ -1,6 +1,6 @@
 # 코딩 에이전트
 
-설계 문서: [PRD](코딩%20에이전트%20기획서%20(PRD)%20초안.md) v0.3 · [1단계 구현 계획](1단계%20구현%20계획.md) · [2단계 구현 계획](2단계%20구현%20계획.md)
+설계 문서: [PRD](코딩%20에이전트%20기획서%20(PRD)%20초안.md) v0.6.1 · [1단계 구현 계획](1단계%20구현%20계획.md) · [2단계 구현 계획](2단계%20구현%20계획.md)
 
 ## 구조
 
@@ -50,7 +50,7 @@ npm run package        # 반입 패키지 release\codeagent-<버전>-win-x64.zip
 프로젝트의 `.vscode\settings.json` 에 `"codeagent": { … }`(또는 `"codeagent.files.ignore": [...]` 처럼 점으로 이은 키)를 두면
 사용자 설정 위에 얹는다. 워크스페이스는 **좁히기만** 한다: 보호 파일·무시 목록은 더하기만, 검증 명령·환경변수는 빼기만,
 상한 값은 낮추기만, 모델은 사용자 설정에 있는 것 중에서 고르기만(`allowedModels` 로 목록을 줄일 수도 있다), 자동 모드는 켤 수 없고
-`policy.allowAuto: false` 로 막을 수만 있다(VS Code 상태바 목록에도 그 범위만 나온다). 규칙은
+`policy.allowAuto: false` 로 막을 수만 있다(허용 명령 목록 `policy.allowedCommands` 는 빼기만, 쓰기 금지 경로 `files.forbiddenPaths` 는 더하기만)(VS Code 상태바 목록에도 그 범위만 나온다). 규칙은
 `packages/core/src/config/narrow.ts`. 처음 여는 폴더는 신뢰할지 묻고, 신뢰하지 않으면 읽기 전용이며 워크스페이스 설정도 읽지 않는다.
 
 ## 파일 위치 규칙

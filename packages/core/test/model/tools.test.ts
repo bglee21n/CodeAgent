@@ -152,6 +152,24 @@ describe("toJsonTextMessages", () => {
       { role: "user", content: "도구 결과 (add):\n5" },
     ]);
   });
+
+  it("도구 정의는 시스템 프롬프트 바로 뒤, 루트 AGENTS.md 앞(PRD 6장 프리픽스 순서)", () => {
+    const converted = toJsonTextMessages(
+      [
+        { role: "system", content: "시스템 프롬프트" },
+        { role: "system", content: "프로젝트·루트 AGENTS.md" },
+        { role: "user", content: "더해" },
+      ],
+      tools,
+    );
+    expect(converted.map((m) => (m.role === "system" ? m.content.slice(0, 8) : m.role))).toEqual([
+      "시스템 프롬프트",
+      expect.any(String),
+      "프로젝트·루트 ",
+      "user",
+    ]);
+    expect(converted[1]?.content).toContain("add");
+  });
 });
 
 describe("parseJsonTurn", () => {

@@ -56,6 +56,12 @@ export interface VcsSubcommand {
   /** 다음 인자를 값으로 받는 옵션 */
   valueOptions?: readonly string[];
   reason?: string;
+  /**
+   * 위치 인자를 받지 않는 조회(git branch·git remote). 이 명령들의 위치 인자는 만들기·바꾸기·원격 접속이라
+   * (git branch 새이름, git remote update·remove·set-url) 경로 검사로 read 를 줄 수 없다. 위치 인자가 있으면
+   * 첫 위치 인자로 first 에서 등급을 찾고, 없으면 grade 다.
+   */
+  positional?: { grade: Grade; reason: string; first?: Readonly<Record<string, Grade>> };
 }
 
 export interface VcsCommand {
@@ -82,10 +88,23 @@ export const VCS_COMMANDS: Readonly<Record<string, VcsCommand>> = {
         options: ["-s", "--short", "-b", "--branch", "--porcelain", "--porcelain=", "-u", "--untracked-files=", "--ignored", "--long", "-v", "--"],
       },
       log: { grade: "read", options: GIT_LOG_OPTIONS, valueOptions: ["-n", "--author", "--since", "--until", "--grep", "--max-count"] },
-      branch: { grade: "read", options: ["-a", "--all", "-r", "--remotes", "-v", "-vv", "--list", "--show-current", "--no-color"] },
+      branch: {
+        grade: "read",
+        options: ["-a", "--all", "-r", "--remotes", "-v", "-vv", "--list", "--show-current", "--no-color"],
+        positional: { grade: "exec", reason: "브랜치 만들기·바꾸기" },
+      },
       "rev-parse": { grade: "read", options: ["--show-toplevel", "--abbrev-ref", "--short", "--git-dir", "--is-inside-work-tree", "--verify"] },
       "ls-files": { grade: "read", options: ["-m", "--modified", "-o", "--others", "--exclude-standard", "-d", "--deleted", "-c", "--cached", "--"] },
-      remote: { grade: "read", options: ["-v", "--verbose"] },
+      remote: {
+        grade: "read",
+        options: ["-v", "--verbose"],
+        // update·prune·show 는 원격 서버에 접속하고, 나머지(add·remove·rename·set-url…)는 .git/config 를 바꾼다
+        positional: {
+          grade: "exec",
+          reason: "원격 저장소 설정 변경",
+          first: { update: "network", prune: "network", show: "network", "set-head": "network" },
+        },
+      },
       diff: { grade: "exec", reason: CONTENT_REASON },
       show: { grade: "exec", reason: CONTENT_REASON },
       blame: { grade: "exec", reason: CONTENT_REASON },

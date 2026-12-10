@@ -54,6 +54,11 @@ export interface AgentTool<I = unknown> extends ToolSpec<I> {
   preview?(input: I, ctx: ToolContext): Promise<string | undefined>;
   /** 승인 화면의 diff 편집기에 보여 줄 바뀌기 전·후 내용(파일 도구). 파일을 바꾸지 않는다. */
   proposal?(input: I, ctx: ToolContext): Promise<FileProposal | undefined>;
+  /**
+   * 실행해도 반드시 실패할 호출이면 그 결과(금지 경로·인코딩 판정 불가·찾을 글 없음 등). 정책 관문 앞에서 불러,
+   * 승인을 물은 뒤 실패하는 일이 없게 한다. 파일을 바꾸지 않는다. undefined 면 관문으로 간다.
+   */
+  precheck?(input: I, ctx: ToolContext): Promise<ToolResult | undefined>;
   run(input: I, ctx: ToolContext): Promise<ToolResult>;
 }
 

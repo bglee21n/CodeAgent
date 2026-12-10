@@ -101,6 +101,13 @@ describe("ProjectFs.resolve — 쓰기 금지 이름", () => {
 
   it("읽기는 막지 않는다", () => {
     expect(codeOf(() => fs.resolve(".git/config", "read"))).toBe("ok");
+    expect(codeOf(() => fs.resolve(".vscode/settings.json", "read"))).toBe("ok");
+  });
+
+  it("에이전트 설정 파일(쓰기 금지 경로, 기본 /.vscode/settings.json)은 쓰지 못한다(PRD 7.2)", () => {
+    expect(codeOf(() => fs.resolve(".vscode/settings.json", "write"))).toBe("forbidden");
+    expect(codeOf(() => fs.resolve(".vscode/launch.json", "write"))).toBe("ok");
+    expect(codeOf(() => fs.resolve("sub/.vscode/settings.json", "write"))).toBe("ok");
   });
 
   it("프로젝트 루트 자체에는 쓸 수 없다", () => {

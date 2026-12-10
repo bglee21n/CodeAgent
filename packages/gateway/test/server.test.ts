@@ -362,6 +362,22 @@ describe("큐", () => {
   });
 });
 
+describe("TLS(PRD 6장·15.5)", () => {
+  const base = { upstream: { baseUrl: "http://127.0.0.1:8000/v1" } };
+  it("TLS 없이 사내망 주소로는 열지 않는다", () => {
+    expect(() => parseConfig({ ...base, listen: { host: "0.0.0.0", port: 8400 } }, "gateway.json")).toThrow(/TLS 없이 0\.0\.0\.0/);
+    expect(() => parseConfig({ ...base, listen: { host: "10.0.0.5", port: 8400 } }, "gateway.json")).toThrow(/tls/);
+  });
+  it("같은 장비·TLS·다른 장비 프록시 뒤는 받는다", () => {
+    expect(() => parseConfig({ ...base, listen: { host: "127.0.0.1", port: 8400 } }, "gateway.json")).not.toThrow();
+    expect(() => parseConfig({ ...base, listen: { host: "::1", port: 8400 } }, "gateway.json")).not.toThrow();
+    expect(() =>
+      parseConfig({ ...base, listen: { host: "0.0.0.0", port: 8400 }, tls: { certFile: "c.pem", keyFile: "k.pem" } }, "gateway.json"),
+    ).not.toThrow();
+    expect(() => parseConfig({ ...base, listen: { host: "0.0.0.0", port: 8400 }, trustedProxies: ["10.0.0.9"] }, "gateway.json")).not.toThrow();
+  });
+});
+
 describe("의존 규칙", () => {
   it("게이트웨이는 @codeagent/core 를 import 하지 않는다", () => {
     const srcDir = new URL("../src/", import.meta.url);

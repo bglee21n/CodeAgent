@@ -1,8 +1,8 @@
-import { existsSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { ProjectFs } from "../fs/project-fs.js";
 import type { Grade } from "../policy/grades.js";
-import { GitRunner } from "./git.js";
+import { GitError, GitRunner } from "./git.js";
 
 /**
  * 체크포인트(PRD 15.4·1단계 계획 M5): 프로젝트 밖 그림자 Git 저장소에 도구가 파일을 바꾸기 전 상태를 커밋한다.
@@ -13,6 +13,10 @@ import { GitRunner } from "./git.js";
  * - 커밋은 refs/heads/main 하나에 일렬로 쌓는다. 바뀐 것이 없으면 새 커밋을 만들지 않는다.
  * - 복원은 먼저 현재 상태를 "복원 전" 체크포인트로 남긴 뒤(복원도 되돌릴 수 있게) 대상의 파일을 쓰고,
  *   대상 뒤에 생긴 파일을 지운다.
+ * - 검색 제외(.gitignore·svn:ignore·files.searchExclude)에 든 파일은 평소 대상이 아니지만, 파일 도구가 고치거나
+ *   만들려는 파일이면 그 직전 스냅숏부터 늘 넣는다(고정 파일, PRD 15.4·9장 — 에이전트가 고친 파일은 되돌린다).
+ *   고정한 체크포인트를 저장소 안 목록(pinned.json)에 적어, 고정 전 체크포인트로 복원할 때는 그 파일을 지우지 않는다
+ *   (그때 있었는지 모르므로 그대로 둔다). 셸 명령이 검색 제외 폴더(dist·node_modules 등)에 만든 변화는 되돌리지 않는다.
  */
 
 export interface Checkpoint {
@@ -52,6 +56,8 @@ export interface CheckpointStoreOptions {
 }
 
 const REF = "refs/heads/main";
+/** 고정 파일 목록: 상대 경로 → 처음 넣은 체크포인트 id */
+const PINNED_FILE = "codeagent-pinned.json";
 
 /** 셸 명령·파일 수정처럼 파일을 바꿀 수 있는 등급은 실행 전에 체크포인트를 만든다 */
 export function needsCheckpoint(grade: Grade): boolean {
@@ -78,19 +84,53 @@ export class CheckpointStore {
     return store;
   }
 
-  /** 스냅숏 대상 파일(상대 경로)과 크기 상한으로 빠진 파일 */
-  private collect(): { files: string[]; skippedLarge: string[] } {
+  private get pinnedFile(): string {
+    return path.join(this.options.gitDir, PINNED_FILE);
+  }
+
+  /** 고정 파일(검색 제외지만 파일 도구가 건드린 파일) */
+  private pinned(): Record<string, string> {
+    try {
+      const value: unknown = JSON.parse(readFileSync(this.pinnedFile, "utf8"));
+      if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+      return Object.fromEntries(Object.entries(value).filter((e): e is [string, string] => typeof e[1] === "string"));
+    } catch {
+      return {};
+    }
+  }
+
+  private savePinned(pinned: Record<string, string>): void {
+    mkdirSync(this.options.gitDir, { recursive: true });
+    const tmp = `${this.pinnedFile}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify(pinned, null, 2)}\n`, "utf8");
+    renameSync(tmp, this.pinnedFile);
+  }
+
+  /** 스냅숏 대상 파일(상대 경로)과 크기 상한으로 빠진 파일. extra 는 검색 제외여도 넣는다(있는 파일만) */
+  private collect(extra: Iterable<string> = Object.keys(this.pinned())): { files: string[]; skippedLarge: string[] } {
     const files: string[] = [];
     const skippedLarge: string[] = [];
-    for (const entry of this.options.fs.walk()) {
+    const take = (rel: string, abs: string): void => {
       let size: number;
       try {
-        size = statSync(entry.abs).size;
+        const stat = statSync(abs);
+        if (!stat.isFile()) return;
+        size = stat.size;
       } catch {
-        continue;
+        return;
       }
-      if (size > this.options.maxFileBytes) skippedLarge.push(entry.rel);
-      else files.push(entry.rel);
+      if (size > this.options.maxFileBytes) skippedLarge.push(rel);
+      else files.push(rel);
+    };
+    const seen = new Set<string>();
+    for (const entry of this.options.fs.walk()) {
+      seen.add(entry.rel);
+      take(entry.rel, entry.abs);
+    }
+    for (const rel of extra) {
+      if (seen.has(rel) || this.options.fs.isAgentIgnored(rel)) continue;
+      seen.add(rel);
+      take(rel, path.join(this.options.fs.root, ...rel.split("/")));
     }
     return { files, skippedLarge };
   }
@@ -117,12 +157,20 @@ export class CheckpointStore {
     return (await this.git.text(["write-tree"])).trim();
   }
 
-  async snapshot(label: string): Promise<SnapshotResult> {
+  /**
+   * 지금 상태를 커밋한다. pin: 곧 고칠·만들 파일(프로젝트 기준 상대 경로). 검색 제외에 든 파일이면 고정해서
+   * 이번 스냅숏부터 늘 넣는다(아직 없는 파일도 고정한다 — 이 체크포인트로 복원하면 그 파일을 지운다).
+   */
+  async snapshot(label: string, pin: readonly string[] = []): Promise<SnapshotResult> {
     const started = Date.now();
-    const { files, skippedLarge } = this.collect();
+    const pinned = this.pinned();
+    const walked = new Set([...this.options.fs.walk()].map((e) => e.rel));
+    const newPins = [...new Set(pin)].filter((rel) => rel !== "" && pinned[rel] === undefined && !walked.has(rel) && !this.options.fs.isAgentIgnored(rel));
+    const { files, skippedLarge } = this.collect([...Object.keys(pinned), ...newPins]);
     const tree = await this.writeTree(files);
     const parent = await this.head();
-    if (parent !== undefined) {
+    // 새로 고정한 파일이 있으면 트리가 같아도 커밋을 만든다(고정 시점이 되는 체크포인트)
+    if (parent !== undefined && newPins.length === 0) {
       const parentTree = (await this.git.text(["rev-parse", `${parent}^{tree}`])).trim();
       if (parentTree === tree) {
         const checkpoint = await this.get(parent);
@@ -132,6 +180,7 @@ export class CheckpointStore {
     const args = ["commit-tree", tree, "-F", "-", ...(parent === undefined ? [] : ["-p", parent])];
     const id = (await this.git.run(args, { input: label })).stdout.toString("utf8").trim();
     await this.git.run(["update-ref", REF, id]);
+    if (newPins.length > 0) this.savePinned({ ...pinned, ...Object.fromEntries(newPins.map((rel) => [rel, id])) });
     return { checkpoint: await this.get(id), created: true, skippedLarge, durationMs: Date.now() - started };
   }
 
@@ -166,6 +215,18 @@ export class CheckpointStore {
     return this.git.text([...args, from, target]);
   }
 
+  /** a 가 b 이거나 b 의 조상인가(체크포인트는 일렬이다) */
+  private async isAncestor(a: string, b: string): Promise<boolean> {
+    if (a === b) return true;
+    try {
+      await this.git.run(["merge-base", "--is-ancestor", a, b]);
+      return true;
+    } catch (error) {
+      if (error instanceof GitError && (error.code === 1 || error.code === 128)) return false;
+      throw error;
+    }
+  }
+
   /** 체크포인트에 있던 파일 내용(없거나 대용량으로 빠졌으면 undefined). rel 은 '/' 구분 상대 경로 */
   async file(id: string, rel: string): Promise<Buffer | undefined> {
     const result = await this.git.run(["cat-file", "blob", `${id}:${rel}`], { allowExit: [128] });
@@ -183,8 +244,23 @@ export class CheckpointStore {
       if (fields[i] === "D") deleted.push(fields[i + 1] ?? "");
       else written++;
     }
+    // 고정 전 체크포인트에는 고정 파일이 없다 — 그때 있었는지 모르므로 지우지 않고 지금 내용 그대로 둔다
+    const pinned = this.pinned();
+    const keep: { rel: string; bytes: Buffer }[] = [];
+    for (const rel of deleted) {
+      const pinnedAt = pinned[rel];
+      if (pinnedAt === undefined || (await this.isAncestor(pinnedAt, target.id))) continue;
+      const bytes = await this.file(safety.id, rel);
+      if (bytes !== undefined) keep.push({ rel, bytes });
+    }
     // 색인 = 복원 전 스냅숏이므로, 대상 트리로 바꾸면 Git 이 바뀐 파일만 쓰고 뒤에 생긴 파일(과 빈 폴더)을 지운다.
     await this.git.run(["read-tree", "--reset", "-u", target.id]);
-    return { safety, target, deleted, written };
+    for (const { rel, bytes } of keep) {
+      const abs = path.join(this.options.fs.root, ...rel.split("/"));
+      mkdirSync(path.dirname(abs), { recursive: true });
+      writeFileSync(abs, bytes);
+    }
+    const kept = new Set(keep.map((k) => k.rel));
+    return { safety, target, deleted: deleted.filter((rel) => !kept.has(rel)), written };
   }
 }

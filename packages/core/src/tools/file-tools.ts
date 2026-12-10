@@ -216,12 +216,6 @@ const EditInput = z.strictObject({
 function editTarget(input: { path: string }, ctx: ToolContext): Classification {
   try {
     const file = ctx.fs.resolve(input.path, "write");
-    if (existsSync(file.abs)) {
-      const decoded = decodeText(readFileSync(file.abs));
-      if (decoded.encoding === "unknown" && !decoded.binary) {
-        return { grade: "write_protected", paths: [file.rel], reason: "인코딩을 판정할 수 없는 파일" };
-      }
-    }
     return { grade: "write", paths: [file.rel] };
   } catch {
     // 경로 오류는 run 에서 모델에게 알린다
@@ -247,7 +241,8 @@ function prepareEdit(input: z.infer<typeof EditInput>, ctx: ToolContext): Prepar
   if (changedSinceRead(ctx, file)) return failed(fail(`${file.rel}: ${CHANGED_SINCE_READ}`));
   const decoded = readDecoded(file, ctx);
   if (isResult(decoded)) return failed(decoded);
-  if (decoded.encoding === "unknown") return failed(fail(`인코딩을 판정할 수 없어 수정하지 않습니다: ${file.rel}`));
+  // 판정할 수 없는 인코딩으로는 되쓸 수 없다(원래 바이트를 보존하지 못한다). 승인 전에 precheck 로 거른다
+  if (decoded.encoding === "unknown") return failed(fail(`인코딩을 판정할 수 없어 수정하지 않습니다(사람이 직접 고쳐야 합니다): ${file.rel}`));
   const edited = applyEdit(decoded.text, input.old_text.replace(/\r\n/g, "\n"), input.new_text.replace(/\r\n/g, "\n"));
   if (!edited.ok) return failed(fail(`${file.rel}: ${edited.error}`));
   if (decoded.encoding === "cp949") {
@@ -269,6 +264,10 @@ export const editFileTool: AgentTool<z.infer<typeof EditInput>> = {
   description: "파일의 일부를 바꾼다. old_text 가 파일에 정확히 한 번 나와야 한다. 원래 인코딩·줄바꿈을 유지한다.",
   input: EditInput,
   classify: editTarget,
+  precheck(input, ctx) {
+    const prepared = prepareEdit(input, ctx);
+    return Promise.resolve(prepared.ok ? undefined : prepared.result);
+  },
   preview(input, ctx) {
     const prepared = prepareEdit(input, ctx);
     return Promise.resolve(prepared.ok ? prepared.diff : undefined);
@@ -327,6 +326,10 @@ export const writeFileTool: AgentTool<z.infer<typeof WriteInput>> = {
   description: "새 파일을 만든다. 이미 있는 파일은 덮어쓰지 않는다(edit_file 을 쓴다).",
   input: WriteInput,
   classify: editTarget,
+  precheck(input, ctx) {
+    const prepared = prepareWrite(input, ctx);
+    return Promise.resolve(prepared.ok ? undefined : prepared.result);
+  },
   preview(input, ctx) {
     const prepared = prepareWrite(input, ctx);
     return Promise.resolve(prepared.ok ? prepared.diff : undefined);

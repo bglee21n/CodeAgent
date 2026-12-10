@@ -38,6 +38,8 @@ export const ModelProfileSchema = z
       }),
     /** 추론 내용을 다음 턴에 넣을지(PRD 5장). 기본은 넣지 않는다. */
     keepReasoning: z.boolean(),
+    /** 검증 명령이 실패한 뒤 고쳐서 다시 검증하게 하는 횟수(PRD 7.1). 넘으면 verify_failed 로 끝낸다 */
+    verifyRetries: z.int().min(0).max(10).default(2),
     params: RequestParamsSchema.default({}),
   });
 export type ModelProfile = z.infer<typeof ModelProfileSchema>;
@@ -116,6 +118,11 @@ export const FilesSettingsSchema = z.strictObject({
   searchExclude: z.array(z.string().min(1)),
   /** 에이전트가 쓰지 못하는 파일·폴더 이름(경로 어디에 있어도) */
   forbiddenNames: z.array(z.string().min(1)),
+  /**
+   * 에이전트가 쓰지 못하는 경로(gitignore 문법, 프로젝트 기준 — PRD 7.2 "에이전트 설정 파일").
+   * 기본은 워크스페이스 설정 파일(/.vscode/settings.json). 승인을 받아도 쓰지 못한다. 워크스페이스는 더하기만 한다
+   */
+  forbiddenPaths: z.array(z.string().min(1)).default(["/.vscode/settings.json"]),
   /** 읽기 도구가 한 번에 돌려주는 최대 줄 수 */
   maxReadLines: z.int().positive(),
   /** 이보다 큰 파일은 읽지 않는다 */
@@ -150,6 +157,13 @@ export const PolicySettingsSchema = z.strictObject({
   allowAuto: z.boolean(),
   /** 언어 프로필과 별도로 늘 지키는 보호 파일(protected.ts 의 패턴 규칙) */
   protectedFiles: z.array(z.string().min(1)),
+  /**
+   * 허용 명령 목록(PRD 7.6): 조회로 보고 자동 실행할 명령("node --version", "java -version" 처럼 공백으로 나눈 앞부분).
+   * 뒤에 더 붙는 인자는 프로젝트 안 경로만 받는다(검증 명령과 같은 규칙). 내장 조회 명령(Get-Content·git status 등)은
+   * 명령마다 인자 규칙이 달라 shell/commands.ts 의 표에 있고, 이 목록은 그 위에 더한다. 형상 관리·패키지 관리자·
+   * 삭제·네트워크 명령 이름은 여기 적어도 무시한다. 사용자 범위에만 — 워크스페이스는 빼기만 한다
+   */
+  allowedCommands: z.array(z.string().min(1)).default([]),
 });
 export type PolicySettings = z.infer<typeof PolicySettingsSchema>;
 

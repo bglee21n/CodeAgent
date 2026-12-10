@@ -216,6 +216,42 @@ describe.runIf(process.platform === "win32")("셸 명령 판정(PowerShell 파�
       expect(result.grade).not.toBe("verify");
       expect(result.reason).toContain(reason);
     });
+
+    it.each([
+      ["git remote update", "network"],
+      ["git remote prune origin", "network"],
+      ["git remote show origin", "network"],
+      ["git remote -v show origin", "network"],
+      ["git remote add evil src", "exec"],
+      ["git remote remove origin", "exec"],
+      ["git remote set-url origin src", "exec"],
+      ["git branch newname", "exec"],
+      ["git branch -a newname", "exec"],
+      ["git branch -- src", "exec"],
+    ] as const)("git remote·branch 의 위치 인자(%s → %s)", async (command, expected) => {
+      expect((await grade(command)).grade).toBe(expected);
+    });
+
+    it("허용 명령 목록(policy.allowedCommands): 앞부분이 맞고 나머지가 프로젝트 안 경로면 read(PRD 7.6)", async () => {
+      const allowed = async (c: string) =>
+        classifyParsed(await parser.parse(c), { fs, verifyCommands: VERIFY, allowedCommands: ["node --version", "java -version", "git", "curl"] });
+      expect(await allowed("node --version")).toMatchObject({ grade: "read" });
+      expect(await allowed("java -version")).toMatchObject({ grade: "read" });
+      expect(await allowed("node --version src/App.java")).toMatchObject({ grade: "read", paths: ["src/App.java"] });
+      expect((await allowed("node -e 1")).grade).toBe("exec");
+      expect((await allowed("node --version ../outside")).grade).toBe("exec");
+      expect((await allowed("node --version -e x")).grade).toBe("exec");
+      // 표에 있는 명령은 목록에 적어도 표대로
+      expect((await allowed("git push")).grade).toBe("network");
+      expect((await allowed("curl https://example.com")).grade).toBe("network");
+      // 목록이 없으면 그대로 exec
+      expect((await grade("node --version")).grade).toBe("exec");
+    });
+
+    it("위치 인자가 없는 git remote·branch 는 그대로 조회", async () => {
+      expect((await grade("git remote -v")).grade).toBe("read");
+      expect((await grade("git branch --show-current")).grade).toBe("read");
+    });
   });
 });
 

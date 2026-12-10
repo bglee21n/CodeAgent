@@ -130,6 +130,33 @@ describe.runIf(windows)("체크포인트(그림자 Git, 동봉 MinGit)", () => {
     expect((await store.list()).map((c) => c.label)).toEqual(["1"]);
   }, 60000);
 
+  it("검색 제외(.gitignore) 파일도 파일 도구가 고치면 되돌린다 — 고정 전 체크포인트로는 지우지 않는다(PRD 15.4)", async () => {
+    project = tempProject({ ".gitignore": "local.cfg\ndist/\n", "local.cfg": "a\n", "dist/x.js": "x\n", "src/a.ts": "1\n" });
+    const store = await open(project);
+    const start = await store.snapshot("작업 시작");
+    expect(await store.file(start.checkpoint.id, "local.cfg")).toBeUndefined();
+
+    // 파일 도구가 local.cfg 를 고치고 dist/new.js 를 만들기 직전
+    const pinned = await store.snapshot("단계 1: edit_file", ["local.cfg", "dist/new.js", ".env"]);
+    expect(pinned.created).toBe(true);
+    expect((await store.file(pinned.checkpoint.id, "local.cfg"))?.toString()).toBe("a\n");
+    expect(await store.file(pinned.checkpoint.id, ".env")).toBeUndefined();
+    writeFileSync(project.file("local.cfg"), "b\n");
+    writeFileSync(project.file("dist/new.js"), "n\n");
+
+    const restored = await store.restore(pinned.checkpoint.id);
+    expect(readFileSync(project.file("local.cfg"), "utf8")).toBe("a\n");
+    expect(existsSync(project.file("dist/new.js"))).toBe(false);
+    expect(restored.deleted).toEqual(["dist/new.js"]);
+    expect(readFileSync(project.file("dist/x.js"), "utf8")).toBe("x\n");
+
+    // 고정 전 체크포인트(작업 시작)에는 local.cfg 가 없다 — 그때 있었는지 모르므로 지우지 않는다
+    writeFileSync(project.file("local.cfg"), "c\n");
+    const back = await store.restore(start.checkpoint.id);
+    expect(back.deleted).not.toContain("local.cfg");
+    expect(readFileSync(project.file("local.cfg"), "utf8")).toBe("c\n");
+  });
+
   it("프로젝트 폴더에는 아무것도 만들지 않는다", async () => {
     project = tempProject({ "a.txt": "a" });
     const store = await open(project);

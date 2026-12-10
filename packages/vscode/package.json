@@ -195,6 +195,14 @@
           "markdownDescription": "보호 파일 패턴(더하기만). CodeAgent 는 이 키를 워크스페이스(.vscode/settings.json)에서만 읽고, 사용자 설정을 좁히는 쪽으로만 적용합니다. VS Code 사용자 설정의 값은 읽지 않습니다(사용자 범위는 %APPDATA%\\CodeAgent\\settings.json).",
           "scope": "resource"
         },
+        "codeagent.policy.allowedCommands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "markdownDescription": "허용 명령 목록(빼기만 — 사용자 설정에 있는 명령 중에서만 남깁니다). CodeAgent 는 이 키를 워크스페이스(.vscode/settings.json)에서만 읽고, 사용자 설정을 좁히는 쪽으로만 적용합니다. VS Code 사용자 설정의 값은 읽지 않습니다(사용자 범위는 %APPDATA%\\CodeAgent\\settings.json).",
+          "scope": "resource"
+        },
         "codeagent.files.ignore": {
           "type": "array",
           "items": {
@@ -217,6 +225,14 @@
             "type": "string"
           },
           "markdownDescription": "금지 파일 이름(더하기만). CodeAgent 는 이 키를 워크스페이스(.vscode/settings.json)에서만 읽고, 사용자 설정을 좁히는 쪽으로만 적용합니다. VS Code 사용자 설정의 값은 읽지 않습니다(사용자 범위는 %APPDATA%\\CodeAgent\\settings.json).",
+          "scope": "resource"
+        },
+        "codeagent.files.forbiddenPaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "markdownDescription": "쓰기 금지 경로(gitignore 문법, 더하기만). CodeAgent 는 이 키를 워크스페이스(.vscode/settings.json)에서만 읽고, 사용자 설정을 좁히는 쪽으로만 적용합니다. VS Code 사용자 설정의 값은 읽지 않습니다(사용자 범위는 %APPDATA%\\CodeAgent\\settings.json).",
           "scope": "resource"
         },
         "codeagent.files.maxReadLines": {

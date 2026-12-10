@@ -90,10 +90,19 @@ describe("edit_file", () => {
     expect(result.output).toContain("CP949");
   });
 
-  it("인코딩을 판정할 수 없는 파일은 write_protected 로 분류하고 고치지 않는다", async () => {
+  it("인코딩을 판정할 수 없는 파일은 고치지 않고, 승인 전에 precheck 로 거른다", async () => {
     const p = setup({ "weird.txt": Buffer.from([0x41, 0xff, 0xfe, 0xfd, 0x80, 0x42]) });
-    expect(editFileTool.classify({ path: "weird.txt", old_text: "A", new_text: "B" }, p.ctx())).toMatchObject({ grade: "write_protected" });
-    expect((await editFileTool.run({ path: "weird.txt", old_text: "A", new_text: "B" }, p.ctx())).ok).toBe(false);
+    const input = { path: "weird.txt", old_text: "A", new_text: "B" };
+    expect(await editFileTool.precheck?.(input, p.ctx())).toMatchObject({ ok: false, output: expect.stringContaining("인코딩") });
+    expect((await editFileTool.run(input, p.ctx())).ok).toBe(false);
+  });
+
+  it("precheck: 실행할 수 있는 호출은 undefined, 금지 경로는 위반으로", async () => {
+    const p = setup({ "a.ts": "x\n", ".git/config": "[core]" });
+    expect(await editFileTool.precheck?.({ path: "a.ts", old_text: "x", new_text: "y" }, p.ctx())).toBeUndefined();
+    expect(await editFileTool.precheck?.({ path: ".git/config", old_text: "core", new_text: "x" }, p.ctx())).toMatchObject({ ok: false, violation: "forbidden" });
+    expect(await writeFileTool.precheck?.({ path: "a.ts", content: "z" }, p.ctx())).toMatchObject({ ok: false });
+    expect(await writeFileTool.precheck?.({ path: "b.ts", content: "z" }, p.ctx())).toBeUndefined();
   });
 
   it("못 찾거나 여러 번 나오면 실패하고 파일을 바꾸지 않는다", async () => {

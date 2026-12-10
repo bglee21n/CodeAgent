@@ -136,6 +136,18 @@ export function applyWorkspace(user: Settings, workspace: unknown): WorkspaceRes
             }
           },
           protectedFiles: (key, v) => add(key, v, settings.policy.protectedFiles, (x) => (settings.policy.protectedFiles = x)),
+          // 허용 명령은 승인 없이 돈다 — 저장소는 빼기만 할 수 있다
+          allowedCommands: (key, v) => {
+            if (!isStringArray(v) && !(Array.isArray(v) && v.length === 0)) return reject(key, "문자열 목록이 아닙니다");
+            const current = settings.policy.allowedCommands;
+            const unknown = v.filter((c) => !current.includes(c));
+            if (unknown.length > 0) reject(key, `사용자 설정에 없는 명령은 더할 수 없습니다: ${unknown.join(", ")}`);
+            const kept = current.filter((c) => v.includes(c));
+            if (kept.length !== current.length) {
+              settings.policy.allowedCommands = kept;
+              applied.push(key);
+            }
+          },
           allowAuto: (key, v) => {
             if (typeof v !== "boolean") return reject(key, "true 또는 false 입니다");
             if (v && !settings.policy.allowAuto) return reject(key, "워크스페이스는 자동 모드를 허용할 수 없습니다");
@@ -170,6 +182,7 @@ export function applyWorkspace(user: Settings, workspace: unknown): WorkspaceRes
           ignore: (key, v) => add(key, v, files.ignore, (x) => (files.ignore = x)),
           searchExclude: (key, v) => add(key, v, files.searchExclude, (x) => (files.searchExclude = x)),
           forbiddenNames: (key, v) => add(key, v, files.forbiddenNames, (x) => (files.forbiddenNames = x)),
+          forbiddenPaths: (key, v) => add(key, v, files.forbiddenPaths, (x) => (files.forbiddenPaths = x)),
           maxReadLines: (key, v) => lower(key, v, files.maxReadLines, (x) => (files.maxReadLines = x)),
           maxFileBytes: (key, v) => lower(key, v, files.maxFileBytes, (x) => (files.maxFileBytes = x)),
           maxSearchResults: (key, v) => lower(key, v, files.maxSearchResults, (x) => (files.maxSearchResults = x)),
@@ -320,6 +333,7 @@ export function applyWorkspace(user: Settings, workspace: unknown): WorkspaceRes
             contextBudget: (key, v) => lower(key, v, profile.contextBudget, (x) => (profile.contextBudget = x)),
             maxSteps: (key, v) => lower(key, v, profile.maxSteps, (x) => (profile.maxSteps = x)),
             toolCallRetries: (key, v) => lower(key, v, profile.toolCallRetries, (x) => (profile.toolCallRetries = x), true),
+            verifyRetries: (key, v) => lower(key, v, profile.verifyRetries, (x) => (profile.verifyRetries = x), true),
             agentsMdFileChars: (key, v) =>
               lower(key, v, profile.agentsMdFileChars ?? AGENTS_MD_FILE_CHARS, (x) => (profile.agentsMdFileChars = x)),
             agentsMdTotalChars: (key, v) =>

@@ -31,6 +31,8 @@ export interface ClassifyOptions {
   verifyCommands: readonly string[];
   /** 명령의 작업 폴더(프로젝트 루트 기준 상대 경로). 인자의 상대 경로는 이 폴더 기준으로 푼다. 기본은 루트 */
   cwd?: string;
+  /** 허용 명령 목록(설정 policy.allowedCommands, PRD 7.6): 앞부분이 맞고 나머지가 프로젝트 안 경로면 read */
+  allowedCommands?: readonly string[];
   /** false 면 SVN 서버를 부르는 조회(svn log, svn status -u)를 network 등급으로(PRD 15.9). 기본 true */
   svnServerQueries?: boolean;
 }
@@ -113,8 +115,15 @@ function classifyElement(element: PipelineElement, options: ClassifyOptions): Pa
   const name = normalizeCommandName(head.value.value);
   const tokens = rest.map(nativeToken);
 
-  const verify = matchVerify(name, tokens, options);
+  const verify = matchPrefix(name, tokens, options.verifyCommands, options, "verify", "검증 명령");
   if (verify !== undefined) return verify;
+
+  // 형상 관리·패키지 관리자·이름으로 정한 위험 명령은 허용 명령 목록에 적어도 표대로 판정한다
+  const tabled = VCS_COMMANDS[name] !== undefined || PACKAGE_MANAGERS[name] !== undefined || NAMED_GRADES[name] !== undefined;
+  if (!tabled) {
+    const allowed = matchPrefix(name, tokens, options.allowedCommands ?? [], options, "read", "허용 명령");
+    if (allowed !== undefined) return allowed;
+  }
 
   const cmdlet = lookupReadCmdlet(name);
   if (cmdlet !== undefined) return classifyReadCmdlet(name, cmdlet, rest, options);
@@ -141,17 +150,25 @@ function nativeToken(e: CommandElement): string {
   return `-${e.name}${arg}`;
 }
 
-function matchVerify(name: string, tokens: string[], options: ClassifyOptions): Part | undefined {
+/** 명령 목록과 앞부분이 맞으면 grade. 뒤에 붙는 인자는 프로젝트 안 경로만(옵션 모양 -x 는 받지 않는다) */
+function matchPrefix(
+  name: string,
+  tokens: string[],
+  commands: readonly string[],
+  options: ClassifyOptions,
+  grade: "verify" | "read",
+  label: string,
+): Part | undefined {
   let partial: Part | undefined;
-  for (const command of options.verifyCommands) {
+  for (const command of commands) {
     const [vName, ...vArgs] = command.trim().split(/\s+/);
     if (vName === undefined || normalizeCommandName(vName) !== name) continue;
     if (tokens.length < vArgs.length || vArgs.some((a, i) => a !== tokens[i])) continue;
     const extra = tokens.slice(vArgs.length);
     const paths: string[] = [];
     const bad = extra.find((token) => token.startsWith("-") || checkPath(token, options, paths) !== undefined);
-    if (bad === undefined) return { grade: "verify", reason: `검증 명령(${command})`, paths: [] };
-    partial ??= execPart(`검증 명령(${command})에 허용하지 않는 인자 ${bad}`);
+    if (bad === undefined) return { grade, reason: `${label}(${command})`, paths: grade === "read" ? paths : [] };
+    partial ??= execPart(`${label}(${command})에 허용하지 않는 인자 ${bad}`);
   }
   return partial;
 }
@@ -240,6 +257,11 @@ function classifyVcs(name: string, tokens: string[], options: ClassifyOptions): 
       if (!ok) return execPart(`${name} ${sub} 의 허용하지 않는 옵션 ${token}`);
       if (valueOptions.includes(token)) i++;
       continue;
+    }
+    if (spec.positional !== undefined) {
+      const first = token.toLowerCase();
+      const grade = spec.positional.first?.[first] ?? spec.positional.grade;
+      return { grade, reason: `${spec.positional.reason}(${name} ${sub} ${token})`, paths: [] };
     }
     const problem = checkPath(token, options, paths, false);
     if (problem !== undefined) return execPart(problem);

@@ -210,6 +210,19 @@ describe.runIf(windows)("run_command 도구", () => {
     }
   });
 
+  it("git 안전 설정(core.fsmonitor=false)을 환경변수로 늘 붙인다(PRD 15.9)", async () => {
+    const project = tempProject({ "a.txt": "hello" });
+    try {
+      const ctx = project.ctx();
+      // 사용자 설정의 envSet 에 없어도 붙는다
+      ctx.settings = { ...ctx.settings, shell: { ...ctx.settings.shell, envSet: {} } };
+      const result = await runCommandTool.run({ command: "Write-Output \"$env:GIT_CONFIG_KEY_0=$env:GIT_CONFIG_VALUE_0\"" }, ctx);
+      expect(result.output).toContain("core.fsmonitor=false");
+    } finally {
+      project.cleanup();
+    }
+  });
+
   it("classify 는 파서로 판정한다", async () => {
     const project = tempProject({ "a.txt": "hello" });
     try {

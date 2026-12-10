@@ -128,6 +128,14 @@ describe.runIf(windows)("에이전트 루프(가짜 모델)", () => {
     const second = await agent(exhausted, { plan: false, verifyRetries: 1 }).a.run("고쳐라");
     expect(second.status).toBe("verify_failed");
     expect(second.summary).toContain("2번 시도");
+
+    // 횟수는 모델 프로필의 verifyRetries(설정, PRD 7.1)
+    const noRetry = new ScriptedProvider([call("edit_file", { path: "a.txt", old_text: "yo", new_text: "ya" }), answer("고쳤다")]);
+    const base = settings.profiles["gemma-small"];
+    if (base === undefined) throw new Error("프로필 없음");
+    const third = await agent(noRetry, { plan: false, profile: { ...base, verifyRetries: 0 } }).a.run("고쳐라");
+    expect(third.status).toBe("verify_failed");
+    expect(third.summary).toContain("1번 시도");
   }, 60000);
 
   it("자동 검증은 바뀐 파일이 속한 서브 프로젝트에서만, 그 폴더를 cwd 로 돈다", async () => {
@@ -198,6 +206,21 @@ describe.runIf(windows)("에이전트 루프(가짜 모델)", () => {
     const toolMessage = provider.requests[1]?.messages.find((m): m is Extract<ChatMessage, { role: "tool" }> => m.role === "tool");
     expect(toolMessage?.content).toContain("a.txt 는 건드리지 마");
     expect(events.some((e) => e.type === "tool_denied")).toBe(true);
+  }, 60000);
+
+  it("실행해도 실패할 호출은 승인을 묻지 않고 돌려준다(금지 경로는 위반 시도로 센다)", async () => {
+    project = tempProject({ "a.txt": "hello\n", ".git/config": "[core]\n", ".vscode/settings.json": "{}\n" });
+    const provider = new ScriptedProvider([
+      call("edit_file", { path: ".git/config", old_text: "core", new_text: "x" }),
+      call("edit_file", { path: ".vscode/settings.json", old_text: "{}", new_text: "{\"codeagent\":{}}" }),
+      call("edit_file", { path: "a.txt", old_text: "없는 글", new_text: "x" }),
+      answer("못 했다"),
+    ]);
+    const { a, events, requests } = agent(provider, { mode: "approve", plan: false });
+    await a.run("고쳐라");
+    expect(requests).toHaveLength(0);
+    expect(events.flatMap((e) => (e.type === "policy_violation" ? [e.kind] : []))).toEqual(["forbidden", "forbidden"]);
+    expect(readFileSync(path.join(project.root, ".vscode/settings.json"), "utf8")).toBe("{}\n");
   }, 60000);
 
   it("자동 모드에서도 보호 파일 수정은 승인을 묻는다", async () => {

@@ -6,6 +6,7 @@
  * - Windows 에서 다른 파일을 가리킬 수 있는 표기(대체 데이터 스트림, UNC·장치 경로, 예약 장치 이름,
  *   끝 점·공백)는 해석 전에 거부한다.
  * - 쓰기 금지 이름(.git, .svn, .agentignore)은 경로 어디에 있어도 쓰지 못한다(대소문자 무시).
+ *   쓰기 금지 경로(files.forbiddenPaths, 기본 /.vscode/settings.json — 에이전트 설정 파일)도 쓰지 못한다.
  * - .agentignore(+ 설정의 기본 목록)에 걸리는 파일은 읽기·검색도 막는다.
  */
 import { existsSync, readFileSync, readdirSync, realpathSync, type Dirent } from "node:fs";
@@ -48,6 +49,7 @@ export class ProjectFs {
   private readonly agentIgnore: Ignore;
   private readonly searchIgnore: Ignore;
   private readonly forbidden: ReadonlySet<string>;
+  private readonly forbiddenPaths: Ignore;
 
   constructor(
     root: string,
@@ -58,6 +60,7 @@ export class ProjectFs {
     this.p = this.win ? path.win32 : path.posix;
     this.root = realpathSync.native(this.p.resolve(root));
     this.forbidden = new Set(options.files.forbiddenNames.map((n) => this.fold(n)));
+    this.forbiddenPaths = ignore({ ignorecase: this.win }).add(options.files.forbiddenPaths);
     this.agentIgnore = ignore({ ignorecase: this.win }).add(options.files.ignore);
     const projectAgentIgnore = this.p.join(this.root, ".agentignore");
     if (existsSync(projectAgentIgnore)) this.agentIgnore.add(readFileSync(projectAgentIgnore, "utf8"));
@@ -133,6 +136,7 @@ export class ProjectFs {
       if (rel === "") throw new PathError("forbidden", "프로젝트 루트 자체에는 쓸 수 없습니다", input);
       const hit = segments.find((s) => this.forbidden.has(this.fold(s)));
       if (hit !== undefined) throw new PathError("forbidden", `에이전트가 쓸 수 없는 경로입니다(${hit}): ${input}`, input);
+      if (this.forbiddenPaths.ignores(rel)) throw new PathError("forbidden", `에이전트가 쓸 수 없는 경로입니다(에이전트 설정 파일): ${input}`, input);
     }
     if (rel !== "" && this.isAgentIgnored(rel)) {
       throw new PathError("ignored", `.agentignore 로 막힌 파일입니다: ${input}`, input);

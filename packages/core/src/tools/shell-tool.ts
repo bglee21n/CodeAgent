@@ -43,6 +43,20 @@ export function verifyCommandsAt(cwd: string, ctx: ToolContext): readonly string
   return subprojectAt(ctx.subprojects, cwd)?.verifyCommands ?? [];
 }
 
+/**
+ * 셸에서 도는 git 에 붙이는 안전 설정(PRD 15.9). 형상 관리 어댑터의 `-c core.fsmonitor=false` 와 같은 것을
+ * 환경변수 설정(GIT_CONFIG_COUNT, git 2.31+)으로 준다 — 조회로 자동 실행되는 git status·log 가 저장소 설정의
+ * fsmonitor 명령을 실행하지 않게. 설정(shell.envSet)이 아니라 고정값이다: 사용자 설정이 빠뜨려도 늘 붙는다.
+ */
+export const SHELL_GIT_SAFETY: Readonly<Record<string, string>> = {
+  GIT_CONFIG_COUNT: "2",
+  GIT_CONFIG_KEY_0: "core.fsmonitor",
+  GIT_CONFIG_VALUE_0: "false",
+  GIT_CONFIG_KEY_1: "core.pager",
+  GIT_CONFIG_VALUE_1: "cat",
+  GIT_TERMINAL_PROMPT: "0",
+};
+
 const RunCommandInput = z.strictObject({
   command: z.string().min(1).describe("PowerShell 명령 한 줄"),
   cwd: z
@@ -69,7 +83,7 @@ export const runCommandTool: AgentTool<RunCommandInput> = {
       return { grade: "exec", reason: (error as Error).message, paths: [] };
     }
     const parsed = await parser.parse(input.command, ctx.signal);
-    return classifyParsed(parsed, { fs: ctx.fs, verifyCommands: verifyCommandsAt(cwd, ctx), cwd, svnServerQueries: ctx.settings.vcs.svnServerQueries });
+    return classifyParsed(parsed, { fs: ctx.fs, verifyCommands: verifyCommandsAt(cwd, ctx), allowedCommands: ctx.settings.policy.allowedCommands, cwd, svnServerQueries: ctx.settings.vcs.svnServerQueries });
   },
   async run(input, ctx: ToolContext) {
     const shell = ctx.settings.shell;
@@ -86,7 +100,7 @@ export const runCommandTool: AgentTool<RunCommandInput> = {
       result = await runCommand({
         command: input.command,
         cwd: cwd === "" ? ctx.fs.root : path.join(ctx.fs.root, ...cwd.split("/")),
-        env: childEnv(process.env, shell.envAllow, shell.envSet),
+        env: { ...childEnv(process.env, shell.envAllow, shell.envSet), ...SHELL_GIT_SAFETY },
         timeoutMs,
         maxOutputBytes: shell.maxOutputBytes,
         executable: shell.executable,

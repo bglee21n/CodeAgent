@@ -6,7 +6,7 @@ import { realpathSync, writeFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { TokenStore } from "./auth.js";
-import { ConfigError, EXAMPLE_CONFIG, loadConfig } from "./config.js";
+import { ConfigError, EXAMPLE_CONFIG, isLoopbackHost, loadConfig } from "./config.js";
 import { startGateway } from "./server.js";
 
 export interface GatewayIo {
@@ -103,6 +103,9 @@ export async function gatewayMain(argv: readonly string[], io: GatewayIo, signal
       const loaded = loadConfig(file);
       const gateway = await startGateway(loaded);
       io.out(`게이트웨이 실행: ${gateway.url} → ${loaded.config.upstream.baseUrl} (동시 처리 ${loaded.config.concurrency})`);
+      if (loaded.tls === undefined && !isLoopbackHost(loaded.config.listen.host)) {
+        io.out("알림: TLS 없이 사내망 주소로 열었습니다(trustedProxies 의 프록시가 TLS 를 끝낸다는 전제). 방화벽으로 프록시에서 온 접속만 받게 하세요.");
+      }
       if (gateway.tokens.list().length === 0) io.out("알림: 발급한 토큰이 없습니다. codeagent-gateway token add <사용자>");
       await new Promise<void>((resolve) => {
         if (signal?.aborted === true) resolve();

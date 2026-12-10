@@ -6,6 +6,12 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 
+/** 같은 장비에서만 닿는 주소(평문 http 를 허용한다) */
+export function isLoopbackHost(host: string): boolean {
+  const h = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  return h === "localhost" || h === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h);
+}
+
 export const GatewayConfigSchema = z.strictObject({
   listen: z
     .strictObject({
@@ -50,7 +56,18 @@ export const GatewayConfigSchema = z.strictObject({
       models: z.array(z.string().min(1)).default([]),
     })
     .default({ maxBodyBytes: 16 * 1024 * 1024, models: [] }),
-});
+})
+  // 사내망에는 TLS 로만 연다(PRD 6장·15.5). 평문 http 는 같은 장비(프록시가 TLS 를 끝냄)이거나,
+  // 다른 장비의 프록시를 trustedProxies 로 밝힌 경우만 — 토큰이 평문으로 사내망을 지나지 않게
+  .superRefine((c, ctx) => {
+    if (c.tls === undefined && !isLoopbackHost(c.listen.host) && c.trustedProxies.length === 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["tls"],
+        message: `TLS 없이 ${c.listen.host} 로 열 수 없습니다(토큰이 평문으로 오갑니다). tls 에 인증서를 주거나, TLS 를 끝내는 프록시 뒤라면 listen.host 를 127.0.0.1 로 두거나 trustedProxies 에 프록시 주소를 적습니다`,
+      });
+    }
+  });
 export type GatewayConfig = z.infer<typeof GatewayConfigSchema>;
 
 export interface LoadedConfig {
