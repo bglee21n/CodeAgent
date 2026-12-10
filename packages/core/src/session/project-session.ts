@@ -24,6 +24,9 @@ import type { CommandParser } from "../shell/ps-parser.js";
 import { ProjectFs } from "../fs/project-fs.js";
 import { openVcs } from "../vcs/open.js";
 import { DEFAULT_ATTACHMENT_CHARS, renderAttachments, type Attachment, type RenderedAttachments } from "./attachments.js";
+import { INLINE_EDIT_MAX_CHARS, extractReplacement, inlineEditMessages, type InlineEditRequest } from "./inline-edit.js";
+import { callCost } from "../model/cost.js";
+import { projectId } from "../paths.js";
 import { AGENTS_MD_FILE_CHARS } from "../config/schema.js";
 import { applyRuleCandidate, ruleTargets, type ApplyRuleResult } from "../rules/apply.js";
 import type { RuleCandidate } from "../rules/candidates.js";
@@ -355,6 +358,48 @@ export class ProjectSession {
   }
 
   /** 채팅에서 붙인 맥락을 글로 만든다(UI 2단계). 읽기 규칙은 read_file 과 같다(.agentignore·프로젝트 밖은 빠진다) */
+  /**
+   * 인라인 편집(UI 채팅 3단계): 모델 한 번으로 고른 줄을 고쳐 쓴다. 도구·작업 루프 없음.
+   * 신뢰하지 않은 폴더·.agentignore 대상·프로젝트 밖 파일은 모델에 보내지 않는다. 상용 모델은 작업과 같은 관문(허용·첫 전송 확인·월 한도)을 지나고 장부에 남는다.
+   */
+  async inlineEdit(req: InlineEditRequest, signal?: AbortSignal): Promise<{ replacement: string; model: string; promptTokens?: number; completionTokens?: number }> {
+    if (!this.options.trusted) throw new SettingsError("인라인 편집", ["신뢰하지 않은 폴더는 읽기 전용입니다"]);
+    if (this.active !== undefined) throw new SettingsError("인라인 편집", ["작업이 진행 중입니다 — 끝난 뒤 다시 하세요"]);
+    const settings = this.current.settings;
+    const fs = new ProjectFs(this.options.projectRoot, { files: settings.files });
+    fs.resolve(req.path, "read");
+    if (req.selected.length > INLINE_EDIT_MAX_CHARS) throw new SettingsError("인라인 편집", [`고른 줄이 너무 깁니다(${req.selected.length}자, 최대 ${INLINE_EDIT_MAX_CHARS}자)`]);
+    const model = this.resolve(settings, this.selection.model);
+    await this.ensureExternal(model, signal);
+    const meter = meterOf(model);
+    const blocked = this.ledger.check(meter, settings.commercial.monthlyLimit);
+    if (blocked !== undefined) throw new SettingsError("모델 선택", [blocked]);
+    const provider = createProvider(model, settings, process.env, this.options.providerDeps);
+    const reasoning = this.selection.reasoning;
+    const response = await provider.chat(
+      { messages: inlineEditMessages(req), ...(reasoning === undefined || model.profile.reasoning.levels[reasoning] === undefined ? {} : { reasoning }) },
+      signal === undefined ? {} : { signal },
+    );
+    const usage = response.usage;
+    const cost = callCost(usage, meter.cost);
+    this.ledger.record({
+      at: new Date().toISOString(),
+      project: projectId(this.options.projectRoot),
+      taskId: "inline-edit",
+      model: meter.id,
+      external: meter.external,
+      promptTokens: usage?.promptTokens ?? 0,
+      completionTokens: usage?.completionTokens ?? 0,
+      ...(usage?.cachedPromptTokens === undefined ? {} : { cachedPromptTokens: usage.cachedPromptTokens }),
+      ...(cost === undefined || meter.cost === undefined ? {} : { cost, currency: meter.cost.currency }),
+    });
+    return {
+      replacement: extractReplacement(response.content, req.selected),
+      model: model.connection.id,
+      ...(usage === undefined ? {} : { promptTokens: usage.promptTokens, completionTokens: usage.completionTokens }),
+    };
+  }
+
   async attachments(items: readonly Attachment[]): Promise<RenderedAttachments> {
     const settings = this.current.settings;
     const fs = new ProjectFs(this.options.projectRoot, { files: settings.files });

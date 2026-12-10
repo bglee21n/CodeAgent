@@ -213,8 +213,8 @@ export class CoreClient {
   }
 
   /** 다른 요청(확장 → 코어) — 뒤 단계에서 더한 메시지 */
-  request<R>(method: string, params: unknown): Promise<R> {
-    return this.connection().sendRequest<R>(method, params);
+  request<R>(method: string, params: unknown, token?: CancellationToken): Promise<R> {
+    return token === undefined ? this.connection().sendRequest<R>(method, params) : this.connection().sendRequest<R>(method, params, token);
   }
 
   /** shutdown 을 보내고 끝나기를 기다린다(응답이 없으면 프로세스를 끝낸다) */

@@ -33,6 +33,7 @@ import {
   ProjectFs,
   ProjectSession,
   SettingsError,
+  PathError,
   VERSION,
   agentDirs,
   decodeText,
@@ -104,6 +105,10 @@ import {
   TaskHistoryParamsSchema,
   TaskLogParamsSchema,
   TaskDeleteParamsSchema,
+  InlineEditParamsSchema,
+  CheckpointCreateParamsSchema,
+  type InlineEditResult,
+  type CheckpointCreateResult,
   CheckpointRestoreFileParamsSchema,
   type CheckpointRestoreFileResult,
   type TaskDeleteResult,
@@ -257,6 +262,20 @@ export class CoreServer {
     handle(Methods.rulesDismiss, (p) => this.rulesDismiss(p));
     handle(Methods.checkpointRestoreFile, (p) => this.checkpointRestoreFile(p));
     handle(Methods.taskDelete, (p) => this.taskDelete(p));
+    handle(Methods.checkpointCreate, (p) => this.checkpointCreate(p));
+    // 인라인 편집은 요청 취소(편집기에서 Esc)를 모델 호출까지 넘긴다
+    connection.onRequest(Methods.editInline, async (params: unknown, token) => {
+      const controller = new AbortController();
+      const sub = token.onCancellationRequested(() => controller.abort());
+      try {
+        return await this.editInline(params, controller.signal);
+      } catch (error) {
+        if (error instanceof PathError) throw new ResponseError(ErrorCodes.invalidParams, `${error.message}`);
+        throw toResponseError(error);
+      } finally {
+        sub.dispose();
+      }
+    });
     connection.onNotification(Methods.taskCancel, (p: unknown) => {
       const parsed = TaskCancelParamsSchema.safeParse(p);
       if (parsed.success && this.task?.id === parsed.data.taskId) this.task.controller.abort();
@@ -849,6 +868,35 @@ export class CoreServer {
     const id = await this.findCheckpoint(store, params.id);
     const result = await store.restoreFile(id, rel);
     return { action: result.action, safety: result.safety.id };
+  }
+
+  private async editInline(raw: unknown, signal: AbortSignal): Promise<InlineEditResult> {
+    const session = this.requireSession();
+    const params = parse(InlineEditParamsSchema, raw);
+    if (this.task !== undefined) throw new ResponseError(ErrorCodes.busy, "작업이 진행 중일 때는 인라인 편집을 할 수 없습니다");
+    await this.refreshSecrets();
+    return session.inlineEdit(
+      {
+        path: params.path.replaceAll("\\", "/"),
+        startLine: params.startLine,
+        endLine: params.endLine,
+        selected: params.selected,
+        before: params.before,
+        after: params.after,
+        instruction: params.instruction,
+        ...(params.languageId === undefined ? {} : { languageId: params.languageId }),
+      },
+      signal,
+    );
+  }
+
+  private async checkpointCreate(raw: unknown): Promise<CheckpointCreateResult> {
+    const session = this.requireSession();
+    const params = parse(CheckpointCreateParamsSchema, raw);
+    if (!session.trusted) throw new ResponseError(ErrorCodes.readOnly, "신뢰하지 않은 폴더는 읽기 전용입니다");
+    const store = await this.openCheckpoints();
+    const snap = await store.snapshot(params.label);
+    return { id: snap.checkpoint.id, created: snap.created };
   }
 
   private taskDelete(raw: unknown): TaskDeleteResult {

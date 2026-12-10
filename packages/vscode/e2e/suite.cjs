@@ -247,6 +247,25 @@ exports.run = async function run() {
     assert.equal(api.approvals.dirtyCount(folder), 0);
   });
 
+  await step("인라인 편집(UI 채팅 3단계): 고른 줄 → 제안 묶음 2곳 → 하나 받기·하나 버리기", async () => {
+    const target = path.join(folder.uri.fsPath, "inline.txt");
+    const doc = await vscode.workspace.openTextDocument(target);
+    const editor = await vscode.window.showTextDocument(doc);
+    editor.selection = new vscode.Selection(0, 0, 4, 0);
+    await vscode.commands.executeCommand("codeagent.inlineEdit", "첫 줄과 끝 줄을 대문자로");
+    const hunks = await waitFor("인라인 편집 제안", () => (api.inline.pendingHunks.length === 2 ? api.inline.pendingHunks : undefined));
+    // 원래 줄 다음에 새 줄이 함께 들어 있다(아직 저장 안 함)
+    assert.deepEqual(doc.getText().split(/\r?\n/).slice(0, 6), ["one", "ONE", "two", "three", "four", "FOUR"]);
+    assert.equal(fs.readFileSync(target, "utf8").split(/\r?\n/)[0], "one");
+    const lenses = api.inline.provideCodeLenses(doc);
+    assert.ok(lenses.some((l) => l.command?.title === "✓ 받기"), "CodeLens 가 없습니다");
+    await vscode.commands.executeCommand("codeagent.inlineAccept", hunks[0].id);
+    await vscode.commands.executeCommand("codeagent.inlineReject", hunks[1].id);
+    assert.equal(api.inline.pendingHunks.length, 0);
+    assert.deepEqual(doc.getText().split(/\r?\n/).slice(0, 4), ["ONE", "two", "three", "four"]);
+    await vscode.commands.executeCommand("workbench.action.files.revert");
+  });
+
   await step("SecretStorage 에만 토큰", async () => {
     await api.secrets.store("e2e-token", "tok-e2e-1234567890");
     assert.equal(await api.secrets.has("e2e-token"), true);

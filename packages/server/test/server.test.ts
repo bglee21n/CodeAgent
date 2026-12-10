@@ -909,3 +909,45 @@ describe.runIf(existsSync(serverMain))("codeagent-server 프로세스(빌드본)
     expect(messages).toBeGreaterThanOrEqual(2);
   }, 30000);
 });
+
+describe.runIf(process.platform === "win32")("인라인 편집(UI 채팅 3단계)", () => {
+  it("고른 줄 + 지시 → 모델 한 번 → 바꿀 줄. .agentignore 대상은 모델에 보내지 않는다", async () => {
+    model = await startFakeServer(say(["고쳤습니다:", "```text", "HELLO", "```"].join(String.fromCharCode(10))));
+    writeSettings(model.url);
+    writeFileSync(path.join(project, ".env"), "SECRET=1\n");
+    const client = connect();
+    await initialize(client);
+    const result: { replacement: string; model: string } = await client.conn.sendRequest(Methods.editInline, {
+      path: "a.txt",
+      startLine: 1,
+      endLine: 1,
+      selected: "hello",
+      before: "",
+      after: "",
+      instruction: "대문자로",
+    });
+    expect(result).toMatchObject({ replacement: "HELLO", model: "local-gemma" });
+    expect(model.requests).toHaveLength(1);
+    expect(JSON.stringify(model.requests[0]?.body)).toContain("대문자로");
+    expect(JSON.stringify(model.requests[0]?.body["tools"] ?? null)).toBe("null");
+
+    const refused = await errorOf(client.conn.sendRequest(Methods.editInline, { path: ".env", startLine: 1, endLine: 1, selected: "SECRET=1", before: "", after: "", instruction: "x" }));
+    expect(refused.code).toBe(ErrorCodes.invalidParams);
+    expect(model.requests).toHaveLength(1);
+
+    const cp: { id: string; created: boolean } = await client.conn.sendRequest(Methods.checkpointCreate, { label: "인라인 편집 전(a.txt)" });
+    expect(cp.id.length).toBeGreaterThan(6);
+    const list: { checkpoints: Array<{ id: string; label: string }> } = await client.conn.sendRequest(Methods.checkpointList, {});
+    expect(list.checkpoints.some((c) => c.id === cp.id && c.label === "인라인 편집 전(a.txt)")).toBe(true);
+  }, 60000);
+
+  it("신뢰하지 않은 폴더는 인라인 편집·체크포인트를 거부한다", async () => {
+    model = await startFakeServer(say("x"));
+    writeSettings(model.url);
+    const client = connect();
+    await initialize(client, { trusted: false });
+    expect((await errorOf(client.conn.sendRequest(Methods.editInline, { path: "a.txt", startLine: 1, endLine: 1, selected: "hello", before: "", after: "", instruction: "x" }))).code).toBe(ErrorCodes.settings);
+    expect((await errorOf(client.conn.sendRequest(Methods.checkpointCreate, { label: "x" }))).code).toBe(ErrorCodes.readOnly);
+    expect(model.requests).toHaveLength(0);
+  }, 30000);
+});

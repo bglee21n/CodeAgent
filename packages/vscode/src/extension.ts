@@ -13,6 +13,7 @@ import { Methods, type ConfigModelListResult } from "@codeagent/protocol";
 import { SettingsPanel } from "./settings/panel.js";
 import { ChatView } from "./chat-view.js";
 import { fileChip } from "./host/context.js";
+import { InlineEdit } from "./inline-edit.js";
 import { Sessions, pickFolder } from "./sessions.js";
 import { StatusBar } from "./status-bar.js";
 import { VirtualDocs } from "./virtual-docs.js";
@@ -25,6 +26,7 @@ export interface CodeAgentApi {
   statusBar: StatusBar;
   secrets: Secrets;
   settings: SettingsPanel;
+  inline: InlineEdit;
   /** AGENTS.md 초안 권하기(시험은 ask 를 바꿔 부른다) */
   suggestAgentsMd: (folder: vscode.WorkspaceFolder, ask?: Ask) => Promise<SuggestResult>;
 }
@@ -114,6 +116,19 @@ export function activate(context: vscode.ExtensionContext): CodeAgentApi {
   );
 
   const view = chat;
+  // 인라인 편집(UI 채팅 3단계, Ctrl+I)
+  const inline = new InlineEdit({
+    core: (folder) => chat.ensureCore(chat.viewFor(folder)),
+    busy: (folder) => chat.viewFor(folder).state.isBusy,
+    trusted: () => vscode.workspace.isTrusted,
+    log: (line) => log.info(line),
+  });
+  context.subscriptions.push(
+    inline,
+    vscode.commands.registerCommand("codeagent.inlineEdit", (instruction?: unknown) => inline.start(typeof instruction === "string" ? instruction : undefined)),
+    vscode.commands.registerCommand("codeagent.inlineAccept", (id?: number) => inline.resolve(true, typeof id === "number" ? id : undefined)),
+    vscode.commands.registerCommand("codeagent.inlineReject", (id?: number) => inline.resolve(false, typeof id === "number" ? id : undefined)),
+  );
   context.subscriptions.push(
     vscode.commands.registerCommand("codeagent.openChat", () => view.reveal()),
     vscode.commands.registerCommand("codeagent.showLog", () => log.show()),
@@ -217,7 +232,7 @@ export function activate(context: vscode.ExtensionContext): CodeAgentApi {
     }),
   );
 
-  return { sessions, chat: view, approvals, statusBar, secrets, settings, suggestAgentsMd: suggest };
+  return { sessions, chat: view, approvals, statusBar, secrets, settings, inline, suggestAgentsMd: suggest };
 }
 
 export function deactivate(): void {

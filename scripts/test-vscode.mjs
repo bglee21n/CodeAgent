@@ -56,6 +56,8 @@ const lspScript = [
 // 세 번째 작업(지시에 [rule], 4단계 M30): 계획 → 끝. 끝난 뒤 규칙 후보 추출 요청에는 JSON 하나
 const ruleScript = [sse({ content: "1. a.txt 를 읽는다" }, "stop"), sse({ content: "읽었습니다." }, "stop")];
 const ruleAnswer = sse({ content: JSON.stringify({ rules: [{ sentence: 1, persistent: true, scope: ".", heading: "커밋 규칙", rule: "커밋 메시지는 한국어로 쓴다", conflict: "" }] }) }, "stop");
+// 인라인 편집(UI 채팅 3단계): 고른 4줄 중 첫 줄·끝 줄을 바꾼 답(묶음 2개)
+const inlineAnswer = sse({ content: "```text\nONE\ntwo\nthree\nFOUR\n```" }, "stop");
 let served = 0;
 let lspServed = 0;
 let ruleServed = 0;
@@ -69,7 +71,9 @@ const model = createServer((req, res) => {
     }
     const text = Buffer.concat(chunks).toString("utf8");
     const lsp = text.includes("[lsp]");
-    const body = text.includes('\\"persistent\\"')
+    const body = text.includes("인라인 편집기")
+      ? inlineAnswer
+      : text.includes('\\"persistent\\"')
       ? ruleAnswer
       : text.includes("[rule]")
         ? ruleScript[Math.min(ruleServed++, ruleScript.length - 1)]
@@ -105,6 +109,7 @@ if (real) {
   writeFileSync(path.join(project, "src", "lib.ts"), "export function greet(name: string): string {\n  return `hi ${name}`;\n}\n");
   writeFileSync(path.join(project, "src", "main.ts"), 'import { greet } from "./lib";\nconsole.log(greet("x"));\nexport const again = greet("y");\n');
   writeFileSync(path.join(project, "src", "bad.ts"), 'export const n: number = "x";\n');
+  writeFileSync(path.join(project, "inline.txt"), "one\ntwo\nthree\nfour\n");
   writeFileSync(
     path.join(home, "config", "settings.json"),
     JSON.stringify({

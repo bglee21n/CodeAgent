@@ -109,6 +109,10 @@ export const Methods = {
   checkpointRestoreFile: "checkpoint/restoreFile",
   /** 확장 → 코어 요청(UI 2단계): 지난 작업 기록(작업 로그) 하나 지우기 */
   taskDelete: "task/delete",
+  /** 확장 → 코어 요청(UI 3단계): 인라인 편집 — 고른 줄 + 지시 → 바꿀 줄(모델 한 번, 도구 없음). 요청 취소를 받는다 */
+  editInline: "edit/inline",
+  /** 확장 → 코어 요청(UI 3단계): 지금 상태로 체크포인트 하나(인라인 편집 반영 전) */
+  checkpointCreate: "checkpoint/create",
 } as const;
 
 /** 응답 오류 코드(JSON-RPC 표준 코드 밖의 것은 1000 번대) */
@@ -390,6 +394,32 @@ export interface TaskHistoryResult {
   tasks: TaskSummary[];
 }
 export const TaskLogParamsSchema = z.object({ taskId: z.string().min(1) });
+export const InlineEditParamsSchema = z.object({
+  path: z.string().min(1),
+  startLine: z.int().positive(),
+  endLine: z.int().positive(),
+  selected: z.string(),
+  before: z.string(),
+  after: z.string(),
+  instruction: z.string().trim().min(1).max(4000),
+  languageId: z.string().max(64).optional(),
+});
+export type InlineEditParams = z.input<typeof InlineEditParamsSchema>;
+export interface InlineEditResult {
+  replacement: string;
+  model: string;
+  promptTokens?: number;
+  completionTokens?: number;
+}
+
+export const CheckpointCreateParamsSchema = z.object({ label: z.string().trim().min(1).max(200) });
+export type CheckpointCreateParams = z.input<typeof CheckpointCreateParamsSchema>;
+export interface CheckpointCreateResult {
+  id: string;
+  /** false: 바뀐 것이 없어 직전 체크포인트를 그대로 쓴다 */
+  created: boolean;
+}
+
 export const TaskDeleteParamsSchema = z.object({ taskId: z.string().min(1) });
 export type TaskDeleteParams = z.input<typeof TaskDeleteParamsSchema>;
 export interface TaskDeleteResult {

@@ -161,6 +161,22 @@
         "category": "CodeAgent",
         "command": "codeagent.addFileContext",
         "title": "파일을 맥락으로 붙이기"
+      },
+      {
+        "category": "CodeAgent",
+        "command": "codeagent.inlineEdit",
+        "title": "인라인 편집(고른 줄 고쳐 쓰기)",
+        "icon": "$(sparkle)"
+      },
+      {
+        "category": "CodeAgent",
+        "command": "codeagent.inlineAccept",
+        "title": "인라인 편집 제안 모두 받기"
+      },
+      {
+        "category": "CodeAgent",
+        "command": "codeagent.inlineReject",
+        "title": "인라인 편집 제안 모두 버리기"
       }
     ],
     "menus": {
@@ -188,6 +204,14 @@
         {
           "command": "codeagent.addFileContext",
           "when": "false"
+        },
+        {
+          "command": "codeagent.inlineAccept",
+          "when": "codeagent.inlineEditPending"
+        },
+        {
+          "command": "codeagent.inlineReject",
+          "when": "codeagent.inlineEditPending"
         }
       ],
       "view/title": [
@@ -217,6 +241,11 @@
           "command": "codeagent.addSelection",
           "when": "editorHasSelection && resourceScheme == file",
           "group": "codeagent@1"
+        },
+        {
+          "command": "codeagent.inlineEdit",
+          "when": "!editorReadonly && resourceScheme == file && !codeagent.inlineEditPending",
+          "group": "codeagent@2"
         }
       ],
       "explorer/context": [
@@ -465,6 +494,24 @@
         "key": "ctrl+shift+backspace",
         "mac": "cmd+shift+backspace",
         "when": "resourceScheme == codeagent-proposed"
+      },
+      {
+        "command": "codeagent.inlineEdit",
+        "key": "ctrl+i",
+        "mac": "cmd+i",
+        "when": "editorTextFocus && !editorReadonly && resourceScheme == file && !codeagent.inlineEditPending"
+      },
+      {
+        "command": "codeagent.inlineAccept",
+        "key": "ctrl+shift+enter",
+        "mac": "cmd+shift+enter",
+        "when": "editorTextFocus && codeagent.inlineEditPending"
+      },
+      {
+        "command": "codeagent.inlineReject",
+        "key": "ctrl+shift+backspace",
+        "mac": "cmd+shift+backspace",
+        "when": "editorTextFocus && codeagent.inlineEditPending"
       }
     ]
   },
