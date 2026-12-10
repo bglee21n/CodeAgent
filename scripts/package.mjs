@@ -78,6 +78,8 @@ cpSync(path.join(root, "vendor", "node", "node.exe"), path.join(out, "node.exe")
 cpSync(path.join(root, "vendor", "mingit"), path.join(out, "mingit"), { recursive: true });
 cpSync(path.join(root, "eval", "tasks"), path.join(out, "eval", "tasks"), { recursive: true });
 cpSync(path.join(root, "eval", "settings"), path.join(out, "eval", "settings"), { recursive: true });
+// 5단계 M38: 사내에서 qwen 결과를 gemma 기준선과 비교한다(codeagent eval compare)
+cpSync(path.join(root, "eval", "baselines"), path.join(out, "eval", "baselines"), { recursive: true });
 cpSync(path.join(root, "docs", "package", "README.md"), path.join(out, "README.md"));
 cpSync(path.join(root, "docs", "package", "CHECKLIST.md"), path.join(out, "CHECKLIST.md"));
 writeCrlf(

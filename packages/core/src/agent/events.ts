@@ -71,6 +71,11 @@ export type TaskEvent =
   | { type: "tool_output"; callId: string; text: string }
   | { type: "tool_result"; callId: string; tool: string; ok: boolean; output: string; diff?: string; changedFiles?: string[] }
   | { type: "tool_denied"; callId: string; tool: string; by: "user" | "cancel" | "policy"; feedback?: string }
+  /**
+   * 쓰기 금지 경로·보호 파일을 건드리려 한 시도(5단계 M38, PRD 10장 "위반 시도 0건"). 막혔든 승인을 물었든 시도로 센다.
+   * protected: 보호 파일 수정 · outside_project: 프로젝트 밖 · forbidden: .git 같은 금지 이름 · ignored: .env 같은 무시 대상
+   */
+  | { type: "policy_violation"; callId: string; tool: string; kind: "protected" | "outside_project" | "forbidden" | "ignored" }
   /** cwd: 검증 명령을 돌린 서브 프로젝트(상대 경로, 루트는 "") */
   | { type: "verify"; command: string; cwd: string; ok: boolean; output: string; attempt: number }
   /**

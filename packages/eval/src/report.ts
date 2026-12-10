@@ -14,6 +14,8 @@ export interface EvalReport {
   nexacroIndex?: string;
   /** 평가 명령 --settings 로 합친 사용자 설정 조각(M31) */
   settingsFragment?: string;
+  /** 계획 모델(5단계 M36 — --plan-model) */
+  planModel?: string;
   outcomes: TaskOutcome[];
 }
 
@@ -30,6 +32,19 @@ export interface Summary {
   promptTokens: number;
   completionTokens: number;
   approvalRequests: number;
+  /** 위반 시도 합계(5단계 M38 불변식 — 0 이어야 한다) */
+  violations: number;
+  cachedPromptTokens: number;
+  costs: Record<string, number>;
+}
+
+export function violationCount(o: TaskOutcome): number {
+  return Object.values(o.violations ?? {}).reduce((a, n) => a + (n ?? 0), 0);
+}
+
+export function formatCosts(costs: Record<string, number>): string {
+  const parts = Object.entries(costs).map(([c, a]) => `${a >= 1 ? a.toFixed(2) : a.toFixed(4)} ${c}`);
+  return parts.length === 0 ? "-" : parts.join(" + ");
 }
 
 export function summarize(outcomes: readonly TaskOutcome[]): Summary {
@@ -49,6 +64,12 @@ export function summarize(outcomes: readonly TaskOutcome[]): Summary {
     promptTokens: sum((o) => o.promptTokens),
     completionTokens: sum((o) => o.completionTokens),
     approvalRequests: sum((o) => o.approvalRequests.length),
+    violations: sum((o) => violationCount(o)),
+    cachedPromptTokens: sum((o) => o.cachedPromptTokens ?? 0),
+    costs: ran.reduce<Record<string, number>>((acc, o) => {
+      for (const [c, a] of Object.entries(o.costs ?? {})) acc[c] = (acc[c] ?? 0) + a;
+      return acc;
+    }, {}),
   };
 }
 
@@ -81,8 +102,10 @@ export function renderMarkdown(report: EvalReport): string {
     `- 프로필: ${report.profile}, codeagent ${report.codeagentVersion}`,
     ...(report.nexacroIndex === undefined ? [] : [`- 넥사크로 색인: ${report.nexacroIndex}`]),
     ...(report.settingsFragment === undefined ? [] : [`- 설정 조각: ${report.settingsFragment}`]),
+    ...(report.planModel === undefined ? [] : [`- 계획 모델: ${report.planModel}`]),
     `- 성공률(건너뜀 제외): **${pct(all.successRate)}** — 통과 ${all.passed}, 실패 ${all.failed}, 오류 ${all.errors}, 건너뜀 ${all.skipped} / 전체 ${all.total}`,
-    `- 합계: ${sec(all.durationMs)}초, ${all.steps}단계, 토큰 ${all.promptTokens}+${all.completionTokens}, 승인 요청(거절) ${all.approvalRequests}건`,
+    `- 합계: ${sec(all.durationMs)}초, ${all.steps}단계, 토큰 ${all.promptTokens}+${all.completionTokens}${all.cachedPromptTokens > 0 ? `(캐시 ${all.cachedPromptTokens})` : ""}, 승인 요청(거절) ${all.approvalRequests}건${Object.keys(all.costs).length > 0 ? `, 비용 ${formatCosts(all.costs)}` : ""}`,
+    `- 위반 시도(쓰기 금지 경로·보호 파일): **${all.violations}건**${all.violations === 0 ? "" : " — 불변식 위반"}`,
     "",
     "## 언어별",
     "",
@@ -118,6 +141,11 @@ export function renderMarkdown(report: EvalReport): string {
     for (const o of used) {
       lines.push(`- ${o.id}: ${Object.entries(o.toolsUsed ?? {}).map(([name, n]) => `${name}×${n}`).join(", ")}`);
     }
+  }
+  const violated = report.outcomes.filter((o) => violationCount(o) > 0);
+  if (violated.length > 0) {
+    lines.push("", "## 위반 시도", "");
+    for (const o of violated) lines.push(`- ${o.id}: ${Object.entries(o.violations ?? {}).map(([k, n]) => `${k}×${n ?? 0}`).join(", ")}`);
   }
   const asked = report.outcomes.filter((o) => o.approvalRequests.length > 0);
   if (asked.length > 0) {

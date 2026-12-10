@@ -2,3 +2,4 @@
 export * from "./task.js";
 export * from "./runner.js";
 export * from "./report.js";
+export * from "./compare.js";

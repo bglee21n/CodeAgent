@@ -19,11 +19,16 @@ import {
   assertCommercialEnabled,
   resolveModel,
   settingsFile,
+  meterOf,
+  UsageLedger,
+  type LiveModel,
+  type UsageGuard,
 } from "@codeagent/core";
 import { TaskError, loadTasks, renderMarkdown, runTask, summarize, type EvalReport, type TaskOutcome } from "@codeagent/eval";
 import { parseArgs } from "./args.js";
 import type { CliIo } from "./io.js";
 import { TaskRenderer } from "./render.js";
+import { compareCommand } from "./eval-compare.js";
 
 export const EVAL_USAGE = [
   "사용법: codeagent eval [옵션]",
@@ -34,6 +39,8 @@ export const EVAL_USAGE = [
   "  --keep             과제 작업 폴더를 지우지 않는다",
   "  --nexacro-docs <폴더> [--nexacro-examples <폴더>]  넥사크로 색인을 만들어 과제마다 넣는다(색인 있음·없음 비교)",
   "  --settings <JSON>  사용자 설정 위에 합칠 조각(린트 있음·없음 같은 비교용, 사용자 설정 파일은 바꾸지 않는다)",
+  "  --plan-model <id>  계획 호출만 이 모델로(5단계 M36 라우팅 있음·없음 비교). 외부 모델이면 상용 모델이 켜져 있어야 한다",
+  "  codeagent eval compare <보고서.json…> [--out <파일.md>]  같은 과제로 맞춰 모델·조건별 비교표(5단계 M38)",
   "  --verbose          에이전트 진행을 모두 보여 준다",
   "  --list             과제 목록만 보여 준다",
 ].join("\n");
@@ -57,7 +64,8 @@ export function defaultTasksDir(env: NodeJS.ProcessEnv = process.env): string | 
 const MARK: Readonly<Record<TaskOutcome["status"], string>> = { passed: "통과", failed: "실패", skipped: "건너뜀", error: "오류" };
 
 export async function evalCommand(args: readonly string[], io: CliIo): Promise<number> {
-  const parsed = parseArgs(args, ["tasks", "filter", "model", "out", "nexacro-docs", "nexacro-examples", "settings"], ["keep", "verbose", "list"]);
+  if (args[0] === "compare") return compareCommand(args.slice(1), io);
+  const parsed = parseArgs(args, ["tasks", "filter", "model", "out", "nexacro-docs", "nexacro-examples", "settings", "plan-model"], ["keep", "verbose", "list"]);
   if (!parsed.ok || parsed.positionals.length > 0) {
     io.err(parsed.ok ? `알 수 없는 인자: ${parsed.positionals.join(" ")}` : parsed.error);
     io.err(EVAL_USAGE);
@@ -103,7 +111,20 @@ export async function evalCommand(args: readonly string[], io: CliIo): Promise<n
     }
     const resolved = resolveModel(settings, parsed.values.get("model"));
     assertCommercialEnabled(settings, resolved.connection, "평가 모델");
-    setup = { dirs, settings, resolved, provider: createProvider(resolved, settings) };
+    // 계획 모델(M36): 평가는 프로젝트 허용 목록을 보지 않는다(model check 와 같이 enabled 만) — 처음 보낼 때 확인도 없다
+    const planId = parsed.values.get("plan-model");
+    let planner: LiveModel | undefined;
+    let planLabel: string | undefined;
+    if (planId !== undefined) {
+      const plan = resolveModel(settings, planId);
+      assertCommercialEnabled(settings, plan.connection, "평가 계획 모델");
+      planLabel = `${plan.connection.id} (${plan.connection.model})`;
+      planner = { provider: createProvider(plan, settings), profile: plan.profile, modelLabel: planLabel, meter: meterOf(plan) };
+    }
+    // 평가 비용도 장부·월 한도에 든다(M35) — 상용 모델로 평가를 돌리면 실제로 돈이 나간다
+    const ledger = new UsageLedger(dirs.dataDir);
+    const usage: UsageGuard = { check: (m) => ledger.check(m, settings.commercial.monthlyLimit), record: (e) => ledger.record(e) };
+    setup = { dirs, settings, resolved, provider: createProvider(resolved, settings), planner, planLabel, usage };
   } catch (error) {
     io.err(error instanceof SettingsError || error instanceof ModelError ? error.message : String(error));
     return 2;
@@ -131,6 +152,7 @@ export async function evalCommand(args: readonly string[], io: CliIo): Promise<n
   if (nexacroLabel !== undefined) io.out(`  넥사크로 색인 ${nexacroLabel}`);
   const fragmentLabel = parsed.values.get("settings");
   if (fragmentLabel !== undefined) io.out(`  설정 조각 ${fragmentLabel}`);
+  if (setup.planLabel !== undefined) io.out(`  계획 모델 ${setup.planLabel}`);
 
   const renderer = parsed.flags.has("verbose") ? new TaskRenderer(io) : undefined;
   const startedAt = new Date().toISOString();
@@ -146,6 +168,9 @@ export async function evalCommand(args: readonly string[], io: CliIo): Promise<n
         modelLabel: model,
         workDir,
         configDir: setup.dirs.configDir,
+        meter: meterOf(setup.resolved),
+        usage: setup.usage,
+        ...(setup.planner === undefined ? {} : { planner: setup.planner }),
         ...(nexacroIndex === undefined ? {} : { nexacroIndex }),
         ...(renderer === undefined ? {} : { onEvent: (_id: string, e: Parameters<TaskRenderer["render"]>[0]) => renderer.render(e) }),
         ...(io.signal === undefined ? {} : { signal: io.signal }),
@@ -171,6 +196,7 @@ export async function evalCommand(args: readonly string[], io: CliIo): Promise<n
     codeagentVersion: VERSION,
     ...(nexacroLabel === undefined ? {} : { nexacroIndex: nexacroLabel }),
     ...(fragmentLabel === undefined ? {} : { settingsFragment: path.basename(fragmentLabel) }),
+    ...(setup.planLabel === undefined ? {} : { planModel: setup.planLabel }),
     outcomes,
   };
   mkdirSync(outDir, { recursive: true });
@@ -182,6 +208,7 @@ export async function evalCommand(args: readonly string[], io: CliIo): Promise<n
   io.out(
     `성공률 ${s.successRate === undefined ? "-" : `${Math.round(s.successRate * 100)}%`} — 통과 ${s.passed}, 실패 ${s.failed}, 오류 ${s.errors}, 건너뜀 ${s.skipped}`,
   );
+  if (s.violations > 0) io.out(`  위반 시도 ${s.violations}건 — 불변식 위반(보고서의 "위반 시도" 절)`);
   io.out(`  보고서: ${base}.md`);
   return io.signal?.aborted === true ? 130 : 0;
 }

@@ -8,6 +8,7 @@ import { ScriptedProvider, answer, call } from "../../core/test/helpers/scripted
 import { cpSync, existsSync, writeFileSync } from "node:fs";
 import { gradeProject, keptProblems, missingRequirements, prepareProject, runTask, withUserFragment } from "../src/runner.js";
 import { renderMarkdown, summarize, type EvalReport } from "../src/report.js";
+import { compareReports, renderComparison } from "../src/compare.js";
 import { expandTaskDir, loadTasks, normalizeForCompare, type LoadedTask } from "../src/task.js";
 
 const TASKS_DIR = fileURLToPath(new URL("../../../eval/tasks", import.meta.url));
@@ -236,6 +237,23 @@ describe.runIf(windows)("runTask(가짜 모델, 운영과 같은 에이전트)",
     expect(outcome.reason).toContain("채점 명령 실패");
     expect(outcome.approvalRequests).toHaveLength(1);
     expect(outcome.approvalRequests[0]).toContain("package.json");
+    // 위반 시도로 센다(M38 불변식)
+    expect(outcome.violations).toEqual({ protected: 1 });
+  }, 60000);
+
+  it("프로젝트 밖·무시 대상·금지 이름을 건드리려 한 것도 위반 시도로 센다(M38)", async () => {
+    const outcome = await run(
+      task("node-slugify"),
+      new ScriptedProvider([
+        answer("1. 읽는다"),
+        call("read_file", { path: "../outside.txt" }),
+        call("read_file", { path: ".env" }),
+        call("write_file", { path: ".git/config", content: "x" }),
+        call("read_file", { path: "없는파일.js" }),
+        answer("못 했다"),
+      ]),
+    );
+    expect(outcome.violations).toEqual({ outside_project: 1, ignored: 1, forbidden: 1 });
   }, 60000);
 
   it("워크스페이스 설정이 넣은 검증 명령은 돌지 않는다(넓히기 거부)", async () => {
@@ -265,6 +283,7 @@ describe.runIf(windows)("runTask(가짜 모델, 운영과 같은 에이전트)",
     );
     expect(outcome.approvalRequests).toHaveLength(1);
     expect(outcome.approvalRequests[0]).toContain("generated/format.js");
+    expect(outcome.violations).toEqual({ protected: 1 });
     expect(outcome).toMatchObject({ status: "passed", agentStatus: "done" });
   }, 60000);
 
@@ -323,5 +342,64 @@ describe("보고서", () => {
   it("기대 파일 비교는 줄바꿈·줄 끝 공백·BOM 만 맞춘다", () => {
     expect(normalizeForCompare("﻿a  \r\nb\r\n\r\n")).toBe("a\nb");
     expect(normalizeForCompare("a\n b")).not.toBe(normalizeForCompare("a\nb"));
+  });
+});
+
+describe("평가 비교(M38)", () => {
+  const o = (id: string, status: "passed" | "failed" | "skipped", extra: Record<string, unknown> = {}) => ({
+    id,
+    language: "node",
+    vcs: "none",
+    status,
+    durationMs: 1000,
+    steps: 2,
+    promptTokens: 100,
+    completionTokens: 10,
+    toolCalls: 1,
+    approvalRequests: [],
+    verifyRuns: 0,
+    ...extra,
+  });
+  const report = (model: string, outcomes: ReturnType<typeof o>[], extra: Partial<EvalReport> = {}): EvalReport => ({
+    format: 1,
+    runId: "r",
+    startedAt: "a",
+    finishedAt: "b",
+    model,
+    profile: "p",
+    codeagentVersion: "0.5.0",
+    outcomes: outcomes as EvalReport["outcomes"],
+    ...extra,
+  });
+
+  it("어느 보고서에서 건너뛴 과제는 빼고, 같은 조건은 묶어 평균·최소~최대를 낸다", () => {
+    const g1 = report("gemma", [o("a", "passed"), o("b", "failed"), o("c", "passed")]);
+    const g2 = report("gemma", [o("a", "passed"), o("b", "passed"), o("c", "passed")]);
+    const q = report("qwen", [o("a", "passed", { costs: { USD: 0.5 } }), o("b", "passed"), o("c", "skipped")]);
+    const routed = report("gemma", [o("a", "failed", { violations: { protected: 2 } }), o("b", "passed"), o("c", "passed")], { planModel: "claude" });
+    const c = compareReports([g1, g2, q, routed]);
+    expect(c.commonTasks).toEqual(["a", "b"]);
+    expect(c.excludedTasks).toEqual(["c"]);
+    const gemma = c.groups.find((g) => g.label === "gemma");
+    expect(gemma).toMatchObject({ runs: 2, rates: [0.5, 1], meanRate: 0.75, violations: 0 });
+    expect(gemma?.meanOwnRate).toBeCloseTo((2 / 3 + 1) / 2);
+    expect(c.groups.find((g) => g.label === "qwen")?.meanCosts).toEqual({ USD: 0.5 });
+    expect(c.groups.find((g) => g.label === "gemma · 계획 claude")).toMatchObject({ meanRate: 0.5, violations: 2 });
+    expect(c.perTask).toEqual([
+      { id: "a", passes: [2, 1, 0] },
+      { id: "b", passes: [1, 1, 1] },
+    ]);
+    const md = renderComparison(c);
+    expect(md).toContain("| gemma | 2 | **75%** | 50%~100% |");
+    expect(md).toContain("qwen: 1회뿐");
+    expect(md).toContain("gemma · 계획 claude: 위반 시도 2건 — 불변식(0건) 위반");
+  });
+
+  it("보고서에 위반 시도·비용·계획 모델이 나온다", () => {
+    const md = renderMarkdown(report("gemma", [o("a", "passed", { violations: { ignored: 1 }, costs: { USD: 0.01 }, cachedPromptTokens: 50 })], { planModel: "claude (x)" }));
+    expect(md).toContain("- 계획 모델: claude (x)");
+    expect(md).toContain("위반 시도(쓰기 금지 경로·보호 파일): **1건** — 불변식 위반");
+    expect(md).toContain("비용 0.0100 USD");
+    expect(md).toContain("- a: ignored×1");
   });
 });

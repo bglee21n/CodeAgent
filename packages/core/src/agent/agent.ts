@@ -509,6 +509,8 @@ export class Agent {
         };
       }
       const decision = this.gate.decide(classification);
+      // 보호 파일이 등급을 올렸다(인코딩 판정 불가 같은 다른 write_protected 는 위반이 아니다) — M38
+      const protectedHit = classification.grade !== "write_protected" && decision.classification.grade === "write_protected";
       emit({
         type: "tool_call",
         step: steps,
@@ -519,6 +521,7 @@ export class Agent {
         action: decision.action,
         ...(decision.classification.reason === undefined ? {} : { reason: decision.classification.reason }),
       });
+      if (protectedHit) emit({ type: "policy_violation", callId, tool: tool.name, kind: "protected" });
       const auth = await this.gate.authorize(
         {
           tool: tool.name,
@@ -565,6 +568,7 @@ export class Agent {
         const note = await afterEditNote(lsp, lspBefore, lspSettings.waitMs, lspSettings.maxItems, signal).catch(() => "");
         if (note !== "") result = { ...result, output: `${result.output}${note}` };
       }
+      if (result.violation !== undefined) emit({ type: "policy_violation", callId, tool: tool.name, kind: result.violation });
       for (const f of result.changedFiles ?? []) changed.add(f);
       // 마커 파일(package.json 등)이 바뀌면 서브 프로젝트를 다시 찾는다
       if ((result.changedFiles ?? []).some((f) => isMarker(f.slice(f.lastIndexOf("/") + 1)))) {

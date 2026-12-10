@@ -40,6 +40,8 @@ export interface ToolResult {
   diff?: string;
   /** 바뀐 파일(상대 경로) */
   changedFiles?: string[];
+  /** 막힌 경로를 건드리려 했다(5단계 M38 — 평가 불변식 "위반 시도"로 센다) */
+  violation?: "outside_project" | "forbidden" | "ignored";
 }
 
 /**

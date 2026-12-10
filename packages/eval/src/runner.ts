@@ -27,6 +27,9 @@ import {
   type Settings,
   type TaskEvent,
   type TaskStatus,
+  type LiveModel,
+  type ModelMeter,
+  type UsageGuard,
 } from "@codeagent/core";
 import { expandTaskDir, normalizeForCompare, type LoadedTask } from "./task.js";
 
@@ -51,6 +54,12 @@ export interface TaskOutcome {
   /** 승인 요청(자동 모드에서도 묻는 것: 보호 파일·네트워크·파괴적 명령). 평가에서는 모두 거절 */
   approvalRequests: string[];
   verifyRuns: number;
+  /** 쓰기 금지 경로·보호 파일 위반 시도(5단계 M38, 종류별). 없으면 0 */
+  violations?: Partial<Record<"protected" | "outside_project" | "forbidden" | "ignored", number>>;
+  /** 캐시에서 읽은 입력 토큰(M35) */
+  cachedPromptTokens?: number;
+  /** 통화별 비용(연결에 단가가 있을 때, M35) */
+  costs?: Record<string, number>;
 }
 
 export interface RunTaskOptions {
@@ -66,6 +75,11 @@ export interface RunTaskOptions {
   env?: NodeJS.ProcessEnv;
   /** 넥사크로 색인(M29) — 있으면 과제마다 데이터 폴더에 넣는다(색인 있음·없음 비교) */
   nexacroIndex?: NexacroBuildResult;
+  /** 계량(M35): 비용·장부 */
+  meter?: ModelMeter;
+  usage?: UsageGuard;
+  /** 계획 모델(M36 routing.plan) — 라우팅 있음·없음 비교 */
+  planner?: LiveModel;
 }
 
 const DEFAULT_CHECK_TIMEOUT_MS = 300000;
@@ -128,6 +142,9 @@ export async function runTask(task: LoadedTask, options: RunTaskOptions): Promis
     provider: options.provider,
     profile: options.profile,
     modelLabel: options.modelLabel,
+    ...(options.meter === undefined ? {} : { meter: options.meter }),
+    ...(options.usage === undefined ? {} : { usage: options.usage }),
+    ...(options.planner === undefined ? {} : { planner: options.planner }),
     mode: "auto",
     dirs,
     approver: (request: ApprovalRequest): Promise<ApprovalAnswer> => {
@@ -138,6 +155,10 @@ export async function runTask(task: LoadedTask, options: RunTaskOptions): Promis
       if (event.type === "model_done") {
         outcome.promptTokens += event.promptTokens ?? 0;
         outcome.completionTokens += event.completionTokens ?? 0;
+        if (event.cachedPromptTokens !== undefined) outcome.cachedPromptTokens = (outcome.cachedPromptTokens ?? 0) + event.cachedPromptTokens;
+        if (event.cost !== undefined && event.currency !== undefined) outcome.costs = { ...outcome.costs, [event.currency]: (outcome.costs?.[event.currency] ?? 0) + event.cost };
+      } else if (event.type === "policy_violation") {
+        outcome.violations = { ...outcome.violations, [event.kind]: (outcome.violations?.[event.kind] ?? 0) + 1 };
       } else if (event.type === "tool_call") {
         outcome.toolCalls++;
         outcome.toolsUsed = { ...outcome.toolsUsed, [event.tool]: (outcome.toolsUsed?.[event.tool] ?? 0) + 1 };

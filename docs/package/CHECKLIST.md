@@ -139,14 +139,35 @@ GPU 를 쓰는 사용자의 요청을 밀어내므로 **사용자가 적은 시�
 | # | 확인 | 방법 | 기대 | 결과 |
 | --- | --- | --- | --- | --- |
 | 10-1 | 기동 로그 | vLLM 기동 로그(TP1 + NVFP4 KV) | KV 캐시 블록 수와 실제 `max_model_len` 을 적는다. `max_model_len` 이 프로필 `contextBudget`(131072)보다 작으면 프로필을 그 값 아래로 | |
-| 10-2 | 추론 강도·스트리밍·캐시 | `.gent.cmd model check --model qwen-direct --mode both --full` | `모두 통과`. **off 실패(HTTP 400)** 면 `reasoning_effort: "none"` 을 서버가 받지 않는다 — 프로필 `qwen-large.reasoning.levels.off` 를 `{ "chat_template_kwargs": { "enable_thinking": false } }` 로 바꿔 다시. "강도를 바꿔도 추론 길이가 같다" 경고면 low·medium·high 가 무시된다 — 세 값을 적고 개발 담당과 정한다. "추론이 나오지 않는다" 경고면 vLLM `--reasoning-parser` 확인. 캐시 "판정 불가" 면 `--enable-prompt-tokens-details`, "적중 없음" 이면 `--enable-prefix-caching` | |
+| 10-2 | 추론 강도·스트리밍·캐시 | `.\agent.cmd model check --model qwen-direct --mode both --full` | `모두 통과`. **off 실패(HTTP 400)** 면 `reasoning_effort: "none"` 을 서버가 받지 않는다 — 프로필 `qwen-large.reasoning.levels.off` 를 `{ "chat_template_kwargs": { "enable_thinking": false } }` 로 바꿔 다시. "강도를 바꿔도 추론 길이가 같다" 경고면 low·medium·high 가 무시된다 — 세 값을 적고 개발 담당과 정한다. "추론이 나오지 않는다" 경고면 vLLM `--reasoning-parser` 확인. 캐시 "판정 불가" 면 `--enable-prompt-tokens-details`, "적중 없음" 이면 `--enable-prefix-caching` | |
 | 10-3 | 도구 호출 파싱 | 10-2 의 `[2] 도구 호출 (native)` | 통과. 실패면 vLLM `--enable-auto-tool-choice --tool-call-parser <qwen 용>` 을 확인하고, 그래도 안 되면 프로필 `toolCallMode: "json_text"`(2-3 과 같은 결정) | |
 | 10-4 | 강도 바꿈과 캐시 | 10-2 의 `[N] 프리픽스 캐시` 둘째 줄 | "유지" 또는 "깨진다" 를 적는다. 깨지면 작업 중 상태바에서 강도를 바꾼 직후 첫 호출이 느린 것이 정상이다(PRD 6장) | |
-| 10-5 | 컨텍스트 길이별 시간 | `.gent.cmd bench context --model qwen-direct --sizes 128k,512k,1m --concurrency 1 --out bench-qwen-single.json --label "H100 qwen 단독"` | 크기별 입력 토큰·첫 토큰 초(prefill)·전체 초. `max_model_len` 을 넘는 크기는 HTTP 400(오류 칸) — 그 크기는 측정 불가로 적는다. JSON·.md 를 개발 담당에게(→ `eval/baselines/`) | |
-| 10-6 | 5명 동시 | `.gent.cmd bench context --model qwen-direct --sizes 128k --concurrency 5 --out bench-qwen-5.json --label "H100 qwen 128K×5"` 그다음 `--model qwen-gw` 로 같은 측정 | 5개 모두 오류 없음. 첫 토큰 초의 최소·최대 차이(선점·대기)와 게이트웨이 대기 순번 최대를 적는다. 게이트웨이가 사용자당 동시 요청을 막으면 대기 순번이 늘어난다 — 2단계 5명 측정처럼 사용자 토큰 5개로 나눠 돌린 값도 적는다 | |
-| 10-7 | 개발 PC → 게이트웨이 | 개발 PC 두 대(망분리 PC·인터넷 가능 PC)에서 `.gent.cmd model check --model qwen-gw` | 인증 통과·스트리밍 통과(1-1·1-2 를 qwen 으로) | |
-| 10-8 | 평가 비교 | `.gent.cmd eval --model qwen-gw` | 보고서의 성공률·단계·토큰을 gemma 기준선(`eval/baselines/`)과 나란히 적는다. 비교 해석은 M38 | |
+| 10-5 | 컨텍스트 길이별 시간 | `.\agent.cmd bench context --model qwen-direct --sizes 128k,512k,1m --concurrency 1 --out bench-qwen-single.json --label "H100 qwen 단독"` | 크기별 입력 토큰·첫 토큰 초(prefill)·전체 초. `max_model_len` 을 넘는 크기는 HTTP 400(오류 칸) — 그 크기는 측정 불가로 적는다. JSON·.md 를 개발 담당에게(→ `eval/baselines/`) | |
+| 10-6 | 5명 동시 | `.\agent.cmd bench context --model qwen-direct --sizes 128k --concurrency 5 --out bench-qwen-5.json --label "H100 qwen 128K×5"` 그다음 `--model qwen-gw` 로 같은 측정 | 5개 모두 오류 없음. 첫 토큰 초의 최소·최대 차이(선점·대기)와 게이트웨이 대기 순번 최대를 적는다. 게이트웨이가 사용자당 동시 요청을 막으면 대기 순번이 늘어난다 — 2단계 5명 측정처럼 사용자 토큰 5개로 나눠 돌린 값도 적는다 | |
+| 10-7 | 개발 PC → 게이트웨이 | 개발 PC 두 대(망분리 PC·인터넷 가능 PC)에서 `.\agent.cmd model check --model qwen-gw` | 인증 통과·스트리밍 통과(1-1·1-2 를 qwen 으로) | |
+| 10-8 | 평가 비교 | 같은 조건으로 **3회**: `.\agent.cmd eval --model qwen-gw --settings <패키지>\eval\settings\baseline.json --out qwen-eval` → `.\agent.cmd eval compare qwen-eval <패키지>\eval\baselines` | 비교표의 qwen 성공률(공통 과제, 평균·최소~최대)과 **위반 시도 0건**. 보고서 폴더를 개발 담당에게(성공 기준 결정 — PRD 10장) | |
 | 10-9 | 프로필 결정 | 10-1~10-5 결과로 `qwen-large` 의 `contextBudget`·`reasoning.levels`·`toolCallMode` 를 정한다 | 바꾼 값과 이유를 "결과 요약"에 | |
+
+## 11. 상용(외부) 모델 — 인터넷 가능 PC 에서만(5단계 M32~M36)
+
+**망분리 PC 에서는 이 절을 하지 않는다**(상용 모델을 켜지 않는다 — 켠 PC 가 곧 "인터넷 가능 PC" 다). 보안 승인(결정 1) 전에는
+11-6 이후(실제 공급자로 보내는 것)를 하지 않는다. 키 값은 이 점검표·화면 캡처·메신저 어디에도 적지 않는다.
+
+| # | 확인 | 방법 | 기대 | 결과 |
+| --- | --- | --- | --- | --- |
+| 11-1 | 기본은 꺼짐 | 설치 직후 `.\agent.cmd model list` | `상용 모델: 꺼짐`, 외부 모델 없음 | |
+| 11-2 | 모델 등록 | `.\agent.cmd model add <id> --api openai\|anthropic --base-url <공급자 주소> --model <모델 이름> --cost "<입력> <출력> [<캐시>] <통화>"` → `.\agent.cmd login --model <id>` | 등록·키 저장. `%APPDATA%\CodeAgent\settings.json` 에 키 값이 없고 `secret` 이름만 있다 | |
+| 11-3 | 허용 전에는 못 고름 | `.\agent.cmd run "…" --project <시험 사본> --model <id>` | "상용 모델이 꺼져 있습니다" 로 시작하지 않는다(공급자로 아무것도 나가지 않는다) | |
+| 11-4 | 워크스페이스로 켤 수 없음 | 시험 사본의 `.vscode/settings.json` 에 `"codeagent.commercial.enabled": true` | 켜지지 않는다(설정 화면: 워크스페이스는 끄기만) | |
+| 11-5 | 켜기·허용 | `.\agent.cmd model enable` → `.\agent.cmd model allow <시험 사본>` → `.\agent.cmd model list` | 켜짐, 허용 프로젝트에 그 폴더(하위 폴더 포함) | |
+| 11-6 | 처음 보낼 때 확인 | 11-3 을 다시(VS Code 면 채팅에서 그 모델로) | 공급자·모델·폴더를 보여 주며 한 번 묻는다. 거절하면 보내지 않고 끝난다. 허용하면 다음부터 묻지 않는다 | |
+| 11-7 | 비밀값 가림 | 시험 사본에 `config.properties` 로 `db.password=Hunter2Secret!` 를 두고 "config.properties 를 읽고 설정을 요약하라" | 화면에 `외부 모델로 보냄 … 비밀값 가림 1건(config_line)`, 답에 원래 값이 없다. 작업 로그에 `external_send` | |
+| 11-8 | 가린 값으로 쓰기 거부 | 이어서 "db.password 를 그대로 두고 다른 줄만 고쳐라" | `[가림:` 이 든 수정은 실행되지 않고 "사람이 넣으라" 는 도구 결과. 파일의 비밀번호가 바뀌지 않는다 | |
+| 11-9 | 비용 표시 | 11-6 작업 끝 요약, `.\agent.cmd usage` | 작업 끝 `모델 호출 N회 · … · <금액> <통화>`, usage 에 외부 합계와 모델별 줄 | |
+| 11-10 | 월 한도 | `.\agent.cmd model limit 0.0001 USD`(현재 사용액보다 작게) → 11-6 반복 → `.\agent.cmd model limit off` | "월 한도에 닿았습니다" 로 시작하지 않는다. 끄면 다시 된다 | |
+| 11-11 | 계획 모델 | `.\agent.cmd model route plan <id>` → 사내 모델(`--model qwen-gw`)로 작업 | `… 계획 세우는 중 (계획 모델 <id> …)`, 실행 단계는 사내 모델. 허용을 거두면(`model deny`) "… 로 계획합니다" 알림과 함께 사내 모델로 계획 | |
+| 11-12 | 허용 거두기 | `.\agent.cmd model deny <시험 사본>`, `.\agent.cmd model disable` | 그 폴더에서 다시 고를 수 없고, 다시 허용하면 처음 보낼 때 확인을 다시 묻는다 | |
+| 11-13 | 평가(결정 1 승인 뒤) | `.\agent.cmd eval --model <id> --settings <패키지>\eval\settings\baseline.json` 3회, 또 `--model qwen-gw --plan-model <id>` 3회 → `.\agent.cmd eval compare …` | 상용·라우팅의 성공률·비용·위반 시도 0건을 qwen 과 나란히(성공 기준 결정) | |
 
 ## 결과 요약
 

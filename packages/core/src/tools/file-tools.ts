@@ -19,7 +19,10 @@ const MAX_LINE_CHARS = 300;
 const MAX_DIFF_CHARS = 4000;
 
 function pathError(error: unknown): ToolResult {
-  if (error instanceof PathError) return fail(error.message);
+  if (error instanceof PathError) {
+    // 프로젝트 밖·금지 이름·무시 대상(.env 등)은 위반 시도로 남긴다(M38). 형식 오류(invalid_path)는 아니다
+    return error.code === "invalid_path" ? fail(error.message) : { ...fail(error.message), violation: error.code };
+  }
   throw error;
 }
 
