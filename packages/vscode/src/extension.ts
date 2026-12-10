@@ -115,6 +115,9 @@ export function activate(context: vscode.ExtensionContext): CodeAgentApi {
   context.subscriptions.push(
     vscode.commands.registerCommand("codeagent.openChat", () => view.reveal()),
     vscode.commands.registerCommand("codeagent.showLog", () => log.show()),
+    vscode.commands.registerCommand("codeagent.focusChat", () => view.focusInput()),
+    vscode.commands.registerCommand("codeagent.newChat", () => view.newChat()),
+    vscode.commands.registerCommand("codeagent.showHistory", () => view.showHistory()),
     vscode.commands.registerCommand("codeagent.openSettings", () => settings.open()),
     vscode.commands.registerCommand("codeagent.initAgentsMd", () => settings.initAgentsMd()),
     vscode.commands.registerCommand("codeagent.login", async (modelId?: string) => {

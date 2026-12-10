@@ -21,7 +21,7 @@ import * as vscode from "vscode";
 import type { CancellationToken } from "vscode-jsonrpc/node";
 import type { CoreClient } from "./core/core-client.js";
 import { ChatState } from "./model/chat-state.js";
-import { isFromWebview, type FromWebview, type ToWebview } from "./model/messages.js";
+import { isFromWebview, type FromWebview, type ToWebview, type ToWebviewCommand } from "./model/messages.js";
 import type { Sessions } from "./sessions.js";
 import { CHECKPOINT_SCHEME, type VirtualDocs } from "./virtual-docs.js";
 
@@ -413,6 +413,10 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
       case "showLog":
         this.log.show();
         return;
+      case "copy":
+        await vscode.env.clipboard.writeText(m.text);
+        void vscode.window.setStatusBarMessage("CodeAgent: 코드를 복사했습니다", 2000);
+        return;
       default:
         break;
     }
@@ -447,6 +451,31 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
   async reveal(): Promise<void> {
     if (this.view?.visible === true) return;
     await vscode.commands.executeCommand(`${ChatView.viewId}.focus`);
+  }
+
+  /** 채팅을 열고 입력 칸으로 간다(Ctrl+L) */
+  async focusInput(): Promise<void> {
+    await vscode.commands.executeCommand(`${ChatView.viewId}.focus`);
+    const command: ToWebviewCommand = { type: "focusInput" };
+    void this.view?.webview.postMessage(command);
+  }
+
+  /** 뷰 제목 줄: 새 대화(지난 작업 보기를 닫고 화면을 비운다) */
+  newChat(): void {
+    const v = this.current();
+    if (v === undefined || v.state.isBusy) {
+      if (v?.state.isBusy === true) void vscode.window.showInformationMessage("CodeAgent: 진행 중인 작업이 끝난 뒤 새 대화를 열 수 있습니다.");
+      return;
+    }
+    v.state.clear();
+  }
+
+  /** 뷰 제목 줄: 지난 작업 */
+  async showHistory(): Promise<void> {
+    const v = this.current();
+    if (v === undefined) return;
+    await this.reveal();
+    await this.history(v);
   }
 
   resolveWebviewView(view: vscode.WebviewView): void {

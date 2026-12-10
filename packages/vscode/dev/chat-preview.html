@@ -34,7 +34,7 @@ const state = {
       { kind: "info", id: "i1", text: "서브 프로젝트 2개: api java, web node", tone: "muted" },
       { kind: "plan", id: "p1", text: "1. OrderService.java 를 읽는다\n2. 할인율 계산을 고친다\n3. mvn test 로 확인한다" },
       { kind: "tool", id: "c1", tool: "read_file", target: "src/main/java/com/shop/order/OrderService.java", grade: "read", action: "auto", status: "ok", output: "public class OrderService {\n  ...\n}" },
-      { kind: "assistant", id: "a1", text: "할인율이 정수 나눗셈으로 0 이 되는 문제를 찾았습니다. 고치겠습니다." },
+      { kind: "assistant", id: "a1", text: "## 원인\n`discount / 100` 이 **정수 나눗셈**이라 할인율이 0 이 됩니다.\n\n- 대상: `OrderService.calc`\n- 영향: 모든 할인 주문\n\n```java\ndouble rate = discount / 100.0;\n```\n고치겠습니다." },
       { kind: "tool", id: "c2", tool: "edit_file", target: "src/main/java/com/shop/order/OrderService.java", grade: "write", action: "ask", status: "ok", output: "수정함", diff: "--- a/OrderService.java\n+++ b/OrderService.java\n@@ -10,3 +10,3 @@\n-    int rate = discount / 100;\n+    double rate = discount / 100.0;" },
       { kind: "approval", id: "ap1", tool: "run_command", target: "mvn -q test -Dtest=OrderServiceTest", grade: "exec", reason: "검증 명령이 아닌 명령", paths: [], state: "pending", dirtyFiles: 2 },
       { kind: "verify", id: "v1", command: "mvn -q test", cwd: "api", ok: false, output: "Tests run: 12, Failures: 1", attempt: 1 },

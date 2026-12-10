@@ -40,7 +40,12 @@ export type FromWebview =
   | { type: "ruleApply"; entry: string; candidate: string; toRoot?: boolean }
   | { type: "ruleDismiss"; entry: string; candidate: string }
   | { type: "selectFolder"; key: string }
-  | { type: "showLog" };
+  | { type: "showLog" }
+  /** 코드 블록 복사(웹뷰의 클립보드 대신 VS Code 클립보드) */
+  | { type: "copy"; text: string };
+
+/** 확장 → 웹뷰 한 번짜리 알림(상태와 별개) */
+export type ToWebviewCommand = { type: "focusInput" };
 
 export function isFromWebview(value: unknown): value is FromWebview {
   return typeof value === "object" && value !== null && typeof (value as { type?: unknown }).type === "string";

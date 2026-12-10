@@ -3,7 +3,8 @@
  * innerHTML 을 쓰지 않는다(모델 출력·파일 내용을 그대로 그리므로 textContent 로만).
  */
 import type { Entry } from "../model/chat-state.js";
-import type { FromWebview, ToWebview } from "../model/messages.js";
+import type { FromWebview, ToWebview, ToWebviewCommand } from "../model/messages.js";
+import { parseMarkdown, type Block, type Inline } from "../model/markdown.js";
 
 interface VsCodeApi {
   postMessage(message: FromWebview): void;
@@ -35,6 +36,91 @@ function button(label: string, onClick: () => void, cls = "btn"): HTMLButtonElem
   b.type = "button";
   b.addEventListener("click", onClick);
   return b;
+}
+
+function inlineNodes(nodes: readonly Inline[]): Node[] {
+  return nodes.map((n) => {
+    switch (n.t) {
+      case "text":
+        return document.createTextNode(n.v);
+      case "code":
+        return el("code", "inline", n.v);
+      case "bold": {
+        const b = el("strong");
+        b.append(...inlineNodes(n.c));
+        return b;
+      }
+      case "em": {
+        const i = el("em");
+        i.append(...inlineNodes(n.c));
+        return i;
+      }
+      case "link": {
+        // 주소로 이동하지 않는다(사내망·오프라인) — 주소는 풍선 도움말로만
+        const a = el("span", "md-link");
+        a.title = n.href;
+        a.append(...inlineNodes(n.c));
+        return a;
+      }
+    }
+  });
+}
+
+function codeBlock(b: Extract<Block, { t: "code" }>): HTMLElement {
+  const box = el("div", "codeblock");
+  const bar = el("div", "codebar");
+  bar.append(el("span", "lang", b.lang === "" ? "코드" : b.lang));
+  if (!b.open) bar.append(button("복사", () => send({ type: "copy", text: b.text }), "icon-btn"));
+  const pre = el("pre", "code", b.text);
+  box.append(bar, pre);
+  return box;
+}
+
+/** 마크다운(일부)을 DOM 으로 — innerHTML 없이 textContent 로만 */
+function markdown(text: string, cls: string): HTMLElement {
+  const box = el("div", `md ${cls}`);
+  for (const b of parseMarkdown(text)) {
+    switch (b.t) {
+      case "h": {
+        const h = el("div", `md-h h${Math.min(b.level, 4)}`);
+        h.append(...inlineNodes(b.c));
+        box.append(h);
+        break;
+      }
+      case "p": {
+        const p = el("p");
+        p.append(...inlineNodes(b.c));
+        box.append(p);
+        break;
+      }
+      case "code":
+        box.append(codeBlock(b));
+        break;
+      case "ul":
+      case "ol": {
+        const list = el(b.t);
+        if (b.t === "ol" && b.start !== 1) list.setAttribute("start", String(b.start));
+        for (const item of b.items) {
+          const li = el("li");
+          if (item.depth > 0) li.style.marginLeft = `${item.depth * 1.2}em`;
+          li.append(...inlineNodes(item.c));
+          list.append(li);
+        }
+        box.append(list);
+        break;
+      }
+      case "quote": {
+        const q = el("blockquote");
+        q.append(...inlineNodes(b.c));
+        box.append(q);
+        break;
+      }
+      case "hr":
+        box.append(el("hr"));
+        break;
+    }
+  }
+  return box;
 }
 
 /** +/- 줄에 색을 입힌 diff */
@@ -89,17 +175,19 @@ function renderEntry(e: Entry, readOnly: boolean): HTMLElement {
       return el("div", `info ${e.tone}`, e.text);
     case "plan": {
       const box = el("div", "plan");
-      box.append(el("div", "label", "계획"), el("div", "text", e.text));
+      box.append(el("div", "label", "계획"), markdown(e.text, "text"));
       return box;
     }
     case "assistant":
-      return el("div", "assistant text", e.text);
+      return markdown(e.text, "assistant");
     case "reasoning":
       return details(e.id, el("span", "muted", "추론"), [el("pre", "out", e.text)]);
     case "tool": {
       const icon = { running: "⋯", ok: "✓", fail: "✗", denied: "⊘", deferred: "↺" }[e.status];
       const head = el("span", `tool ${e.status}`);
-      head.append(el("span", "icon", icon), el("span", "name", e.tool), el("span", "target", e.target), el("span", `badge ${e.grade}`, `${GRADE[e.grade] ?? e.grade} → ${ACTION[e.action] ?? e.action}`));
+      const target = el("span", "target", e.target);
+      target.title = e.target;
+      head.append(el("span", "icon", icon), el("span", "name", e.tool), target, el("span", `badge ${e.grade}`, `${GRADE[e.grade] ?? e.grade} → ${ACTION[e.action] ?? e.action}`));
       const body: HTMLElement[] = [];
       if (e.note !== undefined) body.push(el("div", "note", e.note));
       if (e.reason !== undefined) body.push(el("div", "note", e.reason));
@@ -182,7 +270,7 @@ function renderEntry(e: Entry, readOnly: boolean): HTMLElement {
     case "summary": {
       const box = el("div", `summary ${e.status}`);
       box.append(el("div", "title", `${STATUS[e.status] ?? e.status}${e.steps > 0 ? ` — ${e.steps}단계` : ""}`));
-      if (e.summary !== "") box.append(el("div", "text", e.summary));
+      if (e.summary !== "") box.append(markdown(e.summary, "text"));
       if (e.usage !== undefined) box.append(el("div", "label", e.usage));
       if (e.changedFiles.length > 0) {
         box.append(el("div", "label", `바뀐 파일 ${e.changedFiles.length}개`), fileLinks(e.changedFiles, e.startCheckpoint));
@@ -230,9 +318,6 @@ function render(state: ToWebview): void {
     .join(" · ");
   if (state.coreError !== undefined) status.title = state.coreError;
   top.append(status);
-  const tools = el("span", "tools");
-  tools.append(button("기록", () => send({ type: "history" }), "icon-btn"), button("새 대화", () => send({ type: "clear" }), "icon-btn"), button("로그", () => send({ type: "showLog" }), "icon-btn"));
-  top.append(tools);
 
   const list = el("div", "log");
   list.id = "log";
@@ -289,8 +374,9 @@ function render(state: ToWebview): void {
   if (!input.disabled && document.activeElement === document.body) input.focus();
 }
 
-window.addEventListener("message", (event: MessageEvent<ToWebview>) => {
+window.addEventListener("message", (event: MessageEvent<ToWebview | ToWebviewCommand>) => {
   if (event.data?.type === "state") render(event.data);
+  else if (event.data?.type === "focusInput") (document.getElementById("goal") as HTMLTextAreaElement | null)?.focus();
 });
 send({ type: "ready" });
 if (last !== undefined) render(last);

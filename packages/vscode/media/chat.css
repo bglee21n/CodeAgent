@@ -18,12 +18,17 @@ body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size
 .working::after { content: ""; }
 .plan, .summary, .approval, .history { border: 1px solid var(--vscode-panel-border, var(--vscode-contrastBorder, transparent)); border-radius: 4px; padding: 6px 8px; }
 .label { font-weight: 600; margin-bottom: 4px; }
-.fold summary { cursor: pointer; list-style: none; }
+.fold summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; min-width: 0; }
 .fold summary::-webkit-details-marker { display: none; }
-.fold summary::before { content: "▸"; display: inline-block; width: 1em; color: var(--vscode-descriptionForeground); }
+.fold summary::before { content: "▸"; display: inline-block; width: 1em; flex: 0 0 1em; color: var(--vscode-descriptionForeground); }
 .fold[open] summary::before { content: "▾"; }
-.tool, .verify, .title { display: inline-flex; gap: 6px; align-items: baseline; flex-wrap: wrap; max-width: 100%; }
-.row { padding-left: 1em; }
+.title { display: inline-flex; gap: 6px; align-items: baseline; flex-wrap: wrap; max-width: 100%; }
+/* 도구·검증 행은 한 줄: 아이콘 · 이름 · 대상(줄임표) · 배지(오른쪽 끝) */
+.tool, .verify { display: flex; gap: 6px; align-items: baseline; flex: 1 1 auto; min-width: 0; }
+.tool .name, .verify .name { flex: 0 0 auto; }
+.tool .target, .verify .target { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--vscode-descriptionForeground); }
+.tool .badge { margin-left: auto; flex: 0 0 auto; }
+.row { padding-left: 1em; display: flex; min-width: 0; }
 .icon { width: 1em; text-align: center; }
 .tool.ok .icon, .verify.ok .icon { color: var(--vscode-testing-iconPassed, var(--vscode-charts-green)); }
 .tool.fail .icon, .verify.fail .icon { color: var(--vscode-testing-iconFailed, var(--vscode-errorForeground)); }
@@ -71,3 +76,21 @@ textarea:focus, input:focus { outline: 1px solid var(--vscode-focusBorder); }
 .icon-btn { font-family: inherit; font-size: 0.9em; background: transparent; color: var(--vscode-foreground); border: none; padding: 2px 6px; cursor: pointer; border-radius: 3px; }
 .icon-btn:hover { background: var(--vscode-toolbar-hoverBackground); }
 button:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+
+/* 마크다운 답변 */
+.md { line-height: 1.5; overflow-wrap: anywhere; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md p { margin: 0 0 6px; white-space: pre-wrap; }
+.md .md-h { font-weight: 600; margin: 8px 0 4px; }
+.md .md-h.h1 { font-size: 1.2em; }
+.md .md-h.h2 { font-size: 1.1em; }
+.md ul, .md ol { margin: 2px 0 6px; padding-left: 1.4em; }
+.md li { white-space: pre-wrap; }
+.md blockquote { margin: 4px 0; padding: 2px 8px; border-left: 3px solid var(--vscode-textBlockQuote-border, var(--vscode-panel-border)); color: var(--vscode-descriptionForeground); white-space: pre-wrap; }
+.md hr { border: none; border-top: 1px solid var(--vscode-panel-border, transparent); margin: 8px 0; }
+.md code.inline { font-family: var(--vscode-editor-font-family); font-size: 0.95em; background: var(--vscode-textCodeBlock-background); padding: 0 3px; border-radius: 3px; }
+.md .md-link { color: var(--vscode-textLink-foreground); text-decoration: underline dotted; cursor: help; }
+.codeblock { margin: 4px 0 8px; border: 1px solid var(--vscode-panel-border, transparent); border-radius: 4px; overflow: hidden; }
+.codeblock .codebar { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 0 8px; background: var(--vscode-editorGroupHeader-tabsBackground, var(--vscode-textCodeBlock-background)); color: var(--vscode-descriptionForeground); font-size: 0.85em; }
+.codeblock pre.code { margin: 0; border-radius: 0; }

@@ -63,7 +63,8 @@
       {
         "command": "codeagent.showLog",
         "title": "코어 로그 보기",
-        "category": "CodeAgent"
+        "category": "CodeAgent",
+        "icon": "$(output)"
       },
       {
         "command": "codeagent.approveProposal",
@@ -100,7 +101,8 @@
       {
         "command": "codeagent.openSettings",
         "title": "설정 열기",
-        "category": "CodeAgent"
+        "category": "CodeAgent",
+        "icon": "$(gear)"
       },
       {
         "command": "codeagent.login",
@@ -131,6 +133,23 @@
         "command": "codeagent.initAgentsMd",
         "title": "이 폴더에 AGENTS.md 만들기",
         "category": "CodeAgent"
+      },
+      {
+        "category": "CodeAgent",
+        "command": "codeagent.focusChat",
+        "title": "채팅 입력으로 가기"
+      },
+      {
+        "category": "CodeAgent",
+        "command": "codeagent.newChat",
+        "title": "새 대화",
+        "icon": "$(add)"
+      },
+      {
+        "category": "CodeAgent",
+        "command": "codeagent.showHistory",
+        "title": "지난 작업",
+        "icon": "$(history)"
       }
     ],
     "menus": {
@@ -154,6 +173,28 @@
         {
           "command": "codeagent.rejectProposal",
           "when": "resourceScheme == codeagent-proposed"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "codeagent.newChat",
+          "when": "view == codeagent.chat",
+          "group": "navigation@1"
+        },
+        {
+          "command": "codeagent.showHistory",
+          "when": "view == codeagent.chat",
+          "group": "navigation@2"
+        },
+        {
+          "command": "codeagent.openSettings",
+          "when": "view == codeagent.chat",
+          "group": "navigation@3"
+        },
+        {
+          "command": "codeagent.showLog",
+          "when": "view == codeagent.chat",
+          "group": "navigation@4"
         }
       ]
     },
@@ -377,7 +418,26 @@
           "scope": "resource"
         }
       }
-    }
+    },
+    "keybindings": [
+      {
+        "command": "codeagent.focusChat",
+        "key": "ctrl+l",
+        "mac": "cmd+l"
+      },
+      {
+        "command": "codeagent.approveProposal",
+        "key": "ctrl+shift+enter",
+        "mac": "cmd+shift+enter",
+        "when": "resourceScheme == codeagent-proposed"
+      },
+      {
+        "command": "codeagent.rejectProposal",
+        "key": "ctrl+shift+backspace",
+        "mac": "cmd+shift+backspace",
+        "when": "resourceScheme == codeagent-proposed"
+      }
+    ]
   },
   "scripts": {},
   "dependencies": {
