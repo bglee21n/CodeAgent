@@ -85,4 +85,21 @@ describe("applyEdit", () => {
     expect(result.ok).toBe(false);
     expect((result as { error: string }).error).toContain(message);
   });
+
+  it("못 찾으면 가장 가까운 곳의 지금 내용을 보여 준다(기억한 옛 내용으로 되풀이하지 않게)", () => {
+    const file = ["# 8. 블록", "function New-Piece {", "}", "", "# 9. 메인 게임 루프", "function Start-Game {", "    while ($true) {", "        Step", "    }", "}", "", "Start-Game"].join("\n");
+    const stale = ["# 9. 메인 게임 루프", "function Start-Game {", '    Write-Host "아직 미구현"', "}"].join("\n");
+    const result = applyEdit(file, stale, "x");
+    const error = (result as { error: string }).error;
+    expect(error).toContain("처음 2줄은 5번째 줄부터 같지만 3번째 줄부터 다릅니다");
+    expect(error).toContain("7\t    while ($true) {");
+    expect(error).toContain("기억한 옛 내용으로 다시 보내지 마세요");
+  });
+
+  it("들여쓰기만 다르면 그렇다고 알려 주고, 가운데 한 줄만 맞으면 그 줄을 알려 준다", () => {
+    const file = "if (a) {\n    call(one);\n    call(two);\n}\n";
+    expect((applyEdit(file, "  call(one);\n  call(two);", "x") as { error: string }).error).toContain("공백·들여쓰기만 다른 곳이 2번째 줄");
+    expect((applyEdit(file, "// 주석 없음\ncall(two);", "x") as { error: string }).error).toContain('"call(two);" 은(는) 3번째 줄');
+    expect((applyEdit(file, "zzz", "x") as { error: string }).error).toContain("read_file 로 현재 내용을 다시 읽고");
+  });
 });

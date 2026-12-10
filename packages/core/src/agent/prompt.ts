@@ -30,7 +30,24 @@ export interface ProjectContextInput {
   readOnly?: boolean;
   /** 넥사크로 서브 프로젝트가 있다(M29). docs: 문서 색인이 있다 */
   nexacro?: { docs: boolean };
+  /** 폴더에 파일이 하나도 없다(검색 제외 뒤) */
+  empty?: boolean;
 }
+
+/**
+ * 작은 모델은 빈 폴더에서 없는 파일(README·main.py…)을 찾느라 단계를 쓰고, 계획만 내놓고 "진행할까요?" 로 끝내곤 한다.
+ */
+const EMPTY_FOLDER =
+  "- 폴더가 비어 있다(파일 없음). 파일을 찾지 말고 새 파일을 write_file 로 만들어 시작하라. 언어·형식을 지시가 정하지 않았으면 이 PC 에서 따로 설치하지 않고 확인할 수 있는 것(예: 브라우저로 여는 HTML·JavaScript 한 파일)을 골라 계획 첫 단계에 밝혀라.";
+
+/** 아무것도 바꾸지 않고 사용자에게 진행 여부를 묻는 답(계획만 내놓고 끝내기) */
+export function asksToProceed(answer: string): boolean {
+  // 마지막 문장이 "~까요?"·"~하시겠어요?" 처럼 사용자에게 결정을 넘기는 물음으로 끝난다
+  return /(까요|하시겠어요|하시겠습니까|원하시나요|원하세요)\s*\?\s*$/.test(answer.trim());
+}
+
+export const PROCEED_NUDGE =
+  "묻지 말고 계획대로 지금 진행하라. 지시가 이미 할 일을 정했다. 파일을 만들거나 고쳐서 끝낸 뒤 도구 없이 결과를 답하라. 정말 사용자만 정할 수 있는 것(지시와 충돌하는 선택 등)이 있으면, 무엇을 정해야 하는지 한 줄로 답하라.";
 
 export function projectContext(input: ProjectContextInput): string {
   const lines = [
@@ -40,6 +57,7 @@ export function projectContext(input: ProjectContextInput): string {
     `- 형상 관리: ${input.vcs}`,
   ];
   lines.push(...subprojectLines(input.subprojects));
+  if (input.empty === true && input.readOnly !== true) lines.push(EMPTY_FOLDER);
   if (input.readOnly === true) {
     lines.push("- 읽기 전용: 사용자가 이 폴더를 신뢰하지 않았다. 파일 수정·명령 실행은 모두 막힌다. 읽고 설명·제안만 하라.");
   }

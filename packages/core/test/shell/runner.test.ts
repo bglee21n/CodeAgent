@@ -4,7 +4,7 @@ import path from "node:path";
 import iconv from "iconv-lite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ensureJobHelper } from "../../src/shell/job.js";
-import { childEnv, decodeOutput, OutputBuffer, runCommand, wrapCommand, type RunOptions } from "../../src/shell/runner.js";
+import { childEnv, decodeClixml, decodeOutput, OutputBuffer, runCommand, wrapCommand, type RunOptions } from "../../src/shell/runner.js";
 import { runCommandTool } from "../../src/tools/shell-tool.js";
 import { settings, tempProject } from "../helpers/project.js";
 
@@ -233,4 +233,34 @@ describe.runIf(windows)("run_command 도구", () => {
       project.cleanup();
     }
   });
+});
+
+describe("PowerShell CLIXML 오류 출력", () => {
+  it("오류 문자열만 글로 풀고 진행 표시는 버린다(닫는 태그가 없어도)", () => {
+    const raw = [
+      "종료 코드 1",
+      "#< CLIXML",
+      '<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><Obj S="progress" RefId="0"><MS><PR N="Record"><AV>준비</AV></PR></MS></Obj>' +
+        '<S S="Error">위치 a.ps1:96 문자:1_x000D__x000A_</S><S S="Error">+ }_x000D__x000A_</S><S S="Error">식에서 예기치 않은 &apos;}&apos; 토큰입니다._x000D__x000A_</S>' +
+        '<S S="warning">조심_x000D__x000A_</S></Objs>',
+      '<Objs Version="1.1.0.1"><S S="Error">잘림',
+    ].join("\n");
+    const text = decodeClixml(raw);
+    expect(text).not.toContain("CLIXML");
+    expect(text).not.toContain("<");
+    expect(text).not.toContain("_x000D_");
+    expect(text).not.toContain("준비");
+    expect(text).toContain("위치 a.ps1:96 문자:1\n+ }\n식에서 예기치 않은 '}' 토큰입니다.\nWARNING: 조심\n");
+    expect(text).toContain("잘림");
+    expect(decodeClixml('보통 출력 <S S="Error">x</S>')).toBe('보통 출력 <S S="Error">x</S>');
+  });
+
+  it.runIf(windows)("스크립트 구문 오류가 사람이 읽는 글로 온다", async () => {
+    writeFileSync(path.join(dir, "bad.ps1"), "function a {\n  1\n}\n}\n");
+    const result = await runCommand(options('.\\bad.ps1; Write-Error "boom"'));
+    expect(result.output).not.toContain("CLIXML");
+    expect(result.output).not.toContain("_x000D_");
+    expect(result.output).toContain("bad.ps1:4");
+    expect(result.output).toContain("boom");
+  }, 60000);
 });

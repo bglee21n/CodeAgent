@@ -141,6 +141,33 @@ export function decodeOutput(buf: Buffer): string {
   return text.replace(/\r\n/g, "\n");
 }
 
+const CLIXML_ESCAPE = /_x([0-9A-Fa-f]{4})_/g;
+const XML_ENTITY: Record<string, string> = { "&lt;": "<", "&gt;": ">", "&amp;": "&", "&quot;": '"', "&apos;": "'" };
+
+/**
+ * Windows PowerShell 은 -EncodedCommand 로 띄우면 오류·경고·진행 스트림을 CLIXML 로 stderr 에 쓴다
+ * (`#< CLIXML` 다음 `<Objs><S S="Error">…_x000D__x000A_</S>…`). 모델이 읽을 수 있게 글로 푼다 —
+ * 오류·경고 문자열만 남기고 진행 표시는 버린다. 출력이 잘려 닫는 태그가 없어도 푼다.
+ */
+export function decodeClixml(text: string): string {
+  if (!text.includes("#< CLIXML")) return text;
+  const unescape = (s: string): string =>
+    s.replace(/&(lt|gt|amp|quot|apos);/g, (m) => XML_ENTITY[m] ?? m).replace(CLIXML_ESCAPE, (_m, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+  const out = text
+    .replace(/^#< CLIXML\n?/gm, "")
+    .replace(/<Objs\b[^>]*>([\s\S]*?)(?:<\/Objs>|$)/g, (_m, inner: string) => {
+      const parts: string[] = [];
+      for (const s of inner.matchAll(/<S S="(\w+)">([\s\S]*?)(?:<\/S>|$)/g)) {
+        const kind = s[1] ?? "";
+        const body = unescape(s[2] ?? "");
+        parts.push(kind === "Error" || kind === "" ? body : `${kind.toUpperCase()}: ${body}`);
+      }
+      const joined = parts.join("");
+      return joined === "" ? "" : joined.endsWith("\n") ? joined : `${joined}\n`;
+    });
+  return out.replace(/\r\n/g, "\n");
+}
+
 export async function runCommand(options: RunOptions): Promise<RunResult> {
   const started = Date.now();
   const output = new OutputBuffer(options.maxOutputBytes);
@@ -177,7 +204,7 @@ export async function runCommand(options: RunOptions): Promise<RunResult> {
       options.signal?.removeEventListener("abort", onAbort);
       resolve({
         exitCode,
-        output: output.text(),
+        output: decodeClixml(output.text()),
         droppedBytes: output.dropped,
         timedOut,
         aborted,

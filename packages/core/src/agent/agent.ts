@@ -41,7 +41,7 @@ import type { VcsAdapter } from "../vcs/types.js";
 import { compactMessages, estimateTokens } from "./context.js";
 import type { TaskEvent, TaskStatus } from "./events.js";
 import { newTaskId, TaskLog } from "./log.js";
-import { ACT_INSTRUCTION, PLAN_INSTRUCTION, projectContext, SYSTEM_PROMPT } from "./prompt.js";
+import { ACT_INSTRUCTION, asksToProceed, PLAN_INSTRUCTION, PROCEED_NUDGE, projectContext, SYSTEM_PROMPT } from "./prompt.js";
 
 /** 가림 표시가 든 도구 호출에 돌려주는 말(5단계 M33) */
 export const REDACTED_ARGUMENT =
@@ -151,6 +151,17 @@ export interface TaskResult {
 const RESPONSE_RESERVE_TOKENS = 4096;
 const VERIFY_LOG_CHARS = 4000;
 const TOOL_EVENT_CHARS = 2000;
+
+const UNVERIFIED_NOTE = "(자동 검증 없음: 이 폴더에는 검증 명령(빌드·테스트)이 없어 바꾼 파일을 실행해 보지 않았습니다. 직접 실행해 확인하세요.)";
+
+/** 같은 호출(같은 도구·같은 입력)이 파일이 바뀌지 않은 채 이만큼 실패하면 경고하고, 다시 오면 실행하지 않는다 */
+const REPEAT_BLOCK = 2;
+/** 실행하지 않은 것까지 이만큼 되풀이하면 작업을 끝낸다(단계를 다 쓰기 전에) */
+const REPEAT_GIVE_UP = 5;
+const REPEAT_WARNING = (n: number): string =>
+  `(같은 호출이 같은 입력으로 ${n}번째 실패했다. 같은 입력으로 다시 부르면 실행하지 않는다 — 오류 메시지를 읽고 다른 방법을 써라: 파일을 다시 읽어 지금 내용으로 old_text 를 만들거나, 명령이 알려 준 오류 줄을 고치거나, 다른 접근을 택하라.)`;
+const REPEAT_BLOCKED = (tool: string, n: number): string =>
+  `이 호출은 실행하지 않았다: ${tool} 가 같은 입력으로 이미 ${n}번 실패했고 그 뒤 파일도 바뀌지 않았다. 같은 호출은 같은 결과를 낸다. 앞의 오류를 보고 입력을 바꾸거나 다른 방법을 택하라. 더 할 수 없으면 도구 없이 지금까지 한 일과 막힌 이유를 답하라.`;
 
 class Cancelled extends Error {}
 /** 월 한도(M35)에 닿아 멈춘다 */
@@ -603,6 +614,10 @@ export class Agent {
 
     /** 외부 공급자로 보내며 가린 수(5단계 M33). 0 보다 크면 가림 표시가 든 도구 호출을 거부한다 */
     let redactedSent = 0;
+    /** 같은 호출의 연속 실패 수·마지막 오류(파일이 바뀌면 비운다) */
+    const repeatedFailures = new Map<string, number>();
+    const lastFailureOutput = new Map<string, string>();
+    let nudgedToProceed = false;
     const onExternalSend = (e: Extract<ModelEvent, { type: "external_send" }>): void => {
       redactedSent += e.total;
       emit({ type: "external_send", bytes: e.bytes, redacted: e.redacted, total: e.total });
@@ -732,6 +747,7 @@ export class Agent {
             vcs: vcs?.kind ?? "없음",
             subprojects,
             readOnly: this.gate.readOnly,
+            ...(detected.files === 0 ? { empty: true } : {}),
             ...(nexacro ? { nexacro: { docs: nexacroIndex !== undefined } } : {}),
             ...(rootRules === undefined ? {} : { agentsMd: rootRules.text }),
           }),
@@ -807,6 +823,22 @@ export class Agent {
             // 외부로 보내며 가린 값을 모델이 그대로 쓰려 한다 — 찾을 내용이 안 맞거나 표시 글자가 파일에 들어간다(M33)
             const masked = redactedSent > 0 && containsRedactionMark(call.input);
             if (masked) emit({ type: "tool_result", callId: call.id, tool: call.name, ok: false, output: REDACTED_ARGUMENT });
+            // 같은 호출이 같은 입력으로 거듭 실패한다(그 사이 파일이 바뀌지 않았다) — 작은 모델이 단계를 다 쓰며 맴돈다
+            const repeatKey = `${call.name}\u0000${JSON.stringify(call.input)}`;
+            const repeated = repeatedFailures.get(repeatKey) ?? 0;
+            if (repeated >= REPEAT_GIVE_UP) {
+              return finish(
+                "failed",
+                `같은 호출(${call.name})이 같은 입력으로 ${repeated}번 실패해 멈췄습니다. 마지막 오류:\n${lastFailureOutput.get(repeatKey)?.slice(0, 600) ?? ""}`,
+              );
+            }
+            if (repeated >= REPEAT_BLOCK && !masked && tool !== undefined) {
+              const output = `${REPEAT_BLOCKED(call.name, repeated)}\n\n앞의 오류:\n${lastFailureOutput.get(repeatKey)?.slice(0, 1500) ?? ""}`;
+              emit({ type: "tool_result", callId: call.id, tool: call.name, ok: false, output });
+              repeatedFailures.set(repeatKey, repeated + 1);
+              current.push({ role: "tool", toolCallId: call.id, name: call.name, content: output });
+              continue;
+            }
             const { result, ran } =
               tool === undefined
                 ? { result: fail(`없는 도구: ${call.name}`), ran: false }
@@ -814,7 +846,17 @@ export class Agent {
                   ? { result: fail(REDACTED_ARGUMENT), ran: false }
                   : await execute(tool, call.input, call.id);
             if (ran) for (const f of result.changedFiles ?? []) editsSinceVerify.add(f);
-            current.push({ role: "tool", toolCallId: call.id, name: call.name, content: result.output });
+            let content = result.output;
+            if ((result.changedFiles ?? []).length > 0) {
+              // 파일이 바뀌었으니 전에 실패한 호출도 이제는 다를 수 있다
+              repeatedFailures.clear();
+              lastFailureOutput.clear();
+            } else if (!result.ok) {
+              repeatedFailures.set(repeatKey, repeated + 1);
+              lastFailureOutput.set(repeatKey, result.output);
+              if (repeated + 1 >= REPEAT_BLOCK) content = `${content}\n\n${REPEAT_WARNING(repeated + 1)}`;
+            }
+            current.push({ role: "tool", toolCallId: call.id, name: call.name, content });
           }
           flushRules(current);
           continue;
@@ -822,6 +864,13 @@ export class Agent {
 
         const answer = turn.text.trim();
         emit({ type: "assistant", text: answer });
+        // 아무것도 바꾸지 않고 "진행할까요?" 로 끝낸다 — 한 번은 진행하라고 돌려보낸다(두 번째는 사용자에게 넘긴다)
+        if (!nudgedToProceed && changed.size === 0 && !this.gate.readOnly && asksToProceed(answer)) {
+          nudgedToProceed = true;
+          emit({ type: "notice", message: "모델이 진행 여부를 물어 와 계획대로 진행하라고 돌려보냈다" });
+          current.push({ role: "user", content: PROCEED_NUDGE });
+          continue;
+        }
         if (!verifyEnabled) return finish("done", answer);
         // 바뀐 파일이 속한 서브 프로젝트 + 지난번에 실패한 서브 프로젝트만 검증한다
         const failedPaths = new Set(lastFailures.map((f) => f.path));
@@ -834,6 +883,8 @@ export class Agent {
             const names = lastFailures.map((f) => `${f.command}(${displayPath(f.path)})`).join(", ");
             return finish("verify_failed", `${answer}\n\n(검증 명령이 실패한 채로 끝났습니다: ${names})`);
           }
+          // 파일을 바꿨는데 검증할 명령이 하나도 없다(언어 프로필이 없는 폴더 등) — 모델의 "동작할 것입니다"를 믿지 않게
+          if (verifyAttempts === 0 && changed.size > 0 && targets.length === 0) return finish("done", `${answer}\n\n${UNVERIFIED_NOTE}`);
           return finish("done", answer);
         }
 
