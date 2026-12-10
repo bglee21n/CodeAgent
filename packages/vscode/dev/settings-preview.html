@@ -24,7 +24,21 @@ if (params.get("theme") === "hc") document.body.classList.add("hc");
 </script>
 <script type="module">
 await import("/settings.js");
-const f = (key, kind, value, source, extra = {}) => ({ key, kind, value, source, userEditable: true, workspaceEditable: true, ...extra });
+const LABELS = {
+  defaultModel: ["기본 모델", "새 작업에 쓰는 모델 연결. 워크스페이스는 사용자 설정에 있는 모델 중에서만 고릅니다."],
+  models: ["모델 연결", "모델 서버 주소·모델 이름·프로필·토큰 이름 목록."],
+  allowedModels: ["이 폴더에서 쓸 모델", "워크스페이스 전용. 사용자 설정의 모델 목록에서 빼기만 합니다(더할 수 없음)."],
+  "policy.defaultMode": ["기본 모드", "approve: 파일 수정·명령마다 승인. auto: 일반 파일 수정은 진행 뒤 보고."],
+  "policy.allowAuto": ["자동 모드 허용", "끄면 자동 모드를 고를 수 없습니다. 워크스페이스는 끄기만 합니다."],
+  "policy.protectedFiles": ["보호 파일", "자동 모드에서도 수정마다 승인을 받는 파일(glob). 워크스페이스는 더하기만 합니다."],
+  "policy.allowedCommands": ["승인 없이 돌릴 명령", "승인 모드에서도 묻지 않고 돌리는 명령(앞부분 일치). 워크스페이스는 빼기만 합니다."],
+  "files.maxReadLines": ["한 번에 읽는 최대 줄 수", "read_file 과 붙인 맥락의 파일당 줄 수. 워크스페이스는 줄이기만 합니다."],
+  "shell.executable": ["셸 실행 파일", "명령을 돌리는 PowerShell 경로. 사용자 범위에만."],
+  "timeouts.totalMs": ["모델 호출 전체 제한(ms)", "모델 호출 하나의 최대 시간."],
+  "tools.disabled": ["끌 도구", "모델에 내놓지 않을 도구 이름. 워크스페이스는 더하기만 합니다."],
+  "lsp.diagnosticsAfterEdit": ["편집 뒤 진단", "파일을 고친 뒤 편집기 언어 기능이 낸 새 오류를 모델에 알립니다."],
+};
+const f = (key, kind, value, source, extra = {}) => ({ key, kind, value, source, userEditable: true, workspaceEditable: true, ...(LABELS[key] ? { label: LABELS[key][0], description: LABELS[key][1] } : {}), ...extra });
 const state = {
   type: "state", folder: "shop-api", scope: params.get("scope") ?? "user", trusted: params.get("trusted") !== "0",
   userFile: String.raw`C:\Users\kim\AppData\Roaming\CodeAgent\settings.json`, workspaceFile: String.raw`D:\work\shop-api\.vscode\settings.json`,
@@ -35,6 +49,7 @@ const state = {
     f("policy.defaultMode", "enum", "approve", "default", { options: ["approve", "auto"] }),
     f("policy.allowAuto", "boolean", false, "workspace", { workspaceValue: false }),
     f("policy.protectedFiles", "list", ["AGENTS.md", ".vscode/**", "pom.xml"], "workspace", { workspaceValue: ["pom.xml"] }),
+    f("policy.allowedCommands", "list", ["mvn -q test", "npm test"], "user", { userValue: ["mvn -q test", "npm test"], subsetOf: ["mvn -q test", "npm test"] }),
     f("files.maxReadLines", "number", 300, "user", { userValue: 300 }),
     f("shell.executable", "string", "powershell.exe", "default", { workspaceEditable: false }),
     f("timeouts.totalMs", "number", 600000, "default"),

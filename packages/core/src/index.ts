@@ -118,4 +118,5 @@ export * from "./model/gateway.js";
 export * from "./session/project-session.js";
 export * from "./session/attachments.js";
 export * from "./session/inline-edit.js";
+export { settingDoc, type SettingDoc } from "./config/labels.js";
 export * from "./agent/history.js";

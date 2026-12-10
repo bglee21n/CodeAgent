@@ -20,7 +20,7 @@ import * as vscode from "vscode";
 import type { ChatView, FolderView } from "../chat-view.js";
 import type { CoreClient } from "../core/core-client.js";
 import type { Secrets } from "../host/secrets.js";
-import { isFromSettings, parseInput, type FromSettings, type LoginInfo, type ToSettings } from "../model/settings-form.js";
+import { isFromSettings, parseInput, type FromSettings, type LoginInfo, type SettingsValidation, type ToSettings } from "../model/settings-form.js";
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -33,6 +33,7 @@ export class SettingsPanel implements vscode.Disposable {
   private described: ConfigDescribeResult | undefined;
   private templates: TemplateListResult | undefined;
   private issues: Record<string, string[]> = {};
+  private saved: string[] = [];
   private error: string | undefined;
   private readonly disposables: vscode.Disposable[] = [];
 
@@ -120,8 +121,10 @@ export class SettingsPanel implements vscode.Disposable {
       templates: (this.templates?.templates ?? []).map((t) => ({ name: t.name, overridden: t.overridden })),
       patterns: (this.templates?.patterns ?? []).map((p) => ({ name: p.name, title: p.title, overridden: p.overridden })),
       issues: this.issues,
+      ...(this.saved.length === 0 ? {} : { saved: this.saved }),
       ...(this.error === undefined ? {} : { error: this.error }),
     };
+    this.saved = [];
     void this.panel.webview.postMessage(state);
   }
 
@@ -129,8 +132,48 @@ export class SettingsPanel implements vscode.Disposable {
     return this.described?.fields.find((f) => f.key === key);
   }
 
+  /** 입력 글 → 값(빈 글은 그 범위에서 지우기). 모양이 틀리면 문제 */
+  private valueOf(key: string, text: string): { ok: true; value: unknown } | { ok: false; issues: string[] } {
+    const field = this.field(key);
+    if (field === undefined) return { ok: false, issues: [`모르는 설정: ${key}`] };
+    if (text.trim() === "" && field.kind !== "list") return { ok: true, value: undefined };
+    const parsed = parseInput(field, text);
+    return parsed.ok ? { ok: true, value: parsed.value } : { ok: false, issues: [parsed.error] };
+  }
+
+  /** 고치는 중 검증 — 저장하지 않고 문제만 돌려준다 */
+  private async validate(key: string, text: string): Promise<void> {
+    const parsed = this.valueOf(key, text);
+    let issues: string[];
+    if (!parsed.ok) issues = parsed.issues;
+    else {
+      try {
+        const core = await this.core();
+        const check = await core.request<ConfigValidateResult>(Methods.configValidate, { scope: this.scope, key, ...(parsed.value === undefined ? {} : { value: parsed.value }) });
+        issues = check.issues;
+      } catch (error) {
+        issues = [message(error)];
+      }
+    }
+    const m: SettingsValidation = { type: "validation", key, issues };
+    void this.panel?.webview.postMessage(m);
+  }
+
+  /** 아래 저장 막대: 차례로 저장하고 한 번 다시 읽는다 */
+  private async saveAll(items: ReadonlyArray<{ key: string; text: string }>): Promise<void> {
+    for (const item of items) {
+      const parsed = this.valueOf(item.key, item.text);
+      if (!parsed.ok) {
+        this.issues = { ...this.issues, [item.key]: parsed.issues };
+        continue;
+      }
+      if (await this.save(item.key, parsed.value, false)) this.saved.push(item.key);
+    }
+    await this.refresh();
+  }
+
   /** 키 하나 저장(value 가 undefined 면 그 범위에서 지운다) */
-  async save(key: string, value: unknown): Promise<boolean> {
+  async save(key: string, value: unknown, refresh = true): Promise<boolean> {
     const v = this.folder;
     if (v === undefined) return false;
     try {
@@ -138,7 +181,7 @@ export class SettingsPanel implements vscode.Disposable {
       const check = await core.request<ConfigValidateResult>(Methods.configValidate, { scope: this.scope, key, ...(value === undefined ? {} : { value }) });
       if (!check.ok) {
         this.issues = { ...this.issues, [key]: check.issues };
-        await this.post();
+        if (refresh) await this.post();
         return false;
       }
       if (this.scope === "user") {
@@ -150,11 +193,11 @@ export class SettingsPanel implements vscode.Disposable {
       const rest = { ...this.issues };
       delete rest[key];
       this.issues = rest;
-      await this.refresh();
+      if (refresh) await this.refresh();
       return true;
     } catch (error) {
       this.issues = { ...this.issues, [key]: [message(error)] };
-      await this.post();
+      if (refresh) await this.post();
       return false;
     }
   }
@@ -187,6 +230,12 @@ export class SettingsPanel implements vscode.Disposable {
       }
       case "reset":
         await this.save(m.key, undefined);
+        return;
+      case "saveAll":
+        await this.saveAll(m.items);
+        return;
+      case "validate":
+        await this.validate(m.key, m.text);
         return;
       case "openFile": {
         const file = this.scope === "user" ? this.described?.userFile : this.described?.workspaceFile;

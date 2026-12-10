@@ -11,6 +11,7 @@ import { loadSettings, mergeSettings, parseSettings, SettingsError } from "./loa
 import { applyWorkspace, workspaceSection } from "./narrow.js";
 import { DEFAULT_SETTINGS } from "./defaults.js";
 import type { Settings } from "./schema.js";
+import { settingDoc } from "./labels.js";
 
 export type SettingScope = "user" | "workspace";
 export type FieldKind = "boolean" | "number" | "string" | "enum" | "list" | "json";
@@ -31,6 +32,11 @@ export interface SettingField {
   userEditable: boolean;
   /** 워크스페이스 범위에서 바꿀 수 있는지(narrow.ts 가 받는 키) */
   workspaceEditable: boolean;
+  /** 화면 이름·설명(config/labels.ts) */
+  label?: string;
+  description?: string;
+  /** 워크스페이스에서 이 목록 안에서만 고른다(빼기만 — 사용자 설정의 목록) */
+  subsetOf?: string[];
 }
 
 /** 통째로 JSON 으로 보이는 키(속이 깊은 객체) */
@@ -168,6 +174,45 @@ export function describeSettings(input: DescribeInput): SettingField[] {
   if (defaultModel !== undefined) {
     defaultModel.kind = "enum";
     defaultModel.options = effective.settings.models.map((m) => m.id);
+  }
+  // 값이 없을 수 있는 키(선택 항목)도 화면에 낸다
+  const ids = effective.settings.models.map((m) => m.id);
+  const optional: Array<{ key: string; kind: FieldKind; options?: string[] }> = [
+    { key: "routing.plan", kind: "enum", options: ids },
+    { key: "commercial.monthlyLimit", kind: "json" },
+  ];
+  for (const o of optional) {
+    const at = fields.findIndex((f) => f.key === o.key || f.key === o.key.split(".")[0]);
+    const userValue = getPath(userRaw, o.key);
+    const workspaceValue = getPath(ws, o.key);
+    const field: SettingField = {
+      key: o.key,
+      kind: o.kind,
+      ...(o.options === undefined ? {} : { options: o.options }),
+      value: getPath(effective.settings, o.key),
+      source: sourceOf(effective, o.key),
+      ...(userValue === undefined ? {} : { userValue }),
+      ...(workspaceValue === undefined ? {} : { workspaceValue }),
+      userEditable: true,
+      workspaceEditable: false,
+    };
+    if (at >= 0) fields.splice(at, 1, field);
+    else fields.push(field);
+  }
+  // 워크스페이스는 빼기만 하는 목록: 사용자 설정의 목록이 고를 수 있는 범위
+  const subsets: Record<string, string[]> = {
+    allowedModels: user.models.map((m) => m.id),
+    "policy.allowedCommands": user.policy.allowedCommands,
+    "shell.envAllow": user.shell.envAllow,
+  };
+  for (const f of fields) {
+    const doc = settingDoc(f.key);
+    if (doc !== undefined) {
+      f.label = doc.label;
+      f.description = doc.description;
+    }
+    const subset = subsets[f.key];
+    if (subset !== undefined) f.subsetOf = subset;
   }
   return fields;
 }

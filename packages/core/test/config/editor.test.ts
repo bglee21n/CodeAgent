@@ -36,6 +36,21 @@ describe("설정 화면(M22)", () => {
     expect(fields.some((f) => f.key === "version")).toBe(false);
   });
 
+  it("모든 키에 한국어 이름·설명, 선택 항목(계획 모델·월 한도)과 빼기만 하는 목록의 범위(UI 설정 1단계)", () => {
+    writeFileSync(userFile, JSON.stringify({ policy: { allowedCommands: ["mvn -q test"] } }));
+    const fields = describeSettings({ effective: loadLayers({ userFile, projectRoot: project, trusted: true }), projectRoot: project, trusted: true });
+    expect(fields.filter((f) => f.label === undefined || f.description === undefined).map((f) => f.key)).toEqual([]);
+    expect(fields.find((f) => f.key === "routing.plan")).toMatchObject({ kind: "enum", label: "계획 모델", workspaceEditable: false });
+    expect(fields.some((f) => f.key === "routing")).toBe(false);
+    expect(fields.find((f) => f.key === "commercial.monthlyLimit")?.kind).toBe("json");
+    expect(fields.find((f) => f.key === "policy.allowedCommands")?.subsetOf).toEqual(["mvn -q test"]);
+    expect(fields.find((f) => f.key === "allowedModels")?.subsetOf).toEqual(["local-gemma"]);
+    // 선택 항목도 저장 검증을 지난다
+    expect(validateSetting("user", "routing.plan", "local-gemma", ctx()).ok).toBe(true);
+    expect(validateSetting("user", "routing.plan", "없는-모델", ctx()).ok).toBe(false);
+    expect(validateSetting("user", "commercial.monthlyLimit", { currency: "USD", amount: 50 }, ctx()).ok).toBe(true);
+  });
+
   it("신뢰하지 않으면 워크스페이스 파일을 읽지 않는다", () => {
     writeFileSync(path.join(project, ".vscode", "settings.json"), JSON.stringify({ "codeagent.files.maxReadLines": 100 }));
     const fields = describeSettings({ effective: loadLayers({ userFile, projectRoot: project, trusted: false }), projectRoot: project, trusted: false });

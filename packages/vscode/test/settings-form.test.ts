@@ -1,6 +1,6 @@
 import type { SettingField } from "@codeagent/protocol";
 import { describe, expect, it } from "vitest";
-import { editableIn, formatValue, groupFields, parseInput, scopeValue } from "../src/model/settings-form.js";
+import { editableIn, formatValue, groupFields, groupOf, matchesQuery, parseInput, scopeValue } from "../src/model/settings-form.js";
 
 const field = (over: Partial<SettingField>): SettingField => ({
   key: "files.maxReadLines",
@@ -43,5 +43,20 @@ describe("설정 화면 입력", () => {
     const groups = groupFields([field({ key: "shell.maxOutputBytes" }), field({ key: "policy.defaultMode" }), field({ key: "defaultModel" }), field({ key: "allowedModels" })]);
     expect(groups.map((g) => g.group)).toEqual(["모델", "승인 정책", "셸 명령"]);
     expect(groups[0]?.fields.map((f) => f.key)).toEqual(["defaultModel", "allowedModels"]);
+  });
+});
+
+describe("설정 화면 찾기·묶음(UI 설정 1단계)", () => {
+  it("키·이름·설명·묶음 이름에서 모든 낱말을 찾는다", () => {
+    const f = { key: "policy.allowedCommands", label: "승인 없이 돌릴 명령", description: "워크스페이스는 빼기만 합니다." };
+    expect(matchesQuery(f, "")).toBe(true);
+    expect(matchesQuery(f, "명령 빼기")).toBe(true);
+    expect(matchesQuery(f, "allowedcommands")).toBe(true);
+    expect(matchesQuery(f, "승인 정책")).toBe(true);
+    expect(matchesQuery(f, "명령 타임아웃")).toBe(false);
+  });
+
+  it("모든 묶음 이름이 한국어", () => {
+    for (const top of ["tools", "mcp", "lsp", "commercial", "routing"]) expect(groupOf(`${top}.x`)).toMatch(/[가-힣]/);
   });
 });

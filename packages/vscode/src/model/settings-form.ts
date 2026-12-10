@@ -8,6 +8,7 @@ export const GROUP_LABEL: Record<string, string> = {
   defaultModel: "모델",
   allowedModels: "모델",
   models: "모델",
+  routing: "모델",
   profiles: "모델 프로필",
   policy: "승인 정책",
   files: "파일",
@@ -17,8 +18,20 @@ export const GROUP_LABEL: Record<string, string> = {
   checkpoint: "체크포인트",
   vcs: "형상 관리",
   agentsMd: "AGENTS.md",
+  tools: "도구",
+  mcp: "MCP 서버",
+  lsp: "편집기 언어 기능",
+  commercial: "외부(상용) 모델",
   languages: "언어 프로필",
 };
+
+/** 검색: 키·이름·설명에 모든 낱말이 들어 있다 */
+export function matchesQuery(field: Pick<SettingField, "key" | "label" | "description">, query: string): boolean {
+  const words = query.trim().toLowerCase().split(/\s+/).filter((w) => w !== "");
+  if (words.length === 0) return true;
+  const hay = `${field.key} ${field.label ?? ""} ${field.description ?? ""} ${groupOf(field.key)}`.toLowerCase();
+  return words.every((w) => hay.includes(w));
+}
 
 export const SOURCE_LABEL: Record<SettingField["source"], string> = { default: "기본값", user: "사용자", workspace: "워크스페이스" };
 
@@ -125,7 +138,16 @@ export interface ToSettings {
   patterns: (TemplateRow & { title: string })[];
   /** 마지막 저장 결과(키 → 문제) */
   issues: Record<string, string[]>;
+  /** 방금 저장한 키(웹뷰가 고치던 글을 버린다) */
+  saved?: string[];
   error?: string;
+}
+
+/** 확장 → 설정 웹뷰: 고치는 중인 값의 검증 결과(화면 전체를 다시 그리지 않는다) */
+export interface SettingsValidation {
+  type: "validation";
+  key: string;
+  issues: string[];
 }
 
 /** 설정 웹뷰 → 확장 */
@@ -133,6 +155,10 @@ export type FromSettings =
   | { type: "ready" }
   | { type: "scope"; scope: SettingScope }
   | { type: "save"; key: string; text: string }
+  /** 아래 저장 막대: 고친 키를 한 번에 */
+  | { type: "saveAll"; items: Array<{ key: string; text: string }> }
+  /** 고치는 중 검증(저장하지 않는다) */
+  | { type: "validate"; key: string; text: string }
   | { type: "reset"; key: string }
   | { type: "openFile" }
   | { type: "login"; model: string }

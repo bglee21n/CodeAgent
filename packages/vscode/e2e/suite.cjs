@@ -291,6 +291,9 @@ exports.run = async function run() {
       assert.equal(field(key).workspaceEditable, false, key);
     }
     for (const key of ["tools.disabled", "mcp.disabled", "lsp.diagnosticsAfterEdit"]) assert.equal(field(key).workspaceEditable, true, key);
+    // UI 설정 1단계: 모든 항목에 한국어 이름·설명
+    assert.deepEqual(fields.filter((f) => !f.label || !f.description).map((f) => f.key), []);
+    assert.equal(field("routing.plan").label, "계획 모델");
     const patterns = api.settings.templates?.patterns ?? [];
     for (const name of ["transaction", "dataset-loop", "grid-bind"]) assert.ok(patterns.some((p) => p.name === name), `넥사크로 패턴 ${name} 이 없습니다`);
   });

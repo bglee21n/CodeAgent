@@ -23,3 +23,25 @@ select.input { background: var(--vscode-dropdown-background); color: var(--vscod
 .btn.primary:hover { background: var(--vscode-button-hoverBackground); }
 .btn.secondary { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
 .btn:focus-visible, .input:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+
+/* UI 설정 1단계: 이름·설명·검색·목록 편집·저장 막대 */
+#app { padding-bottom: 72px; }
+.head .label { font-weight: 600; }
+.head code.key { font-weight: normal; font-size: 0.88em; color: var(--vscode-descriptionForeground); }
+.desc { font-size: 0.92em; overflow-wrap: anywhere; }
+.field { border-left: 2px solid transparent; padding-left: 8px; margin-left: -10px; }
+.field.dirty { border-left-color: var(--vscode-focusBorder); }
+.field[hidden], .group[hidden] { display: none; }
+.input.search { max-width: 420px; }
+.info.ok { color: var(--vscode-charts-green); font-size: 0.92em; }
+.list-editor, .list-rows { display: flex; flex-direction: column; gap: 3px; max-width: 640px; }
+.list-row { display: flex; gap: 4px; align-items: center; }
+.list-row .input { flex: 1 1 auto; }
+.icon-btn { border: none; background: transparent; color: var(--vscode-foreground); cursor: pointer; padding: 1px 6px; border-radius: 3px; }
+.icon-btn:hover { background: var(--vscode-toolbar-hoverBackground); }
+.btn.small { padding: 1px 8px; font-size: 0.92em; align-self: flex-start; }
+.subset { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.check { display: inline-flex; gap: 4px; align-items: center; font-family: var(--vscode-editor-font-family); }
+.mono { font-family: var(--vscode-editor-font-family); }
+.savebar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 8px; align-items: center; justify-content: flex-end; padding: 8px 16px; background: var(--vscode-editorWidget-background, var(--vscode-editor-background)); border-top: 1px solid var(--vscode-focusBorder); box-shadow: 0 -2px 6px var(--vscode-widget-shadow, transparent); }
+.savebar .count { margin-right: auto; }
