@@ -77,3 +77,13 @@ table.usage tr.total td { font-weight: 600; }
 .limit .fill { display: block; height: 100%; background: var(--vscode-charts-green); }
 .limit.warn .fill { background: var(--vscode-editorWarning-foreground); }
 .btn:disabled { opacity: 0.5; cursor: default; }
+
+/* UI 설정 3단계: AGENTS.md 계층·연결·표시 */
+.meter { display: inline-block; width: 120px; height: 6px; border-radius: 3px; background: var(--vscode-input-background); overflow: hidden; border: 1px solid var(--vscode-panel-border, transparent); flex: 0 0 auto; }
+.meter .fill { display: block; height: 100%; background: var(--vscode-charts-green); }
+.meter.warn .fill { background: var(--vscode-editorWarning-foreground); }
+.agents-list { display: flex; flex-direction: column; gap: 4px; }
+.agents-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.agents-row .mono { min-width: 14em; }
+.note.warn { color: var(--vscode-editorWarning-foreground); }
+.check.plain { font-family: inherit; }

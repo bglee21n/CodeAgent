@@ -27,7 +27,30 @@ export type ToWebview = {
   contextBudget?: number;
   /** 등급 × 모드 → 동작(코어의 표, 읽기 전용) */
   policy?: Record<Grade, Record<Mode, PolicyAction>>;
+  /** 화면 표시(설정 화면 고급 탭 — 확장의 globalState, VS Code 설정이 아니다) */
+  display?: DisplayPrefs;
 };
+
+export interface DisplayPrefs {
+  fontSize: "small" | "normal" | "large";
+  /** 코드 블록 줄 바꿈 */
+  wrapCode: boolean;
+  /** 모델 추론을 펼쳐 둔다 */
+  reasoningOpen: boolean;
+}
+
+export const DEFAULT_DISPLAY: DisplayPrefs = { fontSize: "normal", wrapCode: false, reasoningOpen: false };
+
+/** globalState 에서 읽은 값 → 모양을 맞춘다(모르는 값은 기본) */
+export function normalizeDisplay(raw: unknown): DisplayPrefs {
+  const r = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  const size = r["fontSize"];
+  return {
+    fontSize: size === "small" || size === "large" ? size : "normal",
+    wrapCode: r["wrapCode"] === true,
+    reasoningOpen: r["reasoningOpen"] === true,
+  };
+}
 
 export interface Choice<T> {
   value: T;

@@ -2,7 +2,8 @@
  * 설정 화면(3단계 계획 M22)의 입력 변환·묶음·웹뷰 메시지 — VS Code 없이 시험한다.
  * 값을 고를 수 있는지·넓히는지는 코어가 판단한다(config/validate). 여기서는 글 ↔ 값 변환만 한다.
  */
-import type { Grade, Mode, ModelCheckResult, PolicyAction, SettingField, SettingScope, UsageSummaryResult } from "@codeagent/protocol";
+import type { Grade, McpTestResult, Mode, ModelCheckResult, PolicyAction, ProjectStatusResult, SettingField, SettingScope, UsageSummaryResult } from "@codeagent/protocol";
+import type { DisplayPrefs } from "./messages.js";
 
 /** 설정 화면 탭(UI 설정 2단계) */
 export type SettingsTab = "models" | "approval" | "files" | "rules" | "connection" | "usage" | "advanced";
@@ -220,6 +221,11 @@ export interface ToSettings {
   folderPath?: string;
   /** 모델 추가 칸의 오류 */
   formError?: string;
+  /** UI 설정 3단계: AGENTS.md 계층·넥사크로 색인, MCP 시험, 게이트웨이 대기열, 화면 표시 */
+  project?: ProjectStatusResult;
+  mcp?: McpTestResult | { running: true };
+  queues?: Record<string, string[] | { running: true }>;
+  display?: DisplayPrefs;
   /** 마지막 저장 결과(키 → 문제) */
   issues: Record<string, string[]>;
   /** 방금 저장한 키(웹뷰가 고치던 글을 버린다) */
@@ -247,6 +253,10 @@ export type FromSettings =
   | { type: "removeModel"; id: string }
   | { type: "addModel"; api: "openai" | "anthropic"; baseUrl: string; model: string; id: string; external: boolean; cost: string }
   | { type: "usage"; month: string }
+  | { type: "openAgentsMd"; file: string }
+  | { type: "mcpTest" }
+  | { type: "queue"; model: string }
+  | { type: "display"; display: DisplayPrefs }
   | { type: "reset"; key: string }
   | { type: "openFile" }
   | { type: "login"; model: string }

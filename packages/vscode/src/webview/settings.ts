@@ -448,9 +448,117 @@ function loginSection(state: ToSettings): HTMLElement {
     const actions = el("div", "actions");
     actions.append(button(l.stored ? "다시 로그인" : "로그인", () => send({ type: "login", model: l.model }), "btn primary small"));
     if (l.stored) actions.append(button("로그아웃", () => send({ type: "logout", secret: l.secret }), "btn secondary small"));
+    const q = state.queues?.[l.model];
+    const busy = q !== undefined && !Array.isArray(q);
+    const queue = button("대기열 보기", () => send({ type: "queue", model: l.model }), "btn secondary small");
+    queue.disabled = busy;
+    actions.append(queue);
     row.append(actions);
+    if (busy) row.append(el("div", "note", "대기열을 묻는 중…"));
+    else if (Array.isArray(q)) for (const line of q) row.append(el("div", "note mono", line));
     box.append(row);
   }
+  return box;
+}
+
+function meter(ratio: number, warn: boolean): HTMLElement {
+  const m = el("span", `meter${warn ? " warn" : ""}`);
+  const fill = el("span", "fill");
+  fill.style.width = `${Math.round(Math.min(1, ratio) * 100)}%`;
+  m.append(fill);
+  return m;
+}
+
+/** AGENTS.md 계층(루트·서브 프로젝트)과 크기 */
+function agentsMdSection(state: ToSettings): HTMLElement {
+  const p = state.project?.agentsMd;
+  const box = section("이 폴더의 AGENTS.md", "작업마다 루트와 서브 프로젝트의 AGENTS.md 를 읽습니다. 파일 상한을 넘으면 원문 그대로 둘 절 밖은 요약해서 넣습니다.");
+  if (p === undefined) {
+    box.append(el("div", "note", "코어가 시작되면 보입니다."));
+    return box;
+  }
+  const total = el("div", "limit");
+  total.append(el("span", undefined, "전체"), meter(p.total / p.totalLimit, p.total > p.totalLimit), el("span", undefined, `${p.total.toLocaleString()} / ${p.totalLimit.toLocaleString()}자`));
+  box.append(total);
+  const list = el("div", "agents-list");
+  for (const f of p.files) {
+    const row = el("div", "agents-row");
+    const name = el("span", "mono", f.file);
+    name.title = f.languages.length === 0 ? "" : `언어: ${f.languages.join(", ")}`;
+    row.append(name);
+    if (f.ignored) row.append(el("span", "note", ".agentignore 대상 — 읽지 않음"));
+    else if (!f.exists) {
+      row.append(el("span", "note", "없음"));
+      row.append(button("만들기", () => send({ type: "openAgentsMd", file: f.file }), "btn secondary small"));
+    } else {
+      row.append(meter(f.chars / p.fileLimit, f.chars > p.fileLimit), el("span", `note${f.chars > p.fileLimit ? " warn" : ""}`, `${f.chars.toLocaleString()} / ${p.fileLimit.toLocaleString()}자${f.chars > p.fileLimit ? " — 요약됨" : ""}`));
+      row.append(button("열기", () => send({ type: "openAgentsMd", file: f.file }), "btn secondary small"));
+    }
+    list.append(row);
+  }
+  box.append(list);
+  return box;
+}
+
+function mcpSection(state: ToSettings): HTMLElement {
+  const box = section("MCP 서버 연결", "켠 서버를 띄워 도구 목록을 받아 봅니다(띄운 서버는 다음 작업이 그대로 씁니다).");
+  const servers = namesOf(state.fields.find((f) => f.key === "mcp.servers")?.value, "id");
+  if (servers.length === 0) {
+    box.append(el("div", "note", "등록한 MCP 서버가 없습니다(고급 탭의 mcp.servers)."));
+    return box;
+  }
+  const running = state.mcp !== undefined && "running" in state.mcp;
+  const test = button(running ? "시험 중…" : "연결 시험", () => send({ type: "mcpTest" }), "btn secondary small");
+  test.disabled = running;
+  box.append(test);
+  if (state.mcp !== undefined && !("running" in state.mcp)) {
+    for (const sv of state.mcp.servers) {
+      const row = el("div", "field");
+      const ok = !sv.disabled && sv.tools.length > 0;
+      row.append(el("div", `head${ok ? "" : ""}`, `${sv.disabled ? "⊘" : ok ? "✓" : "✗"} ${sv.id}${sv.disabled ? " — 꺼짐" : ` — 도구 ${sv.tools.length}개`}`));
+      if (sv.tools.length > 0) row.append(el("div", "note mono", sv.tools.join(", ")));
+      for (const n of sv.notices) row.append(el("div", "info error", n));
+      box.append(row);
+    }
+  }
+  return box;
+}
+
+function nexacroSection(state: ToSettings): HTMLElement | undefined {
+  const n = state.project?.nexacro;
+  if (n === undefined || (!n.project && !n.indexed)) return undefined;
+  const box = section("넥사크로 문서 색인", "search_nexacro_docs 도구가 찾는 문서 색인입니다. 만들기·다시 만들기는 CLI 에서: codeagent nexacro index <문서 폴더>");
+  if (!n.indexed) box.append(el("div", "note warn", "색인이 없습니다 — 넥사크로 작업에서 문서 찾기 도구를 싣지 않습니다."));
+  else box.append(el("div", "note", `파일 ${n.files ?? 0}개 · 만든 때 ${n.createdAt?.replace("T", " ").slice(0, 16) ?? "?"}${n.roots === undefined || n.roots.length === 0 ? "" : ` · ${n.roots.join(", ")}`}`));
+  return box;
+}
+
+function displaySection(state: ToSettings): HTMLElement {
+  const d = state.display ?? { fontSize: "normal", wrapCode: false, reasoningOpen: false };
+  const box = section("채팅 화면 표시", "이 PC 의 VS Code 에만 저장됩니다(설정 파일이 아님). 바로 바뀝니다.");
+  const size = el("select", "input narrow");
+  for (const [v, t] of [["small", "작게"], ["normal", "보통"], ["large", "크게"]] as const) {
+    const o = el("option", undefined, t);
+    o.value = v;
+    o.selected = d.fontSize === v;
+    size.append(o);
+  }
+  size.setAttribute("aria-label", "글자 크기");
+  size.addEventListener("change", () => send({ type: "display", display: { ...d, fontSize: size.value as typeof d.fontSize } }));
+  const row = el("div", "form-grid");
+  row.append(el("label", "form-label", "글자 크기"), size);
+  const check = (label: string, on: boolean, change: (v: boolean) => void): void => {
+    const l = el("label", "check plain");
+    const c = el("input");
+    c.type = "checkbox";
+    c.checked = on;
+    c.addEventListener("change", () => change(c.checked));
+    l.append(c, el("span", undefined, label));
+    row.append(el("span"), l);
+  };
+  check("코드 블록·도구 출력 줄 바꿈", d.wrapCode, (v) => send({ type: "display", display: { ...d, wrapCode: v } }));
+  check("모델 추론 펼쳐 두기", d.reasoningOpen, (v) => send({ type: "display", display: { ...d, reasoningOpen: v } }));
+  box.append(row);
   return box;
 }
 
@@ -622,12 +730,21 @@ function render(state: ToSettings): void {
         genericGroups("approval");
         break;
       case "rules":
+        root.append(agentsMdSection(state));
         genericGroups("rules");
         root.append(...rulesSections(state));
         break;
-      case "connection":
+      case "connection": {
         if (state.logins.length > 0) root.append(loginSection(state));
+        root.append(mcpSection(state));
+        const nx = nexacroSection(state);
+        if (nx !== undefined) root.append(nx);
         genericGroups("connection");
+        break;
+      }
+      case "advanced":
+        root.append(displaySection(state));
+        genericGroups("advanced");
         break;
       case "usage":
         root.append(usageSection(state));

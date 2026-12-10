@@ -26,7 +26,7 @@ import type { CoreClient } from "./core/core-client.js";
 import { ChatState } from "./model/chat-state.js";
 import { effective, modeItems, modelItems, reasoningItems } from "./model/status-model.js";
 import { pickContext, selectionChip, type ChipInput } from "./host/context.js";
-import { isFromWebview, type FromWebview, type ToWebview, type ToWebviewCommand } from "./model/messages.js";
+import { isFromWebview, normalizeDisplay, type DisplayPrefs, type FromWebview, type ToWebview, type ToWebviewCommand } from "./model/messages.js";
 import type { Sessions } from "./sessions.js";
 import { CHECKPOINT_SCHEME, type VirtualDocs } from "./virtual-docs.js";
 
@@ -62,6 +62,8 @@ export interface ApprovalUi {
   /** 명령 승인 카드에 붙일 저장하지 않은 파일 수(M23) */
   dirtyCount?(folder: vscode.WorkspaceFolder): number;
 }
+
+const DISPLAY_KEY = "codeagent.display";
 
 function budgetOf(budget: number | undefined): { contextBudget?: number } {
   return budget === undefined ? {} : { contextBudget: budget };
@@ -620,6 +622,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
       trusted: vscode.workspace.isTrusted,
       core: v?.core ?? "stopped",
       chat: v?.state.snapshot() ?? { busy: false, entries: [] },
+      display: this.display,
       ...(v === undefined ? {} : { folder: v.folder.uri.toString() }),
       ...(v?.coreError === undefined ? {} : { coreError: v.coreError }),
       ...(v?.selection === undefined ? {} : { selection: v.selection }),
@@ -632,6 +635,16 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
           }),
     };
     void this.view.webview.postMessage(message);
+  }
+
+  /** 화면 표시(UI 설정 3단계) — 확장의 globalState */
+  get display(): DisplayPrefs {
+    return normalizeDisplay(this.context.globalState.get(DISPLAY_KEY));
+  }
+
+  async setDisplay(prefs: DisplayPrefs): Promise<void> {
+    await this.context.globalState.update(DISPLAY_KEY, normalizeDisplay(prefs));
+    this.post(true);
   }
 
   /** 상태바(M21)가 쓰는 선택 갱신 */

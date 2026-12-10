@@ -111,6 +111,8 @@ import {
   UsageSummaryParamsSchema,
   type ModelCheckResult,
   type UsageSummaryResult,
+  type ProjectStatusResult,
+  type McpTestResult,
   type InlineEditResult,
   type CheckpointCreateResult,
   CheckpointRestoreFileParamsSchema,
@@ -268,6 +270,11 @@ export class CoreServer {
     handle(Methods.taskDelete, (p) => this.taskDelete(p));
     handle(Methods.checkpointCreate, (p) => this.checkpointCreate(p));
     handle(Methods.usageSummary, (p) => this.usageSummary(p));
+    handle(Methods.projectStatus, (): ProjectStatusResult => this.requireSession().projectStatus());
+    handle(Methods.mcpTest, async (): Promise<McpTestResult> => {
+      await this.refreshSecrets();
+      return { servers: await this.requireSession().mcpTest() };
+    });
     connection.onRequest(Methods.modelCheck, async (params: unknown, token) => {
       const controller = new AbortController();
       const sub = token.onCancellationRequested(() => controller.abort());

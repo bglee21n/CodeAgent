@@ -142,12 +142,20 @@ function diffBlock(text: string): HTMLElement {
   return pre;
 }
 
-function details(id: string, summary: HTMLElement, body: HTMLElement[]): HTMLElement {
+/** 표시 설정으로 펼쳐 둔 것을 사용자가 접었다 */
+const closed = new Set<string>();
+
+function details(id: string, summary: HTMLElement, body: HTMLElement[], openByDefault = false): HTMLElement {
   const d = el("details", "fold");
-  d.open = opened.has(id);
+  d.open = opened.has(id) || (openByDefault && !closed.has(id));
   d.addEventListener("toggle", () => {
-    if (d.open) opened.add(id);
-    else opened.delete(id);
+    if (d.open) {
+      opened.add(id);
+      closed.delete(id);
+    } else {
+      opened.delete(id);
+      closed.add(id);
+    }
     vscode.setState({ opened: [...opened] });
   });
   const s = el("summary");
@@ -217,7 +225,7 @@ function renderEntry(e: Entry, readOnly: boolean): HTMLElement {
     case "assistant":
       return markdown(e.text, "assistant");
     case "reasoning":
-      return details(e.id, el("span", "muted", "추론"), [el("pre", "out", e.text)]);
+      return details(e.id, el("span", "muted", "추론"), [el("pre", "out", e.text)], last?.display?.reasoningOpen === true);
     case "tool": {
       const icon = { running: "⋯", ok: "✓", fail: "✗", denied: "⊘", deferred: "↺" }[e.status];
       const head = el("span", `tool ${e.status}`);
@@ -545,6 +553,9 @@ function render(state: ToWebview): void {
   last = state;
   const root = document.getElementById("app");
   if (root === null) return;
+  // 표시 설정(UI 설정 3단계): 글자 크기·코드 줄 바꿈
+  document.body.dataset["size"] = state.display?.fontSize ?? "normal";
+  document.body.classList.toggle("wrap-code", state.display?.wrapCode === true);
   const log = document.getElementById("log");
   const nearBottom = log === null || log.scrollHeight - log.scrollTop - log.clientHeight < 40;
   const draft = (document.getElementById("goal") as HTMLTextAreaElement | null)?.value ?? "";

@@ -14,6 +14,9 @@ import {
   type ConfigModelRemoveResult,
   type ModelCheckResult,
   type UsageSummaryResult,
+  type McpTestResult,
+  type ProjectStatusResult,
+  type QueueStatusResult,
   type ConfigDescribeResult,
   type ConfigValidateResult,
   type SettingField,
@@ -27,6 +30,11 @@ import type { CoreClient } from "../core/core-client.js";
 import type { Secrets } from "../host/secrets.js";
 import { describeCost, isFromSettings, parseInput, type FromSettings, type LoginInfo, type ModelCard, type SettingsValidation, type ToSettings } from "../model/settings-form.js";
 import { parseCost } from "../host/models.js";
+
+function queueLines(q: QueueStatusResult): string[] {
+  if (q.kind === "unauthorized" || q.kind === "unreachable") return [q.message, ...q.lines];
+  return q.lines.length > 0 ? q.lines : [q.kind === "not_gateway" ? "게이트웨이가 아닙니다(직접 접속 — 순번 없음)" : "대기 없음"];
+}
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -45,6 +53,9 @@ export class SettingsPanel implements vscode.Disposable {
   private usage: UsageSummaryResult | undefined;
   private usageMonth: string | undefined;
   private formError: string | undefined;
+  private project: ProjectStatusResult | undefined;
+  private mcp: McpTestResult | { running: true } | undefined;
+  private queues: Record<string, string[] | { running: true }> = {};
   private error: string | undefined;
   private readonly disposables: vscode.Disposable[] = [];
 
@@ -102,6 +113,7 @@ export class SettingsPanel implements vscode.Disposable {
       this.templates = await core.request<TemplateListResult>(Methods.templateList, {});
       this.registered = (await core.request<ConfigModelListResult>(Methods.configModelList, {})).models;
       this.usage = await core.request<UsageSummaryResult>(Methods.usageSummary, this.usageMonth === undefined ? {} : { month: this.usageMonth }).catch(() => undefined);
+      this.project = await core.request<ProjectStatusResult>(Methods.projectStatus, {}).catch(() => undefined);
       this.error = undefined;
     } catch (error) {
       this.error = `설정을 읽지 못했습니다: ${message(error)}`;
@@ -238,6 +250,10 @@ export class SettingsPanel implements vscode.Disposable {
       ...(this.usage === undefined ? {} : { usage: this.usage }),
       folderPath: this.folder.folder.uri.fsPath,
       ...(this.formError === undefined ? {} : { formError: this.formError }),
+      ...(this.project === undefined ? {} : { project: this.project }),
+      ...(this.mcp === undefined ? {} : { mcp: this.mcp }),
+      queues: this.queues,
+      display: this.chat.display,
       ...(this.saved.length === 0 ? {} : { saved: this.saved }),
       ...(this.error === undefined ? {} : { error: this.error }),
     };
@@ -367,6 +383,34 @@ export class SettingsPanel implements vscode.Disposable {
         this.usageMonth = m.month;
         await this.refresh();
         return;
+      case "openAgentsMd":
+        await this.openAgentsMd(m.file);
+        return;
+      case "mcpTest":
+        this.mcp = { running: true };
+        await this.post();
+        try {
+          this.mcp = await (await this.core()).request<McpTestResult>(Methods.mcpTest, {});
+        } catch (error) {
+          this.mcp = { servers: [{ id: "(시험 실패)", disabled: false, tools: [], notices: [message(error)] }] };
+        }
+        await this.post();
+        return;
+      case "queue":
+        this.queues = { ...this.queues, [m.model]: { running: true } };
+        await this.post();
+        try {
+          const q = await (await this.core()).queueStatus(m.model);
+          this.queues = { ...this.queues, [m.model]: queueLines(q) };
+        } catch (error) {
+          this.queues = { ...this.queues, [m.model]: [message(error)] };
+        }
+        await this.post();
+        return;
+      case "display":
+        await this.chat.setDisplay(m.display);
+        await this.post();
+        return;
       case "openFile": {
         const file = this.scope === "user" ? this.described?.userFile : this.described?.workspaceFile;
         if (file !== undefined && file !== "") await vscode.window.showTextDocument(vscode.Uri.file(file)).then(undefined, (e: unknown) => vscode.window.showErrorMessage(`CodeAgent: 파일을 열지 못했습니다 — ${message(e)}`));
@@ -386,6 +430,20 @@ export class SettingsPanel implements vscode.Disposable {
       case "initAgentsMd":
         await this.initAgentsMd();
         return;
+    }
+  }
+
+  /** AGENTS.md 열기 — 없으면 만들기(파일마다 diff 승인)를 권한다 */
+  private async openAgentsMd(file: string): Promise<void> {
+    const v = this.folder;
+    if (v === undefined || file.split("/").includes("..")) return;
+    const uri = vscode.Uri.joinPath(v.folder.uri, ...file.split("/"));
+    try {
+      await vscode.workspace.fs.stat(uri);
+      await vscode.window.showTextDocument(uri);
+    } catch {
+      const ok = await vscode.window.showInformationMessage(`${file} 이 없습니다. 이 폴더의 AGENTS.md 초안을 만들까요?(파일마다 diff 승인)`, "초안 만들기");
+      if (ok === "초안 만들기") await this.initAgentsMd(v);
     }
   }
 

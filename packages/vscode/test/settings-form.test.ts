@@ -1,4 +1,5 @@
 import type { SettingField } from "@codeagent/protocol";
+import { DEFAULT_DISPLAY, normalizeDisplay } from "../src/model/messages.js";
 import { describe, expect, it } from "vitest";
 import { describeCost, editableIn, formatValue, groupFields, groupOf, matchesQuery, namesOf, parseInput, scopeValue, tabOf, toggleInList } from "../src/model/settings-form.js";
 
@@ -83,5 +84,13 @@ describe("설정 화면 탭·켜고 끄기(UI 설정 2단계)", () => {
     expect(namesOf([{ name: "t1" }, { name: 2 }, null, { name: "t2" }], "name")).toEqual(["t1", "t2"]);
     expect(describeCost({ currency: "USD", inputPer1M: 3, outputPer1M: 15, cachedInputPer1M: 0.3 })).toBe("입력 3 · 출력 15 · 캐시 0.3 USD / 1M 토큰");
     expect(describeCost({ currency: "USD" })).toBeUndefined();
+  });
+});
+
+describe("채팅 화면 표시(UI 설정 3단계)", () => {
+  it("globalState 값의 모양을 맞추고 모르는 값은 기본", () => {
+    expect(normalizeDisplay(undefined)).toEqual(DEFAULT_DISPLAY);
+    expect(normalizeDisplay({ fontSize: "large", wrapCode: true, reasoningOpen: "yes" })).toEqual({ fontSize: "large", wrapCode: true, reasoningOpen: false });
+    expect(normalizeDisplay({ fontSize: "huge" }).fontSize).toBe("normal");
   });
 });

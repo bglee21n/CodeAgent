@@ -27,6 +27,11 @@ import { DEFAULT_ATTACHMENT_CHARS, renderAttachments, type Attachment, type Rend
 import { INLINE_EDIT_MAX_CHARS, extractReplacement, inlineEditMessages, type InlineEditRequest } from "./inline-edit.js";
 import { callCost } from "../model/cost.js";
 import { projectId } from "../paths.js";
+import { detectSubprojects } from "../project/subprojects.js";
+import { readAgentsMdAt } from "../project/agents-md.js";
+import { AGENTS_MD_TOTAL_CHARS } from "../config/schema.js";
+import { loadNexacroIndex } from "../nexacro/index-store.js";
+import { mcpToolName } from "../mcp/hub.js";
 import { AGENTS_MD_FILE_CHARS } from "../config/schema.js";
 import { applyRuleCandidate, ruleTargets, type ApplyRuleResult } from "../rules/apply.js";
 import type { RuleCandidate } from "../rules/candidates.js";
@@ -133,6 +138,16 @@ function modelLabel(model: ResolvedModel): string {
 export function meterOf(model: ResolvedModel): ModelMeter {
   const c = model.connection;
   return { id: c.id, external: c.external, ...(c.cost === undefined ? {} : { cost: c.cost }) };
+}
+
+export interface ProjectStatus {
+  agentsMd: {
+    files: Array<{ dir: string; file: string; languages: string[]; exists: boolean; ignored: boolean; chars: number }>;
+    fileLimit: number;
+    totalLimit: number;
+    total: number;
+  };
+  nexacro: { project: boolean; indexed: boolean; createdAt?: string; files?: number; roots?: string[] };
 }
 
 export class ProjectSession {
@@ -438,6 +453,50 @@ export class ProjectSession {
     } catch (error) {
       return { ok: false, model: model.connection.id, ms: Date.now() - started, error: error instanceof Error ? error.message : String(error) };
     }
+  }
+
+  /**
+   * 설정 화면의 규칙·연결 탭(UI 설정 3단계): AGENTS.md 계층(루트·서브 프로젝트)과 크기, 넥사크로 색인 상태.
+   * 크기 상한은 기본 모델 프로필의 파일 상한·작업 전체 상한(PRD 7.5).
+   */
+  projectStatus(): ProjectStatus {
+    const settings = this.current.settings;
+    const fs = new ProjectFs(this.options.projectRoot, { files: settings.files });
+    const subs = detectSubprojects(fs, settings).subprojects;
+    const dirs = [{ dir: "", languages: subs.find((x) => x.path === "")?.languages ?? [] }, ...subs.filter((x) => x.path !== "").map((x) => ({ dir: x.path, languages: x.languages }))];
+    const files = dirs.map((d) => {
+      const read = readAgentsMdAt(fs, d.dir);
+      const file = d.dir === "" ? "AGENTS.md" : `${d.dir}/AGENTS.md`;
+      return { dir: d.dir, file, languages: d.languages, exists: read.kind === "ok", ignored: read.kind === "ignored", chars: read.kind === "ok" ? read.text.length : 0 };
+    });
+    let fileLimit = AGENTS_MD_FILE_CHARS;
+    try {
+      fileLimit = resolveModel(settings).profile.agentsMdFileChars ?? AGENTS_MD_FILE_CHARS;
+    } catch {
+      // 모델을 못 고르면 기본 상한
+    }
+    const index = loadNexacroIndex(this.dirs.dataDir);
+    const nexacro = subs.some((x) => x.languages.includes("nexacro"));
+    return {
+      agentsMd: { files, fileLimit, totalLimit: AGENTS_MD_TOTAL_CHARS, total: files.reduce((a, f) => a + f.chars, 0) },
+      nexacro: { project: nexacro, indexed: index !== undefined, ...(index === undefined ? {} : { createdAt: index.createdAt, files: index.files.length, roots: index.roots.map((r) => r.root) }) },
+    };
+  }
+
+  /** MCP 연결 시험(UI 설정 3단계): 켠 서버를 띄워 도구 목록을 받는다(작업과 같은 서버 관리자 — 띄운 서버는 다음 작업이 쓴다) */
+  async mcpTest(): Promise<Array<{ id: string; disabled: boolean; tools: string[]; notices: string[] }>> {
+    const settings = this.current.settings;
+    const disabled = new Set(settings.mcp.disabled);
+    const result = settings.mcp.servers.some((x) => !disabled.has(x.id)) ? await this.hub().tools(settings) : { tools: [], notices: [] as string[] };
+    return settings.mcp.servers.map((server) => {
+      const prefix = mcpToolName(server.id, "");
+      return {
+        id: server.id,
+        disabled: disabled.has(server.id),
+        tools: result.tools.filter((t) => t.name.startsWith(prefix)).map((t) => t.name.slice(prefix.length)),
+        notices: result.notices.filter((n) => n.includes(`MCP 서버 ${server.id}`)),
+      };
+    });
   }
 
   async attachments(items: readonly Attachment[]): Promise<RenderedAttachments> {

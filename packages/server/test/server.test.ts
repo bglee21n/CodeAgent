@@ -971,3 +971,22 @@ describe.runIf(process.platform === "win32")("연결 확인·사용량(UI 설정
     expect(empty.all.calls).toBe(0);
   }, 30000);
 });
+
+describe("규칙·연결 탭(UI 설정 3단계)", () => {
+  it("project/status 는 AGENTS.md 계층과 크기, mcp/test 는 서버별 도구", async () => {
+    model = await startFakeServer(say("x"));
+    writeSettings(model.url);
+    writeFileSync(path.join(project, "AGENTS.md"), "# 규칙\n- 한국어로\n");
+    const client = connect();
+    await initialize(client);
+    const status: { agentsMd: { files: Array<{ file: string; exists: boolean; chars: number }>; fileLimit: number; totalLimit: number; total: number }; nexacro: { indexed: boolean } } =
+      await client.conn.sendRequest(Methods.projectStatus, {});
+    expect(status.agentsMd.files[0]).toMatchObject({ file: "AGENTS.md", exists: true });
+    expect(status.agentsMd.total).toBe(status.agentsMd.files[0]?.chars);
+    expect(status.agentsMd.fileLimit).toBeGreaterThan(0);
+    expect(status.nexacro.indexed).toBe(false);
+    const mcp: { servers: unknown[] } = await client.conn.sendRequest(Methods.mcpTest, {});
+    expect(mcp.servers).toEqual([]);
+    expect(model.requests).toHaveLength(0);
+  }, 30000);
+});

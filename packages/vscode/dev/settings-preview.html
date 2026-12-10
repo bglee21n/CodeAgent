@@ -76,6 +76,11 @@ const state = {
   policy: { read: { approve: "auto", auto: "auto" }, write: { approve: "ask", auto: "report" }, write_protected: { approve: "ask", auto: "ask" }, verify: { approve: "auto", auto: "auto" }, exec: { approve: "ask", auto: "ask" }, network: { approve: "ask", auto: "ask" }, destructive: { approve: "ask", auto: "ask" } },
   usage: { month: "2026-12", months: ["2026-11", "2026-12"], all: { calls: 182, promptTokens: 2314000, completionTokens: 91200, cachedPromptTokens: 1200000, costs: { USD: 3.42 } }, external: { calls: 20, promptTokens: 410000, completionTokens: 12000, cachedPromptTokens: 0, costs: { USD: 3.42 } },
     byModel: { "server-qwen": { calls: 150, promptTokens: 1800000, completionTokens: 76000, cachedPromptTokens: 1200000, costs: {} }, claude: { calls: 20, promptTokens: 410000, completionTokens: 12000, cachedPromptTokens: 0, costs: { USD: 3.42 } }, "local-gemma": { calls: 12, promptTokens: 104000, completionTokens: 3200, cachedPromptTokens: 0, costs: {} } }, limit: { currency: "USD", amount: 5 } },
+  project: { agentsMd: { files: [{ dir: "", file: "AGENTS.md", languages: ["java-maven"], exists: true, ignored: false, chars: 3100 }, { dir: "api", file: "api/AGENTS.md", languages: ["java-maven"], exists: true, ignored: false, chars: 9400 }, { dir: "ui", file: "ui/AGENTS.md", languages: ["nexacro"], exists: false, ignored: false, chars: 0 }], fileLimit: 8000, totalLimit: 24000, total: 12500 },
+    nexacro: { project: true, indexed: true, createdAt: "2026-12-02T09:12:00.000Z", files: 1842, roots: [String.raw`D:\docs\nexacro-n`] } },
+  mcp: { servers: [{ id: "codes", disabled: false, tools: ["lookup_code", "list_codes"], notices: [] }] },
+  queues: { "server-qwen": ["순번 2 / 대기 1명", "이번 달 사용 41,200 토큰"] },
+  display: { fontSize: "normal", wrapCode: true, reasoningOpen: false },
   folderPath: String.raw`D:\work\shop-api`,
   issues: params.get("issues") === "1" ? { "files.maxReadLines": ["files.maxReadLines: 사용자 설정(300)보다 큰 값은 쓸 수 없습니다"] } : {},
 };

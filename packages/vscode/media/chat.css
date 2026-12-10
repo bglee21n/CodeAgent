@@ -143,3 +143,10 @@ table.grades td:not(.now):not(:first-child), table.grades th:not(.now):not(:firs
 .approval .keys { font-size: 0.82em; color: var(--vscode-descriptionForeground); margin-top: 2px; }
 .approval:focus { outline: 1px solid var(--vscode-focusBorder); }
 .files li > .muted, .numstat { white-space: nowrap; flex: 0 0 auto; }
+
+/* 표시 설정(UI 설정 3단계) */
+body[data-size="small"] { font-size: calc(var(--vscode-font-size) * 0.9); }
+body[data-size="large"] { font-size: calc(var(--vscode-font-size) * 1.15); }
+body[data-size="small"] pre, body[data-size="small"] code { font-size: calc(var(--vscode-editor-font-size, 12px) * 0.9); }
+body[data-size="large"] pre, body[data-size="large"] code { font-size: calc(var(--vscode-editor-font-size, 12px) * 1.15); }
+body.wrap-code .codeblock pre, body.wrap-code pre.out, body.wrap-code pre.diff { white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -274,6 +274,14 @@ exports.run = async function run() {
     assert.ok(usage.all.calls >= 1, JSON.stringify(usage.all));
   });
 
+  await step("화면 표시·AGENTS.md 상태(UI 설정 3단계)", async () => {
+    await api.chat.setDisplay({ fontSize: "large", wrapCode: true, reasoningOpen: true });
+    assert.deepEqual(api.chat.display, { fontSize: "large", wrapCode: true, reasoningOpen: true });
+    await api.chat.setDisplay({ fontSize: "normal", wrapCode: false, reasoningOpen: false });
+    const status = await api.chat.sessionsFor(folder).current().request("project/status", {});
+    assert.ok(status.agentsMd.files.some((f) => f.file === "AGENTS.md"), JSON.stringify(status.agentsMd));
+  });
+
   await step("SecretStorage 에만 토큰", async () => {
     await api.secrets.store("e2e-token", "tok-e2e-1234567890");
     assert.equal(await api.secrets.has("e2e-token"), true);

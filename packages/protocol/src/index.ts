@@ -117,6 +117,10 @@ export const Methods = {
   modelCheck: "model/check",
   /** 확장 → 코어 요청(UI 설정 2단계): 달별 호출량·비용(사용량 장부) */
   usageSummary: "usage/summary",
+  /** 확장 → 코어 요청(UI 설정 3단계): AGENTS.md 계층·크기, 넥사크로 색인 상태 */
+  projectStatus: "project/status",
+  /** 확장 → 코어 요청(UI 설정 3단계): MCP 서버를 띄워 도구 목록 받기 */
+  mcpTest: "mcp/test",
 } as const;
 
 /** 응답 오류 코드(JSON-RPC 표준 코드 밖의 것은 1000 번대) */
@@ -445,6 +449,19 @@ export interface UsageSummaryResult {
   external: UsageTotalsView;
   byModel: Record<string, UsageTotalsView>;
   limit?: { currency: string; amount: number };
+}
+
+export interface ProjectStatusResult {
+  agentsMd: {
+    files: Array<{ dir: string; file: string; languages: string[]; exists: boolean; ignored: boolean; chars: number }>;
+    fileLimit: number;
+    totalLimit: number;
+    total: number;
+  };
+  nexacro: { project: boolean; indexed: boolean; createdAt?: string; files?: number; roots?: string[] };
+}
+export interface McpTestResult {
+  servers: Array<{ id: string; disabled: boolean; tools: string[]; notices: string[] }>;
 }
 
 export const CheckpointCreateParamsSchema = z.object({ label: z.string().trim().min(1).max(200) });
