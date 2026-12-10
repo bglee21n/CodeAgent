@@ -6,7 +6,8 @@
  *   npm run package -- --allow-dirty   커밋하지 않은 변경이 있어도(시험용)
  *
  * 순서: 빌드(tsc -b) → vendor 확인 → rolldown 으로 CLI 한 파일 번들 → node.exe·MinGit·평가 과제·문서·
- *       라이선스 복사 → MANIFEST.json(파일별 SHA-256) → zip(Windows 기본 bsdtar)
+ *       라이선스 복사 → VS Code 확장(.vsix, package-vscode.mjs 로 새로 만든다)·install.cmd →
+ *       MANIFEST.json(파일별 SHA-256) → zip(Windows 기본 bsdtar)
  */
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -96,6 +97,30 @@ writeCrlf(
   ].join("\n"),
 );
 
+writeCrlf(
+  path.join(out, "install.cmd"),
+  [
+    "@echo off",
+    "rem codeagent 반입 패키지 설치 - 파일 해시를 확인하고, VS Code 확장이 없거나 이전 버전이면 설치한다.",
+    "rem 인자는 vscode install 에 넘긴다(--force, --dry-run, --code <VS Code 설치 폴더>).",
+    "setlocal",
+    'call "%~dp0agent.cmd" verify-install',
+    "if errorlevel 1 exit /b %ERRORLEVEL%",
+    'call "%~dp0agent.cmd" vscode install %*',
+    "exit /b %ERRORLEVEL%",
+    "",
+  ].join("\n"),
+);
+
+// 4-1) VS Code 확장: 같은 커밋으로 VSIX 를 새로 만들어 vscode\ 에 넣는다(install.cmd 가 확장이 없을 때 설치한다)
+console.log("VS Code 확장(VSIX)…");
+run(process.execPath, [path.join(root, "scripts", "package-vscode.mjs"), ...(args.has("--allow-dirty") ? ["--allow-dirty"] : [])], { stdio: "inherit" });
+const vscodePkg = JSON.parse(readFileSync(path.join(root, "packages", "vscode", "package.json"), "utf8"));
+const vsixName = `codeagent-vscode-${vscodePkg.version}`;
+mkdirSync(path.join(out, "vscode"), { recursive: true });
+cpSync(path.join(releaseDir, `${vsixName}.vsix`), path.join(out, "vscode", `${vsixName}.vsix`));
+cpSync(path.join(root, "docs", "vscode", "INSTALL.md"), path.join(out, "vscode", "INSTALL.md"));
+
 // 5) 라이선스 고지
 const licenseDir = path.join(out, "licenses");
 mkdirSync(licenseDir, { recursive: true });
@@ -128,6 +153,7 @@ const manifest = {
   components: {
     node: lock.node.version,
     mingit: lock.mingit.version,
+    "codeagent-vscode": vscodePkg.version,
     ...Object.fromEntries(
       [...thirdParty.keys()].sort().map((n) => [n, JSON.parse(readFileSync(path.join(thirdParty.get(n), "package.json"), "utf8")).version]),
     ),
@@ -140,6 +166,13 @@ writeFileSync(path.join(out, MANIFEST_FILE), `${JSON.stringify(manifest, null, 2
 const check = (argv) => run(path.join(out, "node.exe"), [path.join(out, "app", "codeagent.mjs"), ...argv], { cwd: out });
 console.log(check(["--version"]));
 console.log(check(["verify-install"]));
+// 확장 파일과 해시: VS Code 가 없는 곳(--code 에 패키지 폴더)을 주면 확장 확인까지만 하고 "찾지 못했습니다"로 끝난다
+const vsixCheck = spawnSync(path.join(out, "node.exe"), [path.join(out, "app", "codeagent.mjs"), "vscode", "install", "--dry-run", "--code", out], {
+  cwd: out,
+  encoding: "utf8",
+});
+if (!vsixCheck.stdout.includes(`패키지의 확장: ${vsixName}.vsix`)) throw new Error(`패키지의 VS Code 확장 확인 실패\n${vsixCheck.stdout}${vsixCheck.stderr}`);
+console.log(vsixCheck.stdout.split("\n")[0]);
 const listed = check(["eval", "--list"]).split("\n").length;
 console.log(`평가 과제 ${listed}개`);
 

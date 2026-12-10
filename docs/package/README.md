@@ -1,14 +1,17 @@
 # codeagent 반입 패키지
 
-사내 PC에 아무것도 설치하지 않고 이 폴더에서 바로 실행한다. 폴더는 어디에 풀어도 된다(경로에 한글·공백 가능).
+CLI 는 사내 PC에 아무것도 설치하지 않고 이 폴더에서 바로 실행한다. 폴더는 어디에 풀어도 된다(경로에 한글·공백 가능).
+VS Code 확장도 함께 들어 있어, `install.cmd` 가 이 PC 의 VS Code 에 확장이 없으면 설치한다.
 
 ## 들어 있는 것
 
 | 경로 | 내용 |
 | --- | --- |
+| `install.cmd` | 설치 스크립트. 파일 해시를 확인하고(`verify-install`), VS Code 확장이 없거나 이전 버전이면 설치한다(`vscode install`). |
 | `agent.cmd` | 실행 스크립트. 이 폴더의 `node.exe` 로만 CLI 를 실행한다(시스템 Node.js 는 쓰지 않는다). |
 | `node.exe` | Node.js 런타임(버전은 `MANIFEST.json` 의 `components.node`) |
 | `app/codeagent.mjs` | 코어·CLI·평가 하네스와 의존 패키지를 한 파일로 묶은 번들 |
+| `vscode/` | VS Code 확장(`codeagent-vscode-<버전>.vsix`)과 설치 안내(`INSTALL.md`) |
 | `mingit/` | 체크포인트용 Git(MinGit). 시스템 Git 이 없어도 체크포인트가 동작한다. |
 | `eval/tasks/` | 평가 과제 37개(언어 7종 × 3, 2단계 9개, 4단계 넥사크로 5개·도구 2개) |
 | `eval/settings/` | 평가 비교용 사용자 설정 조각(`--settings`) — 기준선 조건, 넥사크로 린트 끔 |
@@ -19,10 +22,22 @@
 ## 처음 실행
 
 ```powershell
-.\agent.cmd verify-install     # 파일 손상·누락 확인
+.\install.cmd                  # 파일 손상·누락 확인 → VS Code 확장이 없으면 설치
 .\agent.cmd paths              # 설정·데이터 위치
 .\agent.cmd model check        # 모델 서버 연결·도구 호출 확인(설정을 먼저 바꾼다)
 ```
+
+`install.cmd` 는 VS Code 를 PATH 의 `code` → 설치 기록(레지스트리) → 기본 설치 폴더 순으로 찾는다. 같은 버전 이상의
+확장이 이미 있으면 건너뛰고, 이전 버전이면 새 버전으로 바꾼다. VS Code 를 찾지 못하면 위치를 직접 준다.
+
+```powershell
+.\install.cmd --code "D:\App\Microsoft VS Code"   # VS Code 설치 폴더(Code.exe 가 있는 곳)
+.\install.cmd --dry-run                           # 설치하지 않고 찾은 것만 보여 준다
+.\install.cmd --force                             # 같은 버전이 있어도 다시 설치
+.\agent.cmd vscode install                        # 패키지 전체 해시 확인 없이 확장만(확장 파일 해시는 확인한다)
+```
+
+설치 뒤 열려 있는 VS Code 창은 다시 불러온다(명령 팔레트 → `Developer: Reload Window`). 확장 사용법은 `vscode\INSTALL.md`.
 
 ## 모델 서버 설정
 

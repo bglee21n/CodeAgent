@@ -19,6 +19,7 @@ import { MODEL_CHECK_USAGE, modelCheck } from "./model-check.js";
 import { USAGE_USAGE, usageCommand } from "./usage.js";
 import { BENCH_USAGE, benchCommand } from "./bench.js";
 import { RUN_USAGE as RUN_HELP, runCommand } from "./run.js";
+import { vscodeCommand } from "./vscode.js";
 
 export type { CliIo } from "./io.js";
 
@@ -34,6 +35,7 @@ const USAGE = [
   "  project [--project <폴더>]  서브 프로젝트 표(폴더·언어·검증 명령·AGENTS.md)",
   "  init [--project <폴더>]     AGENTS.md 초안 만들기(codeagent init --help)",
   "  verify-install [폴더]      반입 패키지의 파일 해시를 확인한다",
+  "  vscode install [--force]   패키지의 VS Code 확장을 설치한다(없거나 이전 버전일 때만)",
   "  paths [--project <폴더>]   설정·데이터 위치를 보여 준다",
   "  login|logout [--model <id> | --tool <이름> | --secret <이름>] 모델 게이트웨이·등록 도구·MCP 토큰 보관·삭제(DPAPI)",
   "  queue [--model <id>]       게이트웨이 대기 순번(처리 중·대기·내 요청)",
@@ -91,6 +93,7 @@ export async function run(argv: readonly string[], io: CliIo, deps: MainDeps = {
     return checkpointCommand(rest, io, deps.asker ?? NO_INPUT);
   }
   if (command === "verify-install") return verifyInstallCommand(rest, io);
+  if (command === "vscode") return vscodeCommand(rest, io);
   if (command === "config") return configCommand(rest, io);
   if (command === "trust") return trustCommand(rest, io);
   if (command === "project") return projectCommand(rest, io);

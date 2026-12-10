@@ -16,6 +16,7 @@
 | 0-2 | 백신·반입 규정 | `node.exe`·`mingit\` 실행 파일이 격리·삭제되지 않았는지, 반입 승인 번호 | 격리 없음 | |
 | 0-3 | 인터넷 없이 실행 | 인터넷이 막힌 PC에서 `.\agent.cmd --version` | 버전 출력 | |
 | 0-4 | 경로 | `.\agent.cmd paths --project <프로젝트>` | 설정·데이터 위치 출력 | |
+| 0-5 | VS Code 확장 설치 | `.\install.cmd` (VS Code 를 못 찾으면 `--code <VS Code 설치 폴더>`) → 창 다시 불러오기 | `설치했습니다` 또는 `이미 설치되어 있습니다`, 활동 표시줄에 CodeAgent 아이콘 | |
 
 ## 1. 모델 서버 접속
 
@@ -85,7 +86,8 @@
 
 ## 8. VS Code 확장(3단계)
 
-설치 순서는 `codeagent-vscode-<버전>.INSTALL.md`. 시험용 프로젝트 사본에서 합니다.
+설치 순서는 `vscode\INSTALL.md`(VSIX 를 따로 받았으면 `codeagent-vscode-<버전>.INSTALL.md`). 반입 패키지의 `install.cmd` 로
+설치했으면(0-5) 8-1·8-2 는 건너뜁니다. 시험용 프로젝트 사본에서 합니다.
 
 | # | 확인 | 방법 | 기대 | 결과 |
 | --- | --- | --- | --- | --- |

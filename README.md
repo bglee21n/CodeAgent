@@ -6,7 +6,7 @@
 
 ```
 packages/core   에이전트 코어(설정·모델·파일·셸·정책·체크포인트·형상 관리·에이전트 루프)
-packages/cli    명령줄 진입점(codeagent run·checkpoint·eval·model check|add|remove|cost|limit|route|allow|deny|list·usage·bench context·verify-install)
+packages/cli    명령줄 진입점(codeagent run·checkpoint·eval·model check|add|remove|cost|limit|route|allow|deny|list·usage·bench context·verify-install·vscode install)
 packages/eval   평가 하네스(과제 읽기·실행·채점·보고서)
 eval/tasks      평가 과제(언어 7종 × 3). eval/baselines 는 기준선 보고서
 docs/package    반입 패키지에 넣는 README·반입 후 점검 목록
@@ -28,7 +28,7 @@ npm run cli -- run "<지시>" --project <폴더> [--mode auto]   # 에이전트 
 npm run cli -- config show [키] --project <폴더>               # 유효 설정과 출처(기본값·사용자·워크스페이스)
 npm run cli -- trust add|remove|list [폴더]                   # 신뢰 폴더(신뢰하지 않으면 읽기 전용)
 npm run cli -- eval [--filter <글자>]                         # 평가 과제 일괄 실행(보고서는 데이터 폴더의 eval\)
-npm run package        # 반입 패키지 release\codeagent-<버전>-win-x64.zip (커밋한 상태에서, vendor:fetch 먼저)
+npm run package        # 반입 패키지 release\codeagent-<버전>-win-x64.zip — VS Code 확장(.vsix)·install.cmd 포함 (커밋한 상태에서, vendor:fetch 먼저)
 ```
 
 ## 모델 설정
