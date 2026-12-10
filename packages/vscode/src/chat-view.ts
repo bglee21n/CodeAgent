@@ -16,11 +16,16 @@ import {
   type TaskHistoryResult,
   type TaskLogResult,
   type RulesApplyResult,
+  type ConfigSetParams,
+  type CheckpointRestoreFileResult,
+  type TaskDeleteResult,
 } from "@codeagent/protocol";
 import * as vscode from "vscode";
 import type { CancellationToken } from "vscode-jsonrpc/node";
 import type { CoreClient } from "./core/core-client.js";
 import { ChatState } from "./model/chat-state.js";
+import { effective, modeItems, modelItems, reasoningItems } from "./model/status-model.js";
+import { pickContext, selectionChip, type ChipInput } from "./host/context.js";
 import { isFromWebview, type FromWebview, type ToWebview, type ToWebviewCommand } from "./model/messages.js";
 import type { Sessions } from "./sessions.js";
 import { CHECKPOINT_SCHEME, type VirtualDocs } from "./virtual-docs.js";
@@ -58,6 +63,10 @@ export interface ApprovalUi {
   dirtyCount?(folder: vscode.WorkspaceFolder): number;
 }
 
+function budgetOf(budget: number | undefined): { contextBudget?: number } {
+  return budget === undefined ? {} : { contextBudget: budget };
+}
+
 export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
   static readonly viewId = "codeagent.chat";
   private view: vscode.WebviewView | undefined;
@@ -66,6 +75,8 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
   private timer: NodeJS.Timeout | undefined;
   private readonly disposables: vscode.Disposable[] = [];
   approvalUi: ApprovalUi = {};
+  /** 입력 툴바의 모드·모델·추론 강도 고르기(상태바가 맡는다 — 자동 모드 확인 창 포함) */
+  selectionUi: { select(change: ConfigSetParams): Promise<void> } | undefined;
   private readonly changeListeners: Array<() => void> = [];
 
   constructor(
@@ -137,6 +148,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
       onTaskFinished: (p) => {
         const v = this.viewFor(folder);
         v.state.finish(p);
+        void this.loadStats(v);
         this.dropPending(v);
         for (const w of v.finishedWaiters.splice(0)) w(p);
       },
@@ -244,10 +256,11 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
   async startTask(goal: string, folder?: vscode.WorkspaceFolder): Promise<string | undefined> {
     const v = folder === undefined ? this.current() : this.viewFor(folder);
     if (v === undefined || v.state.isBusy) return undefined;
-    v.state.begin(goal);
+    const chips = v.state.takeAttachments();
+    v.state.begin(goal, chips.map((c) => c.label));
     try {
       const core = await this.ensureCore(v);
-      const started = await core.startTask({ goal });
+      const started = await core.startTask(chips.length === 0 ? { goal } : { goal, context: chips.map((c) => c.param) });
       this.sessions.for(v.folder).markTask(started.taskId);
       v.state.started(started.taskId);
       return started.taskId;
@@ -370,6 +383,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
       const goal = v.state.snapshot().history?.find((t) => t.taskId === taskId)?.goal ?? taskId;
       const result = await core.request<TaskLogResult>(Methods.taskLog, { taskId });
       v.state.showPast(taskId, goal, result.events);
+      void this.loadStats(v);
     } catch (error) {
       void vscode.window.showErrorMessage(`CodeAgent: 작업 기록을 읽지 못했습니다 — ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -413,6 +427,17 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
       case "showLog":
         this.log.show();
         return;
+      case "openSettings":
+        await vscode.commands.executeCommand("codeagent.openSettings");
+        return;
+      case "select":
+        await this.selectionUi?.select({
+          ...(m.mode === undefined ? {} : { mode: m.mode }),
+          ...(m.model === undefined ? {} : { model: m.model }),
+          ...(m.reasoning === undefined ? {} : { reasoning: m.reasoning }),
+        });
+        this.post(true);
+        return;
       case "copy":
         await vscode.env.clipboard.writeText(m.text);
         void vscode.window.setStatusBarMessage("CodeAgent: 코드를 복사했습니다", 2000);
@@ -443,6 +468,77 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
       case "ruleDismiss":
         await this.ruleDismiss(v, m.entry, m.candidate);
         return;
+      case "addContext":
+        this.attach(v.folder, await pickContext(v.folder));
+        await this.focusInput();
+        return;
+      case "closeHistory":
+        v.state.closeHistory();
+        return;
+      case "removeContext":
+        v.state.removeAttachment(m.id);
+        return;
+      case "restoreFile":
+        await this.restoreFile(v, m.entry, m.checkpoint, m.path);
+        return;
+      case "deleteTask":
+        await this.deleteTask(v, m.taskId);
+        return;
+    }
+  }
+
+  /** 다음 작업에 맥락을 붙인다(편집기·탐색기 메뉴, Ctrl+L, @) */
+  attach(folder: vscode.WorkspaceFolder, chips: readonly ChipInput[]): void {
+    const v = this.viewFor(folder);
+    for (const chip of chips) v.state.addAttachment(chip);
+    if (chips.length > 0) this.selected = folder.uri.toString();
+  }
+
+  /** 끝난 작업 요약에 파일별 더한·뺀 줄 수를 붙인다 */
+  private async loadStats(v: FolderView): Promise<void> {
+    const summary = v.state.lastSummary();
+    if (summary?.startCheckpoint === undefined || summary.changedFiles.length === 0 || summary.fileStats !== undefined) return;
+    try {
+      const core = await this.ensureCore(v);
+      const result = await core.checkpointDiff({ id: summary.startCheckpoint, stat: true, numstat: true });
+      v.state.setFileStats(summary.id, result.files ?? []);
+    } catch (error) {
+      this.log.warn(`[${v.folder.name}] 파일별 줄 수를 읽지 못했습니다: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  private async restoreFile(v: FolderView, entryId: string, checkpoint: string, rel: string): Promise<void> {
+    const ok = await vscode.window.showWarningMessage(
+      `${rel} 만 작업 전으로 되돌릴까요?`,
+      { modal: true, detail: "이 파일의 지금 내용은 사라집니다(되돌리기 전 상태는 새 체크포인트로 남습니다). 다른 파일은 그대로입니다." },
+      "이 파일 되돌리기",
+    );
+    if (ok !== "이 파일 되돌리기") return;
+    try {
+      const core = await this.ensureCore(v);
+      const result = await core.request<CheckpointRestoreFileResult>(Methods.checkpointRestoreFile, { id: checkpoint, path: rel });
+      const what = { written: "작업 전 내용으로 되돌렸습니다", deleted: "작업 중 새로 만든 파일이라 지웠습니다", kept: "그때 있었는지 알 수 없어(고정 전 체크포인트) 그대로 두었습니다" }[result.action];
+      v.state.markRestored(entryId, rel);
+      void vscode.window.showInformationMessage(`CodeAgent: ${rel} — ${what} (되돌리기 전: ${result.safety.slice(0, 8)})`);
+    } catch (error) {
+      void vscode.window.showErrorMessage(`CodeAgent: 되돌리지 못했습니다 — ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  private async deleteTask(v: FolderView, taskId: string): Promise<void> {
+    const goal = v.state.snapshot().history?.find((t) => t.taskId === taskId)?.goal ?? taskId;
+    const ok = await vscode.window.showWarningMessage(
+      "이 작업 기록을 지울까요?",
+      { modal: true, detail: `${goal.split("\n")[0] ?? ""}\n\n작업 로그 파일을 지웁니다(되돌릴 수 없음). 체크포인트와 프로젝트 파일은 그대로입니다.` },
+      "기록 지우기",
+    );
+    if (ok !== "기록 지우기") return;
+    try {
+      const core = await this.ensureCore(v);
+      const result = await core.request<TaskDeleteResult>(Methods.taskDelete, { taskId });
+      if (result.deleted) v.state.removeHistory(taskId);
+    } catch (error) {
+      void vscode.window.showErrorMessage(`CodeAgent: 기록을 지우지 못했습니다 — ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -454,7 +550,13 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
   }
 
   /** 채팅을 열고 입력 칸으로 간다(Ctrl+L) */
-  async focusInput(): Promise<void> {
+  async focusInput(withSelection = false): Promise<void> {
+    if (withSelection) {
+      const editor = vscode.window.activeTextEditor;
+      const folder = editor === undefined ? undefined : vscode.workspace.getWorkspaceFolder(editor.document.uri);
+      const chip = folder === undefined ? undefined : selectionChip(folder, editor);
+      if (folder !== undefined && chip !== undefined) this.attach(folder, [chip]);
+    }
     await vscode.commands.executeCommand(`${ChatView.viewId}.focus`);
     const command: ToWebviewCommand = { type: "focusInput" };
     void this.view?.webview.postMessage(command);
@@ -521,6 +623,13 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
       ...(v === undefined ? {} : { folder: v.folder.uri.toString() }),
       ...(v?.coreError === undefined ? {} : { coreError: v.coreError }),
       ...(v?.selection === undefined ? {} : { selection: v.selection }),
+      ...(v?.settings === undefined
+        ? {}
+        : {
+            picker: { modes: modeItems(v.settings, v.selection), models: modelItems(v.settings, v.selection), reasoning: reasoningItems(v.settings, v.selection) },
+            ...budgetOf(effective(v.settings, v.selection).model?.contextBudget),
+            ...(v.settings.policy === undefined ? {} : { policy: v.settings.policy }),
+          }),
     };
     void this.view.webview.postMessage(message);
   }

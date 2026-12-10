@@ -17,6 +17,15 @@ const vscode = acquireVsCodeApi();
 const send = (m: FromWebview): void => vscode.postMessage(m);
 
 const STATUS: Record<string, string> = { done: "완료", verify_failed: "검증 실패", max_steps: "최대 단계 도달", cancelled: "중지됨", failed: "실패", error: "오류" };
+const GRADE_FULL: Record<string, string> = {
+  read: "읽기",
+  write: "파일 수정",
+  write_protected: "보호 파일 수정",
+  verify: "검증 명령",
+  exec: "그 밖의 명령",
+  network: "네트워크·원격 반영",
+  destructive: "삭제·되돌릴 수 없음",
+};
 const GRADE: Record<string, string> = { read: "읽기", write: "쓰기", exec: "실행", network: "네트워크", destructive: "되돌릴 수 없음" };
 const ACTION: Record<string, string> = { auto: "자동", report: "알림", ask: "승인" };
 
@@ -147,30 +156,57 @@ function details(id: string, summary: HTMLElement, body: HTMLElement[]): HTMLEle
   return d;
 }
 
-function fileLinks(files: string[], checkpoint: string | undefined): HTMLElement {
+function fileLinks(e: Extract<Entry, { kind: "summary" }>, readOnly: boolean): HTMLElement {
   const ul = el("ul", "files");
-  for (const f of files) {
+  const checkpoint = e.startCheckpoint;
+  const stats = new Map((e.fileStats ?? []).map((s) => [s.path, s]));
+  const restored = new Set(e.restored ?? []);
+  for (const f of e.changedFiles) {
     const li = el("li");
-    if (checkpoint === undefined) li.textContent = f;
+    if (checkpoint === undefined) li.append(el("span", "file-name", f));
     else {
-      const a = el("a", "link", f);
+      const a = el("a", "link file-name", f);
       a.href = "#";
       a.title = "작업 전과 비교";
-      a.addEventListener("click", (e) => {
-        e.preventDefault();
+      a.addEventListener("click", (ev) => {
+        ev.preventDefault();
         send({ type: "openDiff", path: f, checkpoint });
       });
       li.append(a);
+    }
+    const st = stats.get(f);
+    if (st !== undefined) {
+      const n = el("span", "numstat");
+      if (st.binary) n.append(el("span", "muted", "이진"));
+      else n.append(el("span", "add", `+${st.added}`), el("span", "del", `−${st.removed}`));
+      li.append(n);
+    }
+    if (restored.has(f)) li.append(el("span", "muted", "되돌림"));
+    else if (checkpoint !== undefined && !readOnly) {
+      const b = button("↺", () => send({ type: "restoreFile", entry: e.id, checkpoint, path: f }), "icon-btn restore-file");
+      b.title = "이 파일만 작업 전으로 되돌리기";
+      b.setAttribute("aria-label", `${f} 되돌리기`);
+      li.append(b);
     }
     ul.append(li);
   }
   return ul;
 }
 
+/** 승인 카드에 이미 한 번 초점을 줬다(다시 그려도 빼앗지 않는다) */
+const focusedCards = new Set<string>();
+
 function renderEntry(e: Entry, readOnly: boolean): HTMLElement {
   switch (e.kind) {
-    case "goal":
-      return el("div", "goal", e.text);
+    case "goal": {
+      const box = el("div", "goal", e.text);
+      if (e.attachments !== undefined && e.attachments.length > 0) {
+        const chips = el("div", "chips");
+        for (const a of e.attachments) chips.append(el("span", "chip", `@${a}`));
+        box.append(chips);
+      }
+      return box;
+    }
     case "info":
       return el("div", `info ${e.tone}`, e.text);
     case "plan": {
@@ -215,7 +251,25 @@ function renderEntry(e: Entry, readOnly: boolean): HTMLElement {
       if (e.preview !== undefined) card.append(diffBlock(e.preview));
       if (e.state === "pending" && !readOnly) {
         const feedback = el("input", "feedback");
-        feedback.placeholder = "거절 이유(모델에게 전달, 선택)";
+        feedback.placeholder = "거절 이유(모델에게 전달, 선택) — Enter 로 거절";
+        feedback.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" && !ev.ctrlKey && !ev.metaKey) {
+            ev.preventDefault();
+            send({ type: "reject", id: e.id, feedback: feedback.value });
+          }
+        });
+        card.tabIndex = 0;
+        card.dataset["approval"] = e.id;
+        card.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) {
+            ev.preventDefault();
+            send({ type: "approve", id: e.id });
+          } else if (ev.key === "Escape" && ev.target !== feedback) {
+            ev.preventDefault();
+            feedback.focus();
+          }
+        });
+        card.append(el("div", "keys", "Ctrl+Enter 승인 · Esc 거절 이유 쓰기"));
         const actions = el("div", "actions");
         actions.append(
           button("승인", () => send({ type: "approve", id: e.id }), "btn primary"),
@@ -273,7 +327,7 @@ function renderEntry(e: Entry, readOnly: boolean): HTMLElement {
       if (e.summary !== "") box.append(markdown(e.summary, "text"));
       if (e.usage !== undefined) box.append(el("div", "label", e.usage));
       if (e.changedFiles.length > 0) {
-        box.append(el("div", "label", `바뀐 파일 ${e.changedFiles.length}개`), fileLinks(e.changedFiles, e.startCheckpoint));
+        box.append(el("div", "label", `바뀐 파일 ${e.changedFiles.length}개`), fileLinks(e, readOnly));
         const checkpoint = e.startCheckpoint;
         if (checkpoint !== undefined && !readOnly) {
           box.append(button("작업 전으로 되돌리기", () => send({ type: "restore", checkpoint }), "btn secondary"));
@@ -282,6 +336,209 @@ function renderEntry(e: Entry, readOnly: boolean): HTMLElement {
       return box;
     }
   }
+}
+
+/** 지난 작업: 검색·날짜 묶음·지우기 */
+let historyQuery = "";
+
+function dayGroup(iso: string, now = new Date()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "이전";
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const t = d.getTime();
+  if (t >= start) return "오늘";
+  if (t >= start - 86_400_000) return "어제";
+  if (t >= start - 6 * 86_400_000) return "이번 주";
+  return "이전";
+}
+
+function historyBox(history: NonNullable<ToWebview["chat"]["history"]>): HTMLElement {
+  const box = el("div", "history");
+  const head = el("div", "history-head");
+  head.append(el("span", "label", "지난 작업"));
+  const close = button("닫기", () => send({ type: "closeHistory" }), "icon-btn");
+  head.append(close);
+  box.append(head);
+  const search = el("input", "history-search");
+  search.type = "search";
+  search.placeholder = "지시·요약에서 찾기";
+  search.value = historyQuery;
+  const body = el("div", "history-body");
+  const fill = (): void => {
+    const q = historyQuery.trim().toLowerCase();
+    const shown = history.filter((t) => q === "" || t.goal.toLowerCase().includes(q) || (t.summary ?? "").toLowerCase().includes(q));
+    body.replaceChildren();
+    if (shown.length === 0) body.append(el("div", "info muted", history.length === 0 ? "기록이 없습니다." : "찾는 기록이 없습니다."));
+    let group = "";
+    for (const t of shown) {
+      const g = dayGroup(t.startedAt);
+      if (g !== group) {
+        group = g;
+        body.append(el("div", "history-group", g));
+      }
+      const row = el("div", "history-row");
+      const item = el("a", "history-item");
+      item.href = "#";
+      const icon = { done: "✓", verify_failed: "!", max_steps: "…", cancelled: "⊘", failed: "✗" }[t.status ?? "failed"] ?? "—";
+      const st = el("span", `status ${t.status ?? ""}`, t.status === undefined ? "—" : icon);
+      st.title = t.status === undefined ? "끝나지 않음" : (STATUS[t.status] ?? t.status);
+      item.append(st, el("span", "goal-text", t.goal.split("\n")[0] ?? ""), el("span", "time", t.startedAt.replace("T", " ").slice(g === "오늘" || g === "어제" ? 11 : 5, 16)));
+      item.title = t.summary ?? t.goal;
+      item.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        send({ type: "openTask", taskId: t.taskId });
+      });
+      const del = button("✕", () => send({ type: "deleteTask", taskId: t.taskId }), "icon-btn");
+      del.title = "기록 지우기";
+      del.setAttribute("aria-label", "기록 지우기");
+      row.append(item, del);
+      body.append(row);
+    }
+  };
+  search.addEventListener("input", () => {
+    historyQuery = search.value;
+    fill();
+  });
+  fill();
+  box.append(search, body);
+  return box;
+}
+
+const MODE_SHORT: Record<string, string> = { approve: "승인 모드", auto: "자동 모드" };
+let toolsOpen = false;
+
+function select<T extends string>(choices: ReadonlyArray<{ value: T; label: string; picked: boolean; detail?: string }>, title: string, onPick: (value: T) => void): HTMLSelectElement {
+  const box = el("select", "pick");
+  box.title = title;
+  box.setAttribute("aria-label", title);
+  for (const c of choices) {
+    const o = el("option", undefined, c.label);
+    o.value = c.value;
+    o.selected = c.picked;
+    if (c.detail !== undefined) o.title = c.detail;
+    box.append(o);
+  }
+  box.addEventListener("change", () => onPick(box.value as T));
+  return box;
+}
+
+function kilo(n: number): string {
+  return n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n);
+}
+
+/** 등급 × 모드 표(코어의 표 그대로, 읽기 전용) */
+function toolsPanel(state: ToWebview): HTMLElement {
+  const panel = el("div", "tools-panel");
+  panel.append(el("div", "label", "도구 등급과 승인"));
+  const mode = state.chat.header?.mode ?? state.picker?.modes.find((m) => m.picked)?.value ?? "approve";
+  const table = el("table", "grades");
+  const head = el("tr");
+  head.append(el("th", undefined, "등급"));
+  for (const m of ["approve", "auto"] as const) head.append(el("th", m === mode ? "now" : undefined, MODE_SHORT[m]));
+  table.append(head);
+  for (const [grade, row] of Object.entries(state.policy ?? {})) {
+    const tr = el("tr");
+    tr.append(el("td", undefined, GRADE_FULL[grade] ?? grade));
+    for (const m of ["approve", "auto"] as const) tr.append(el("td", `${row[m]}${m === mode ? " now" : ""}`, ACTION[row[m]] ?? row[m]));
+    table.append(tr);
+  }
+  panel.append(table, el("div", "note", "표는 코어의 정책 표입니다(바꿀 수 없음). 등록 도구·MCP 도구를 끄려면 설정에서."));
+  panel.append(button("설정 열기", () => send({ type: "openSettings" }), "btn secondary"));
+  return panel;
+}
+
+function renderComposer(state: ToWebview, draft: string): HTMLElement {
+  const composer = el("div", "composer");
+  const busy = state.chat.busy;
+  const chips = state.chat.attachments ?? [];
+  if (chips.length > 0) {
+    const row = el("div", "chips");
+    for (const c of chips) {
+      const chip = el("span", "chip");
+      chip.title = c.detail;
+      chip.append(el("span", undefined, `@${c.label}`));
+      const x = button("✕", () => send({ type: "removeContext", id: c.id }), "chip-x");
+      x.setAttribute("aria-label", `${c.label} 빼기`);
+      chip.append(x);
+      row.append(chip);
+    }
+    composer.append(row);
+  }
+  const input = el("textarea", "goal");
+  input.id = "goal";
+  input.rows = 3;
+  input.placeholder = busy ? "작업이 끝나면 다음 일을 맡길 수 있습니다" : "무엇을 할까요? @ 로 맥락 붙이기 · Ctrl+Enter 로 시작";
+  input.value = draft;
+  input.disabled = busy || state.folders.length === 0;
+  const start = (): void => {
+    const goal = input.value.trim();
+    if (goal === "" || state.chat.busy) return;
+    input.value = "";
+    send({ type: "start", goal });
+  };
+  input.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) {
+      ev.preventDefault();
+      start();
+    }
+  });
+  // 줄 맨 앞이나 빈칸 뒤에 @ 를 치면 맥락 고르기(@ 는 지운다)
+  input.addEventListener("input", (ev) => {
+    const e = ev as InputEvent;
+    if (e.data !== "@") return;
+    const at = input.selectionStart - 1;
+    const before = at > 0 ? input.value[at - 1] : " ";
+    if (before !== undefined && /\s/.test(before)) {
+      input.value = input.value.slice(0, at) + input.value.slice(at + 1);
+      input.setSelectionRange(at, at);
+      send({ type: "addContext" });
+    }
+  });
+  composer.append(input);
+
+  const bar = el("div", "toolbar");
+  const ctx = button("@", () => send({ type: "addContext" }), "icon-btn at");
+  ctx.title = "맥락 붙이기(파일·선택 영역·문제·변경 내용)";
+  ctx.disabled = busy || state.folders.length === 0;
+  bar.append(ctx);
+  const p = state.picker;
+  if (p !== undefined) {
+    if (p.modes.length > 1) bar.append(select(p.modes, "모드(이 창에서만)", (mode) => send({ type: "select", mode })));
+    else if (p.modes[0] !== undefined) bar.append(el("span", "pick-fixed", p.modes[0].label));
+    if (p.models.length > 0) bar.append(select(p.models, "모델(이 창에서만)", (model) => send({ type: "select", model })));
+    if (p.reasoning.length > 0) bar.append(select(p.reasoning, "추론 강도(이 창에서만)", (reasoning) => send({ type: "select", reasoning })));
+  }
+  if (state.policy !== undefined) {
+    const tools = button("도구", () => {
+      toolsOpen = !toolsOpen;
+      if (last !== undefined) render(last);
+    }, `icon-btn${toolsOpen ? " on" : ""}`);
+    tools.title = "도구 등급과 승인 표";
+    tools.setAttribute("aria-expanded", String(toolsOpen));
+    bar.append(tools);
+  }
+  bar.append(el("span", "spacer"));
+  const used = state.chat.contextTokens;
+  if (used !== undefined && state.contextBudget !== undefined) {
+    const ratio = Math.min(1, used / state.contextBudget);
+    const gauge = el("span", `gauge${ratio >= 0.8 ? " warn" : ""}`);
+    gauge.title = `마지막 모델 호출 입력 ${used} 토큰 / 작업 예산 ${state.contextBudget} 토큰 — 넘으면 오래된 대화를 줄입니다`;
+    const meter = el("span", "meter");
+    const fill = el("span", "fill");
+    fill.style.width = `${Math.round(ratio * 100)}%`;
+    meter.append(fill);
+    gauge.append(meter, el("span", undefined, `${kilo(used)}/${kilo(state.contextBudget)}`));
+    bar.append(gauge);
+  }
+  if (busy) bar.append(button("중지", () => send({ type: "cancel" }), "btn danger"));
+  else {
+    const go = button("시작", start, "btn primary");
+    go.disabled = state.folders.length === 0;
+    bar.append(go);
+  }
+  composer.append(bar);
+  if (toolsOpen && state.policy !== undefined) composer.append(toolsPanel(state));
+  return composer;
 }
 
 function render(state: ToWebview): void {
@@ -321,22 +578,7 @@ function render(state: ToWebview): void {
 
   const list = el("div", "log");
   list.id = "log";
-  if (state.chat.history !== undefined) {
-    const box = el("div", "history");
-    box.append(el("div", "label", "지난 작업"));
-    if (state.chat.history.length === 0) box.append(el("div", "info muted", "기록이 없습니다."));
-    for (const t of state.chat.history) {
-      const item = el("a", "history-item");
-      item.href = "#";
-      item.append(el("span", `status ${t.status ?? ""}`, t.status === undefined ? "—" : (STATUS[t.status] ?? t.status)), el("span", "goal-text", t.goal), el("span", "time", t.startedAt.replace("T", " ").slice(0, 16)));
-      item.addEventListener("click", (ev) => {
-        ev.preventDefault();
-        send({ type: "openTask", taskId: t.taskId });
-      });
-      box.append(item);
-    }
-    list.append(box);
-  }
+  if (state.chat.history !== undefined) list.append(historyBox(state.chat.history));
   if (state.chat.viewing !== undefined) list.append(el("div", "info muted", "지난 작업(읽기 전용)"));
   if (state.chat.entries.length === 0 && state.chat.history === undefined) {
     list.append(el("div", "empty", state.folders.length === 0 ? "폴더를 열면 작업을 맡길 수 있습니다." : "할 일을 적고 Ctrl+Enter 로 시작합니다."));
@@ -345,33 +587,17 @@ function render(state: ToWebview): void {
   if (state.chat.queue !== undefined) list.append(el("div", "info warn", `모델 대기 중 — 순번 ${state.chat.queue.position} (앞에 ${state.chat.queue.ahead}건)`));
   else if (state.chat.busy) list.append(el("div", "info muted working", "작업 중…"));
 
-  const composer = el("div", "composer");
-  const input = el("textarea", "goal");
-  input.id = "goal";
-  input.rows = 3;
-  input.placeholder = state.chat.busy ? "작업이 끝나면 다음 일을 맡길 수 있습니다" : "무엇을 할까요? (Ctrl+Enter 로 시작)";
-  input.value = draft;
-  input.disabled = state.chat.busy || state.folders.length === 0;
-  const start = (): void => {
-    const goal = input.value.trim();
-    if (goal === "" || state.chat.busy) return;
-    input.value = "";
-    send({ type: "start", goal });
-  };
-  input.addEventListener("keydown", (ev) => {
-    if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) {
-      ev.preventDefault();
-      start();
-    }
-  });
-  const actions = el("div", "actions");
-  if (state.chat.busy) actions.append(button("중지", () => send({ type: "cancel" }), "btn danger"));
-  else actions.append(button("시작", start, "btn primary"));
-  composer.append(input, actions);
-
+  const composer = renderComposer(state, draft);
   root.replaceChildren(top, list, composer);
   if (nearBottom) list.scrollTop = list.scrollHeight;
-  if (!input.disabled && document.activeElement === document.body) input.focus();
+  const input = document.getElementById("goal") as HTMLTextAreaElement | null;
+  // 새 승인 요청이 오면 카드에 초점(입력 중이 아닐 때) — Ctrl+Enter 로 바로 승인
+  const card = list.querySelector<HTMLElement>(".approval.pending[data-approval]");
+  const typing = document.activeElement === input && (input?.value ?? "") !== "";
+  if (card !== null && !focusedCards.has(card.dataset["approval"] ?? "") && !typing) {
+    focusedCards.add(card.dataset["approval"] ?? "");
+    card.focus();
+  } else if (input !== null && !input.disabled && document.activeElement === document.body) input.focus();
 }
 
 window.addEventListener("message", (event: MessageEvent<ToWebview | ToWebviewCommand>) => {

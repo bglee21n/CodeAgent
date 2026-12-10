@@ -94,3 +94,52 @@ button:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
 .codeblock { margin: 4px 0 8px; border: 1px solid var(--vscode-panel-border, transparent); border-radius: 4px; overflow: hidden; }
 .codeblock .codebar { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 0 8px; background: var(--vscode-editorGroupHeader-tabsBackground, var(--vscode-textCodeBlock-background)); color: var(--vscode-descriptionForeground); font-size: 0.85em; }
 .codeblock pre.code { margin: 0; border-radius: 0; }
+
+/* 입력 툴바·맥락 칩(UI 2단계) */
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.chip { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; font-size: 0.88em; padding: 0 2px 0 6px; border-radius: 10px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.goal .chip { padding-right: 6px; }
+.chip-x { border: none; background: transparent; color: inherit; cursor: pointer; padding: 0 4px; font-size: 0.9em; opacity: 0.8; }
+.chip-x:hover { opacity: 1; }
+.toolbar { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.toolbar .spacer { flex: 1 1 auto; }
+.toolbar .at { font-weight: 600; }
+.icon-btn.on { background: var(--vscode-toolbar-activeBackground, var(--vscode-toolbar-hoverBackground)); }
+.icon-btn:disabled { opacity: 0.5; cursor: default; }
+select.pick { max-width: 9.5em; font-family: inherit; font-size: 0.9em; background: var(--vscode-dropdown-background); color: var(--vscode-dropdown-foreground); border: 1px solid var(--vscode-dropdown-border, transparent); border-radius: 2px; padding: 1px 2px; }
+.pick-fixed { font-size: 0.9em; color: var(--vscode-descriptionForeground); }
+.gauge { display: inline-flex; align-items: center; gap: 4px; font-size: 0.85em; color: var(--vscode-descriptionForeground); }
+.gauge .meter { display: inline-block; width: 40px; height: 4px; border-radius: 2px; background: var(--vscode-input-background); overflow: hidden; border: 1px solid var(--vscode-panel-border, transparent); }
+.gauge .fill { display: block; height: 100%; background: var(--vscode-charts-green, var(--vscode-focusBorder)); }
+.gauge.warn { color: var(--vscode-editorWarning-foreground); }
+.gauge.warn .fill { background: var(--vscode-editorWarning-foreground); }
+.tools-panel { border: 1px solid var(--vscode-panel-border, transparent); border-radius: 4px; padding: 6px 8px; display: flex; flex-direction: column; gap: 6px; }
+table.grades { border-collapse: collapse; font-size: 0.9em; }
+table.grades th, table.grades td { text-align: left; padding: 1px 8px 1px 0; }
+table.grades th.now, table.grades td.now { font-weight: 600; }
+table.grades td.ask { color: var(--vscode-editorWarning-foreground); }
+table.grades td.auto { color: var(--vscode-testing-iconPassed, var(--vscode-charts-green)); }
+table.grades td:not(.now):not(:first-child), table.grades th:not(.now):not(:first-child) { opacity: 0.6; }
+
+/* 지난 작업 */
+.history-head { display: flex; align-items: center; justify-content: space-between; }
+.history-search { width: 100%; box-sizing: border-box; margin: 4px 0; }
+.history-group { font-size: 0.85em; color: var(--vscode-descriptionForeground); margin: 6px 0 2px; }
+.history-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.history-row .history-item { flex: 1 1 auto; min-width: 0; }
+.history-item .status { width: 1em; text-align: center; }
+.history-item .status.done { color: var(--vscode-testing-iconPassed, var(--vscode-charts-green)); }
+.history-item .status.failed { color: var(--vscode-errorForeground); }
+.history-item .status.verify_failed, .history-item .status.max_steps, .history-item .status.cancelled { color: var(--vscode-editorWarning-foreground); }
+
+/* 바뀐 파일: 줄 수·되돌리기 */
+.files li { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.files .file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
+.numstat { display: inline-flex; gap: 4px; font-size: 0.85em; font-family: var(--vscode-editor-font-family); flex: 0 0 auto; }
+.numstat .add { color: var(--vscode-gitDecoration-addedResourceForeground, var(--vscode-charts-green)); }
+.numstat .del { color: var(--vscode-gitDecoration-deletedResourceForeground, var(--vscode-errorForeground)); }
+.files .muted, .muted { color: var(--vscode-descriptionForeground); font-size: 0.9em; }
+.restore-file { padding: 0 4px; }
+.approval .keys { font-size: 0.82em; color: var(--vscode-descriptionForeground); margin-top: 2px; }
+.approval:focus { outline: 1px solid var(--vscode-focusBorder); }
+.files li > .muted, .numstat { white-space: nowrap; flex: 0 0 auto; }

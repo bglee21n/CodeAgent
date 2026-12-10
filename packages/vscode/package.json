@@ -150,6 +150,17 @@
         "command": "codeagent.showHistory",
         "title": "지난 작업",
         "icon": "$(history)"
+      },
+      {
+        "category": "CodeAgent",
+        "command": "codeagent.addSelection",
+        "title": "선택 영역을 맥락으로 붙이기",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "category": "CodeAgent",
+        "command": "codeagent.addFileContext",
+        "title": "파일을 맥락으로 붙이기"
       }
     ],
     "menus": {
@@ -173,6 +184,10 @@
         {
           "command": "codeagent.rejectProposal",
           "when": "resourceScheme == codeagent-proposed"
+        },
+        {
+          "command": "codeagent.addFileContext",
+          "when": "false"
         }
       ],
       "view/title": [
@@ -195,6 +210,20 @@
           "command": "codeagent.showLog",
           "when": "view == codeagent.chat",
           "group": "navigation@4"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "codeagent.addSelection",
+          "when": "editorHasSelection && resourceScheme == file",
+          "group": "codeagent@1"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "codeagent.addFileContext",
+          "when": "!explorerResourceIsFolder && resourceScheme == file",
+          "group": "codeagent@1"
         }
       ]
     },

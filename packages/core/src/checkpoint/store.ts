@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { ProjectFs } from "../fs/project-fs.js";
 import type { Grade } from "../policy/grades.js";
@@ -213,6 +213,38 @@ export class CheckpointStore {
     const target = to ?? (await this.writeTree(this.collect().files));
     const args = ["diff-tree", "-r", "--no-color", "--no-ext-diff", "--no-textconv", "-M", options.stat === true ? "--stat" : "-p"];
     return this.git.text([...args, from, target]);
+  }
+
+  /** 파일마다 더한·뺀 줄 수(from → to, to 를 빼면 현재 상태). 이진 파일은 binary */
+  async numstat(from: string, to?: string): Promise<Array<{ path: string; added: number; removed: number; binary: boolean }>> {
+    const target = to ?? (await this.writeTree(this.collect().files));
+    const out = await this.git.run(["diff-tree", "-r", "-z", "--no-renames", "--numstat", from, target]);
+    const fields = out.stdout.toString("utf8").split("\0").filter((f) => f !== "");
+    return fields.map((f) => {
+      const [added = "0", removed = "0", ...rest] = f.split("\t");
+      const binary = added === "-";
+      return { path: rest.join("\t"), added: binary ? 0 : Number(added), removed: binary ? 0 : Number(removed), binary };
+    });
+  }
+
+  /**
+   * 파일 하나만 체크포인트 때로 되돌린다(UI 2단계 "이 파일만 되돌리기"). 그때 없던 파일이면 지운다.
+   * 되돌리기 전 상태는 새 체크포인트로 남긴다. 고정 전 체크포인트에 없는 고정 파일은 지우지 않는다(restore 와 같다).
+   */
+  async restoreFile(id: string, rel: string): Promise<{ safety: Checkpoint; action: "written" | "deleted" | "kept" }> {
+    const target = await this.get(id);
+    const safety = (await this.snapshot(`복원 전(${rel})`)).checkpoint;
+    const abs = path.join(this.options.fs.root, ...rel.split("/"));
+    const bytes = await this.file(target.id, rel);
+    if (bytes !== undefined) {
+      mkdirSync(path.dirname(abs), { recursive: true });
+      writeFileSync(abs, bytes);
+      return { safety, action: "written" };
+    }
+    const pinnedAt = this.pinned()[rel];
+    if (pinnedAt !== undefined && !(await this.isAncestor(pinnedAt, target.id))) return { safety, action: "kept" };
+    if (existsSync(abs)) rmSync(abs);
+    return { safety, action: "deleted" };
   }
 
   /** a 가 b 이거나 b 의 조상인가(체크포인트는 일렬이다) */

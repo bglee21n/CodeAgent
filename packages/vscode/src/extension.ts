@@ -12,6 +12,7 @@ import { Secrets } from "./host/secrets.js";
 import { Methods, type ConfigModelListResult } from "@codeagent/protocol";
 import { SettingsPanel } from "./settings/panel.js";
 import { ChatView } from "./chat-view.js";
+import { fileChip } from "./host/context.js";
 import { Sessions, pickFolder } from "./sessions.js";
 import { StatusBar } from "./status-bar.js";
 import { VirtualDocs } from "./virtual-docs.js";
@@ -64,6 +65,7 @@ export function activate(context: vscode.ExtensionContext): CodeAgentApi {
   chat.approvalUi = approvals;
   context.subscriptions.push(approvals);
   const statusBar = new StatusBar(chat);
+  chat.selectionUi = statusBar;
   const settings = new SettingsPanel(context, chat, secrets);
   context.subscriptions.push(statusBar, settings);
 
@@ -115,7 +117,19 @@ export function activate(context: vscode.ExtensionContext): CodeAgentApi {
   context.subscriptions.push(
     vscode.commands.registerCommand("codeagent.openChat", () => view.reveal()),
     vscode.commands.registerCommand("codeagent.showLog", () => log.show()),
-    vscode.commands.registerCommand("codeagent.focusChat", () => view.focusInput()),
+    vscode.commands.registerCommand("codeagent.focusChat", () => view.focusInput(true)),
+    // 편집기 우클릭: 선택 영역을 다음 작업의 맥락으로(UI 2단계)
+    vscode.commands.registerCommand("codeagent.addSelection", () => view.focusInput(true)),
+    // 탐색기 우클릭: 파일(여러 개 가능)을 맥락으로
+    vscode.commands.registerCommand("codeagent.addFileContext", async (uri?: vscode.Uri, uris?: vscode.Uri[]) => {
+      const targets = uris !== undefined && uris.length > 0 ? uris : uri === undefined ? [] : [uri];
+      for (const target of targets) {
+        const folder = vscode.workspace.getWorkspaceFolder(target);
+        const chip = folder === undefined ? undefined : fileChip(folder, target);
+        if (folder !== undefined && chip !== undefined) view.attach(folder, [chip]);
+      }
+      await view.focusInput();
+    }),
     vscode.commands.registerCommand("codeagent.newChat", () => view.newChat()),
     vscode.commands.registerCommand("codeagent.showHistory", () => view.showHistory()),
     vscode.commands.registerCommand("codeagent.openSettings", () => settings.open()),

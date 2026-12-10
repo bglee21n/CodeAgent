@@ -1,7 +1,7 @@
 /**
  * 채팅 웹뷰 ↔ 확장 메시지(postMessage). 웹뷰는 그리기와 입력만 하고, 모든 동작은 확장이 한다.
  */
-import type { Mode, ReasoningLevel } from "@codeagent/protocol";
+import type { Grade, Mode, PolicyAction, ReasoningLevel } from "@codeagent/protocol";
 import type { ChatSnapshot } from "./chat-state.js";
 
 export interface FolderInfo {
@@ -21,7 +21,20 @@ export type ToWebview = {
   /** 상태바와 같은 세션 선택(표시용) */
   selection?: { mode?: Mode; model?: string; reasoning?: ReasoningLevel };
   chat: ChatSnapshot;
+  /** 입력 툴바의 고르기(UI 2단계) — 상태바와 같은 목록 */
+  picker?: { modes: Choice<Mode>[]; models: Choice<string>[]; reasoning: Choice<ReasoningLevel>[] };
+  /** 지금 모델 프로필의 작업 컨텍스트 예산(토큰) */
+  contextBudget?: number;
+  /** 등급 × 모드 → 동작(코어의 표, 읽기 전용) */
+  policy?: Record<Grade, Record<Mode, PolicyAction>>;
 };
+
+export interface Choice<T> {
+  value: T;
+  label: string;
+  picked: boolean;
+  detail?: string;
+}
 
 /** 웹뷰 → 확장 */
 export type FromWebview =
@@ -42,7 +55,18 @@ export type FromWebview =
   | { type: "selectFolder"; key: string }
   | { type: "showLog" }
   /** 코드 블록 복사(웹뷰의 클립보드 대신 VS Code 클립보드) */
-  | { type: "copy"; text: string };
+  | { type: "copy"; text: string }
+  /** 입력 툴바에서 모드·모델·추론 강도 고르기(이 창에서만 — 상태바와 같다) */
+  | { type: "select"; mode?: Mode; model?: string; reasoning?: ReasoningLevel }
+  /** 맥락 붙이기(@ 또는 단추) — 확장이 고르기 창을 띄운다 */
+  | { type: "addContext" }
+  | { type: "removeContext"; id: string }
+  /** 요약의 "이 파일만 되돌리기" */
+  | { type: "restoreFile"; entry: string; checkpoint: string; path: string }
+  /** 지난 작업 기록 지우기 */
+  | { type: "deleteTask"; taskId: string }
+  | { type: "openSettings" }
+  | { type: "closeHistory" };
 
 /** 확장 → 웹뷰 한 번짜리 알림(상태와 별개) */
 export type ToWebviewCommand = { type: "focusInput" };

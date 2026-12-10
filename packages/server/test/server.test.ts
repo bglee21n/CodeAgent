@@ -182,6 +182,8 @@ describe.runIf(process.platform === "win32")("코어 서버 작업", () => {
     expect(start).toBeDefined();
     const diff: { diff: string } = await client.conn.sendRequest(Methods.checkpointDiff, { id: start?.id });
     expect(diff.diff).toContain("+hi");
+    const numstat: { files?: Array<{ path: string; added: number; removed: number }> } = await client.conn.sendRequest(Methods.checkpointDiff, { id: start?.id, stat: true, numstat: true });
+    expect(numstat.files).toEqual([{ path: "a.txt", added: 1, removed: 1, binary: false }]);
     const before: { exists: boolean; text: string } = await client.conn.sendRequest(Methods.checkpointFile, { id: start?.id, path: "a.txt" });
     expect(before).toMatchObject({ exists: true, text: "hello\n" });
     const absent: { exists: boolean } = await client.conn.sendRequest(Methods.checkpointFile, { id: start?.id, path: "없는.txt" });
@@ -194,6 +196,17 @@ describe.runIf(process.platform === "win32")("코어 서버 작업", () => {
     expect(log.events[0]?.type).toBe("task_started");
     expect(log.events.some((e) => e.type === "model_delta")).toBe(false);
     expect((await errorOf(client.conn.sendRequest(Methods.taskLog, { taskId: "20990101-000000-zzzz" }))).code).toBe(ErrorCodes.notFound);
+
+    const gone: { deleted: boolean } = await client.conn.sendRequest(Methods.taskDelete, { taskId: "20990101-000000-zzzz" });
+    expect(gone.deleted).toBe(false);
+
+    // 파일 하나만 되돌리기(UI 2단계) — 되돌리기 전 체크포인트를 남긴다
+    const one: { action: string; safety: string } = await client.conn.sendRequest(Methods.checkpointRestoreFile, { id: start?.id, path: "a.txt" });
+    expect(one.action).toBe("written");
+    expect(readFileSync(path.join(project, "a.txt"), "utf8")).toBe("hello\n");
+    await client.conn.sendRequest(Methods.checkpointRestoreFile, { id: one.safety, path: "a.txt" });
+    expect(readFileSync(path.join(project, "a.txt"), "utf8")).toBe("hi\n");
+    expect((await errorOf(client.conn.sendRequest(Methods.checkpointRestoreFile, { id: start?.id, path: "../밖.txt" }))).code).toBe(ErrorCodes.invalidParams);
 
     const restored: { written: number } = await client.conn.sendRequest(Methods.checkpointRestore, { id: start?.id });
     expect(restored.written).toBe(1);

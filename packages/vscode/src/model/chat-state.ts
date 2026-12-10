@@ -2,7 +2,23 @@
  * 채팅 화면 상태(3단계 계획 M19). 코어의 TaskEvent 를 화면 항목으로 바꾼다 — 화면 상태는 확장 쪽에 두고 웹뷰는 그리기만 한다
  * (웹뷰를 닫았다 열어도 잃지 않는다). 그리는 규칙은 CLI 렌더러(packages/cli/src/render.ts)와 맞춘다. VS Code API 를 쓰지 않는다.
  */
-import type { ApplyRuleResult, ApprovalRequest, Grade, Mode, PolicyAction, RuleCandidate, TaskEvent, TaskFinishedParams, TaskStatus, TaskSummary } from "@codeagent/protocol";
+import type { ApplyRuleResult, ApprovalRequest, AttachmentParam, Grade, Mode, PolicyAction, RuleCandidate, TaskEvent, TaskFinishedParams, TaskStatus, TaskSummary } from "@codeagent/protocol";
+
+/** 다음 작업에 붙일 맥락 칩(UI 2단계). param 은 코어로 보내는 위치뿐 — 내용은 코어가 읽는다 */
+export interface AttachmentChip {
+  id: string;
+  label: string;
+  /** 풍선 도움말 */
+  detail: string;
+  param: AttachmentParam;
+}
+
+export interface FileStat {
+  path: string;
+  added: number;
+  removed: number;
+  binary: boolean;
+}
 
 /** 도구 출력·모델 출력을 화면에 남기는 최대 글자 수(넘으면 앞을 자른다) */
 /** 작업 호출량·비용 한 줄(코어 cost.describeTotals 와 같은 모양 — 확장은 코어를 import 하지 않는다) */
@@ -15,8 +31,11 @@ export function describeUsage(t: { calls: number; promptTokens: number; completi
 
 export const MAX_TEXT = 20_000;
 
+/** 코어 attachments.ts 의 제목(확장은 코어를 import 하지 않는다) */
+export const ATTACHMENT_MARKER = "\n\n## 사용자가 붙인 맥락";
+
 export type Entry =
-  | { kind: "goal"; id: string; text: string }
+  | { kind: "goal"; id: string; text: string; /** 붙인 맥락 이름 */ attachments?: string[] }
   | { kind: "info"; id: string; text: string; tone: "muted" | "warn" | "error" }
   | { kind: "plan"; id: string; text: string }
   | { kind: "assistant"; id: string; text: string }
@@ -72,6 +91,10 @@ export type Entry =
       startCheckpoint?: string;
       /** 호출량·비용 한 줄(5단계 M35) */
       usage?: string;
+      /** 파일마다 더한·뺀 줄 수(체크포인트 numstat, UI 2단계) */
+      fileStats?: FileStat[];
+      /** 이 화면에서 하나씩 되돌린 파일 */
+      restored?: string[];
     };
 
 export type RuleState = "pending" | "working" | ApplyRuleResult["status"] | "dismissed";
@@ -99,6 +122,10 @@ export interface ChatSnapshot {
   queue?: { position: number; ahead: number };
   entries: Entry[];
   history?: TaskSummary[];
+  /** 다음 작업에 붙일 맥락 */
+  attachments?: AttachmentChip[];
+  /** 마지막 모델 호출의 입력 토큰(맥락 사용량 게이지) */
+  contextTokens?: number;
 }
 
 export const STATUS_LABEL: Readonly<Record<TaskStatus | "error", string>> = {
@@ -140,6 +167,8 @@ export class ChatState {
   /** 이 작업에서 외부 전송(M33)을 한 번 그렸다 */
   private externalShown = false;
   private history: TaskSummary[] | undefined;
+  private attachments: AttachmentChip[] = [];
+  private contextTokens: number | undefined;
   private seq = 0;
   /** 지금 흘려 쓰는 모델 출력 항목 */
   private streaming: { content?: string; reasoning?: string; phase: "plan" | "act" } = { phase: "act" };
@@ -175,7 +204,63 @@ export class ChatState {
       ...(this.header === undefined ? {} : { header: this.header }),
       ...(this.queue === undefined ? {} : { queue: this.queue }),
       ...(this.history === undefined ? {} : { history: this.history }),
+      ...(this.attachments.length === 0 ? {} : { attachments: this.attachments }),
+      ...(this.contextTokens === undefined ? {} : { contextTokens: this.contextTokens }),
     };
+  }
+
+  /** 맥락 칩 더하기(같은 대상이면 바꾼다) */
+  addAttachment(chip: Omit<AttachmentChip, "id">): void {
+    const key = JSON.stringify(chip.param);
+    const same = this.attachments.findIndex((a) => JSON.stringify(a.param) === key);
+    const next = { ...chip, id: this.nextId("c") };
+    if (same >= 0) this.attachments[same] = next;
+    else this.attachments.push(next);
+    this.changed();
+  }
+
+  removeAttachment(id: string): void {
+    this.attachments = this.attachments.filter((a) => a.id !== id);
+    this.changed();
+  }
+
+  /** 작업 시작: 칩을 넘기고 비운다 */
+  takeAttachments(): AttachmentChip[] {
+    const taken = this.attachments;
+    this.attachments = [];
+    return taken;
+  }
+
+  /** 마지막 요약 항목(파일별 줄 수·되돌리기) */
+  lastSummary(): Extract<Entry, { kind: "summary" }> | undefined {
+    return this.entries.findLast((e): e is Extract<Entry, { kind: "summary" }> => e.kind === "summary");
+  }
+
+  setFileStats(entryId: string, stats: FileStat[]): void {
+    const e = this.find("summary", entryId);
+    if (e === undefined) return;
+    const changed = new Set(e.changedFiles);
+    e.fileStats = stats.filter((s) => changed.has(s.path));
+    this.changed();
+  }
+
+  markRestored(entryId: string, file: string): void {
+    const e = this.find("summary", entryId);
+    if (e === undefined) return;
+    e.restored = [...new Set([...(e.restored ?? []), file])];
+    this.changed();
+  }
+
+  closeHistory(): void {
+    this.history = undefined;
+    this.changed();
+  }
+
+  /** 기록 목록에서 하나 뺀다(코어에서 지운 뒤) */
+  removeHistory(taskId: string): void {
+    if (this.history === undefined) return;
+    this.history = this.history.filter((t) => t.taskId !== taskId);
+    this.changed();
   }
 
   get isBusy(): boolean {
@@ -187,8 +272,9 @@ export class ChatState {
   }
 
   /** 새 작업을 시작했다(응답의 taskId 전) — 지난 화면을 비운다 */
-  begin(goal: string): void {
-    this.entries = [{ kind: "goal", id: this.nextId("g"), text: goal }];
+  begin(goal: string, attachments: readonly string[] = []): void {
+    this.entries = [{ kind: "goal", id: this.nextId("g"), text: goal, ...(attachments.length === 0 ? {} : { attachments: [...attachments] }) }];
+    this.contextTokens = undefined;
     this.busy = true;
     this.viewing = undefined;
     this.queue = undefined;
@@ -232,7 +318,10 @@ export class ChatState {
         return;
       case "checkpoint":
       case "model_done":
-        if (event.type === "model_done") this.queue = undefined;
+        if (event.type === "model_done") {
+          this.queue = undefined;
+          if (event.promptTokens !== undefined) this.contextTokens = event.promptTokens;
+        }
         return;
       case "plan":
         this.entries.push({ kind: "plan", id: this.nextId("p"), text: event.text });
@@ -359,6 +448,7 @@ export class ChatState {
         return;
       case "context_compacted":
         this.info(`문맥을 줄였습니다: ${event.beforeTokens} → ${event.afterTokens} 토큰`);
+        this.contextTokens = event.afterTokens;
         return;
       case "policy": {
         const p = event.event;
@@ -466,7 +556,10 @@ export class ChatState {
   /** 지난 작업 하나를 읽기 전용으로 보여 준다(진행 중이면 무시) */
   showPast(taskId: string, goal: string, events: TaskEvent[]): void {
     if (this.busy) return;
-    this.entries = [{ kind: "goal", id: this.nextId("g"), text: goal }];
+    // 붙인 맥락(코어가 지시문 뒤에 붙인 본문)은 지시문 칸에 그리지 않는다
+    const marker = goal.indexOf(ATTACHMENT_MARKER);
+    const text = marker < 0 ? goal : goal.slice(0, marker).trimEnd();
+    this.entries = [{ kind: "goal", id: this.nextId("g"), text, ...(marker < 0 ? {} : { attachments: ["붙인 맥락"] }) }];
     this.viewing = taskId;
     this.taskId = undefined;
     this.header = undefined;

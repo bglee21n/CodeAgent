@@ -27,10 +27,18 @@ await import("/chat.js");
 const state = {
   type: "state", folders: [{ key: "a", name: "shop-api" }, { key: "b", name: "front-web" }], folder: "a", trusted: true, core: "ready",
   selection: { mode: "approve", model: "local-gemma" },
+  picker: {
+    modes: [{ value: "approve", label: "승인 모드", picked: true }, { value: "auto", label: "자동 모드", picked: false }],
+    models: [{ value: "local-gemma", label: "local-gemma", picked: true }, { value: "server-qwen", label: "사내 Qwen", picked: false }],
+    reasoning: [{ value: "off", label: "끔", picked: false }, { value: "low", label: "낮음", picked: false }, { value: "medium", label: "보통", picked: true }, { value: "high", label: "높음", picked: false }],
+  },
+  contextBudget: 32000,
+  policy: { read: { approve: "auto", auto: "auto" }, write: { approve: "ask", auto: "report" }, write_protected: { approve: "ask", auto: "ask" }, verify: { approve: "auto", auto: "auto" }, exec: { approve: "ask", auto: "ask" }, network: { approve: "ask", auto: "ask" }, destructive: { approve: "ask", auto: "ask" } },
   chat: { busy: true, taskId: "t1", header: { model: "local-gemma (gemma4:e4b)", mode: "approve", readOnly: false, vcs: "svn" },
-    queue: { position: 2, ahead: 1 },
+    queue: { position: 2, ahead: 1 }, contextTokens: 26800,
+    attachments: [{ id: "c1", label: "OrderService.java:10-24", detail: "api/src/main/java/com/shop/order/OrderService.java 10–24줄", param: { kind: "selection" } }, { id: "c2", label: "문제 3개", detail: "오류 1 · 경고 2", param: { kind: "diagnostics" } }],
     entries: [
-      { kind: "goal", id: "g1", text: "OrderService 의 할인 계산 버그를 고치고 테스트를 돌려줘" },
+      { kind: "goal", id: "g1", text: "OrderService 의 할인 계산 버그를 고치고 테스트를 돌려줘", attachments: ["OrderService.java:10-24", "문제 3개"] },
       { kind: "info", id: "i1", text: "서브 프로젝트 2개: api java, web node", tone: "muted" },
       { kind: "plan", id: "p1", text: "1. OrderService.java 를 읽는다\n2. 할인율 계산을 고친다\n3. mvn test 로 확인한다" },
       { kind: "tool", id: "c1", tool: "read_file", target: "src/main/java/com/shop/order/OrderService.java", grade: "read", action: "auto", status: "ok", output: "public class OrderService {\n  ...\n}" },
@@ -38,7 +46,7 @@ const state = {
       { kind: "tool", id: "c2", tool: "edit_file", target: "src/main/java/com/shop/order/OrderService.java", grade: "write", action: "ask", status: "ok", output: "수정함", diff: "--- a/OrderService.java\n+++ b/OrderService.java\n@@ -10,3 +10,3 @@\n-    int rate = discount / 100;\n+    double rate = discount / 100.0;" },
       { kind: "approval", id: "ap1", tool: "run_command", target: "mvn -q test -Dtest=OrderServiceTest", grade: "exec", reason: "검증 명령이 아닌 명령", paths: [], state: "pending", dirtyFiles: 2 },
       { kind: "verify", id: "v1", command: "mvn -q test", cwd: "api", ok: false, output: "Tests run: 12, Failures: 1", attempt: 1 },
-      { kind: "summary", id: "s1", status: "verify_failed", summary: "할인 계산을 고쳤지만 테스트 1개가 실패합니다.", steps: 7, changedFiles: ["api/src/main/java/com/shop/order/OrderService.java", "api/src/test/java/com/shop/order/OrderServiceTest.java"], startCheckpoint: "abc123" }
+      { kind: "summary", id: "s1", status: "verify_failed", summary: "할인 계산을 고쳤지만 테스트 1개가 실패합니다.", steps: 7, changedFiles: ["api/src/main/java/com/shop/order/OrderService.java", "api/src/test/java/com/shop/order/OrderServiceTest.java"], startCheckpoint: "abc123", fileStats: [{ path: "api/src/main/java/com/shop/order/OrderService.java", added: 3, removed: 1, binary: false }, { path: "api/src/test/java/com/shop/order/OrderServiceTest.java", added: 12, removed: 0, binary: false }], restored: ["api/src/test/java/com/shop/order/OrderServiceTest.java"] }
     ] } };
 if (params.get("busy") === "0") { state.chat.busy = false; delete state.chat.queue; state.chat.entries = state.chat.entries.filter((e) => e.kind !== "approval"); }
 if (params.get("empty") === "1") { state.chat = { busy: false, entries: [] }; }

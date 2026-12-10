@@ -139,6 +139,17 @@ export class StatusBar implements vscode.Disposable {
     }
   }
 
+  /** 채팅 입력 툴바에서 고른 값(UI 2단계). 자동 모드는 상태바처럼 확인 창을 거친다 */
+  async select(change: ConfigSetParams): Promise<void> {
+    const v = await this.target();
+    if (v?.settings === undefined) return;
+    if (change.mode === "auto" && effective(v.settings, v.selection).mode !== "auto") {
+      const ok = await vscode.window.showWarningMessage("자동 모드로 바꿀까요?", { modal: true, detail: AUTO_MODE_CONFIRM }, "자동 모드로");
+      if (ok !== "자동 모드로") return;
+    }
+    await this.send(v, change);
+  }
+
   async pickMode(): Promise<void> {
     const v = await this.target();
     if (v?.settings === undefined) return;

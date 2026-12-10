@@ -7,6 +7,8 @@ import path from "node:path";
 import {
   allowedModes,
   resolveModel,
+  POLICY_TABLE,
+  deleteTask,
   DEFAULT_TEMPLATE,
   PolicyGate,
   ProtectedFiles,
@@ -101,6 +103,10 @@ import {
   TaskCancelParamsSchema,
   TaskHistoryParamsSchema,
   TaskLogParamsSchema,
+  TaskDeleteParamsSchema,
+  CheckpointRestoreFileParamsSchema,
+  type CheckpointRestoreFileResult,
+  type TaskDeleteResult,
   TaskStartParamsSchema,
   describeIssues,
   type CheckpointFileResult,
@@ -175,6 +181,7 @@ export function summarize(effective: EffectiveSettings, trusted: boolean): Setti
       ...(m.label === undefined ? {} : { label: m.label }),
       ...(profile === undefined ? {} : { defaultReasoning: profile.reasoning.default }),
       ...(m.secret === undefined ? {} : { secret: m.secret }),
+      ...(profile === undefined ? {} : { contextBudget: profile.contextBudget }),
     };
   });
   const ws = effective.workspace;
@@ -183,6 +190,7 @@ export function summarize(effective: EffectiveSettings, trusted: boolean): Setti
     defaultModel: s.defaultModel,
     defaultMode: s.policy.defaultMode,
     allowedModes: allowedModes(s, trusted),
+    policy: { ...POLICY_TABLE } as SettingsSummary["policy"] & object,
     ...(ws === undefined
       ? {}
       : {
@@ -247,6 +255,8 @@ export class CoreServer {
     handle(Methods.agentsMdInit, () => this.agentsMdInit());
     handle(Methods.rulesApply, (p) => this.rulesApply(p));
     handle(Methods.rulesDismiss, (p) => this.rulesDismiss(p));
+    handle(Methods.checkpointRestoreFile, (p) => this.checkpointRestoreFile(p));
+    handle(Methods.taskDelete, (p) => this.taskDelete(p));
     connection.onNotification(Methods.taskCancel, (p: unknown) => {
       const parsed = TaskCancelParamsSchema.safeParse(p);
       if (parsed.success && this.task?.id === parsed.data.taskId) this.task.controller.abort();
@@ -440,6 +450,9 @@ export class CoreServer {
       throw new ResponseError(ErrorCodes.settings, "이 폴더에서는 자동 모드를 고를 수 없습니다(신뢰하지 않은 폴더이거나 설정이 막았습니다)");
     }
     await this.refreshSecrets();
+    // 채팅에서 붙인 맥락(UI 2단계): 코어가 read_file 규칙으로 읽어 지시문 뒤에 붙인다
+    const attached = params.context === undefined || params.context.length === 0 ? undefined : await session.attachments(params.context);
+    const goal = attached === undefined || attached.text === "" ? params.goal : `${params.goal}\n\n${attached.text}`;
     let taskId = "";
     const emit = (event: TaskEvent): void => {
       const notice: TaskEventParams = { taskId, event };
@@ -447,7 +460,7 @@ export class CoreServer {
     };
     const prepared = session.prepare(
       {
-        goal: params.goal,
+        goal,
         ...(params.mode === undefined ? {} : { mode: params.mode }),
         ...(params.model === undefined ? {} : { model: params.model }),
         ...(params.reasoning === undefined ? {} : { reasoning: params.reasoning }),
@@ -598,7 +611,8 @@ export class CoreServer {
     const store = await this.openCheckpoints();
     const from = await this.findCheckpoint(store, params.id);
     const to = params.to === undefined ? undefined : await this.findCheckpoint(store, params.to);
-    return { diff: await store.diff(from, to, { stat: params.stat ?? false }) };
+    const diff = await store.diff(from, to, { stat: params.stat ?? false });
+    return params.numstat === true ? { diff, files: await store.numstat(from, to) } : { diff };
   }
 
   // ── 설정 화면(M22) ────────────────────────────────────────────────────
@@ -820,6 +834,27 @@ export class CoreServer {
   private taskHistory(raw: unknown): TaskHistoryResult {
     const params = parse(TaskHistoryParamsSchema, raw);
     return { tasks: listTasks(this.logsDir(), params.limit ?? 30) };
+  }
+
+  private async checkpointRestoreFile(raw: unknown): Promise<CheckpointRestoreFileResult> {
+    const session = this.requireSession();
+    const params = parse(CheckpointRestoreFileParamsSchema, raw);
+    if (!session.trusted) throw new ResponseError(ErrorCodes.readOnly, "신뢰하지 않은 폴더는 읽기 전용입니다");
+    if (this.task !== undefined) throw new ResponseError(ErrorCodes.busy, "작업이 진행 중일 때는 되돌릴 수 없습니다");
+    const rel = params.path.replaceAll("\\", "/");
+    if (rel.split("/").includes("..") || rel.startsWith("/") || /^[a-zA-Z]:/.test(rel)) {
+      throw new ResponseError(ErrorCodes.invalidParams, `프로젝트 안의 상대 경로가 아닙니다: ${params.path}`);
+    }
+    const store = await this.openCheckpoints();
+    const id = await this.findCheckpoint(store, params.id);
+    const result = await store.restoreFile(id, rel);
+    return { action: result.action, safety: result.safety.id };
+  }
+
+  private taskDelete(raw: unknown): TaskDeleteResult {
+    const params = parse(TaskDeleteParamsSchema, raw);
+    if (this.task?.id === params.taskId) throw new ResponseError(ErrorCodes.busy, "진행 중인 작업의 기록은 지울 수 없습니다");
+    return { deleted: deleteTask(this.logsDir(), params.taskId) };
   }
 
   private taskLog(raw: unknown): TaskLogResult {

@@ -22,6 +22,8 @@ import { SecretStore, secretsDir } from "../secrets/store.js";
 import type { Mode } from "../policy/table.js";
 import type { CommandParser } from "../shell/ps-parser.js";
 import { ProjectFs } from "../fs/project-fs.js";
+import { openVcs } from "../vcs/open.js";
+import { DEFAULT_ATTACHMENT_CHARS, renderAttachments, type Attachment, type RenderedAttachments } from "./attachments.js";
 import { AGENTS_MD_FILE_CHARS } from "../config/schema.js";
 import { applyRuleCandidate, ruleTargets, type ApplyRuleResult } from "../rules/apply.js";
 import type { RuleCandidate } from "../rules/candidates.js";
@@ -350,6 +352,15 @@ export class ProjectSession {
   provider(modelId?: string): { model: ResolvedModel; provider: OpenAICompatibleProvider } {
     const model = this.resolve(this.current.settings, modelId ?? this.selection.model);
     return { model, provider: createProvider(model, this.current.settings, process.env, this.options.providerDeps) };
+  }
+
+  /** 채팅에서 붙인 맥락을 글로 만든다(UI 2단계). 읽기 규칙은 read_file 과 같다(.agentignore·프로젝트 밖은 빠진다) */
+  async attachments(items: readonly Attachment[]): Promise<RenderedAttachments> {
+    const settings = this.current.settings;
+    const fs = new ProjectFs(this.options.projectRoot, { files: settings.files });
+    const needsVcs = items.some((i) => i.kind === "diff");
+    const vcs = needsVcs ? openVcs(fs, settings).adapter : undefined;
+    return renderAttachments(items, { fs, ...(vcs === undefined ? {} : { vcs }), limits: { maxLines: settings.files.maxReadLines, maxChars: DEFAULT_ATTACHMENT_CHARS } });
   }
 
   /** 모델 연결을 만들고 Agent 를 준비한다. 설정·모델 연결 오류는 SettingsError·ModelError 로 던진다 */

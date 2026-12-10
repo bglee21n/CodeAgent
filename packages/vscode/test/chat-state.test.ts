@@ -1,6 +1,6 @@
 import type { ApprovalRequest, TaskEvent } from "@codeagent/protocol";
 import { describe, expect, it } from "vitest";
-import { ChatState, MAX_TEXT } from "../src/model/chat-state.js";
+import { ATTACHMENT_MARKER, ChatState, MAX_TEXT } from "../src/model/chat-state.js";
 
 const started: TaskEvent = {
   type: "task_started",
@@ -113,5 +113,43 @@ describe("ChatState", () => {
     const snap = s.snapshot();
     expect(snap.viewing).toBe("t0");
     expect(snap.entries.at(-1)).toMatchObject({ kind: "summary", status: "done", changedFiles: ["a.txt"], startCheckpoint: "abc" });
+  });
+
+  it("맥락 칩: 같은 대상은 하나로, 시작하면 넘기고 비운다(UI 2단계)", () => {
+    const s = new ChatState();
+    s.addAttachment({ label: "a.ts", detail: "src/a.ts", param: { kind: "file", path: "src/a.ts" } });
+    s.addAttachment({ label: "a.ts", detail: "src/a.ts", param: { kind: "file", path: "src/a.ts" } });
+    s.addAttachment({ label: "변경 내용", detail: "diff", param: { kind: "diff" } });
+    expect(s.snapshot().attachments?.map((a) => a.label)).toEqual(["a.ts", "변경 내용"]);
+    const first = s.snapshot().attachments?.[1]?.id ?? "";
+    s.removeAttachment(first);
+    const taken = s.takeAttachments();
+    expect(taken.map((a) => a.label)).toEqual(["a.ts"]);
+    expect(s.snapshot().attachments).toBeUndefined();
+    s.begin("고쳐라", taken.map((a) => a.label));
+    expect(s.snapshot().entries[0]).toMatchObject({ kind: "goal", attachments: ["a.ts"] });
+  });
+
+  it("맥락 사용량은 마지막 모델 호출의 입력 토큰, 줄이면 줄인 뒤 값", () => {
+    const s = run([started, { type: "model_done", step: 1, durationMs: 5, promptTokens: 1200, completionTokens: 10 }]);
+    expect(s.snapshot().contextTokens).toBe(1200);
+    s.apply({ type: "context_compacted", beforeTokens: 1200, afterTokens: 400, removedMessages: 3 });
+    expect(s.snapshot().contextTokens).toBe(400);
+  });
+
+  it("요약의 파일별 줄 수는 바뀐 파일만, 되돌린 파일을 표시한다", () => {
+    const s = run([started]);
+    s.apply({ type: "task_finished", taskId: "t1", status: "done", summary: "끝", steps: 1, changedFiles: ["a.txt"], startCheckpoint: "abcd1234" } as unknown as TaskEvent);
+    const summary = s.lastSummary();
+    expect(summary).toBeDefined();
+    s.setFileStats(summary?.id ?? "", [{ path: "a.txt", added: 1, removed: 2, binary: false }, { path: "x.txt", added: 1, removed: 0, binary: false }]);
+    s.markRestored(summary?.id ?? "", "a.txt");
+    expect(s.lastSummary()).toMatchObject({ fileStats: [{ path: "a.txt", added: 1, removed: 2 }], restored: ["a.txt"] });
+  });
+
+  it("지난 작업을 열면 붙인 맥락 본문은 지시문 칸에서 뺀다", () => {
+    const s = new ChatState();
+    s.showPast("t9", "고쳐라" + ATTACHMENT_MARKER + " 본문", []);
+    expect(s.snapshot().entries[0]).toMatchObject({ kind: "goal", text: "고쳐라", attachments: ["붙인 맥락"] });
   });
 });

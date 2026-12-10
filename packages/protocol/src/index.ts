@@ -5,7 +5,7 @@
  * (TaskEvent·ApprovalRequest·TaskResult)은 코어의 타입을 그대로 쓰고, 여기서는 모양의 바깥만 확인한다.
  * 이 패키지는 실행 시 zod 만 쓴다(코어는 타입만 가져온다) — 웹뷰 번들에도 들어갈 수 있다.
  */
-import type { ApplyRuleResult, ApprovalRequest, GatewayQueueStatus, Mode, ReasoningLevel, SettingField, TaskEvent, TaskResult, TaskSummary } from "@codeagent/core";
+import type { ApplyRuleResult, ApprovalRequest, GatewayQueueStatus, Grade, Mode, PolicyAction, ReasoningLevel, SettingField, TaskEvent, TaskResult, TaskSummary } from "@codeagent/core";
 import { z } from "zod";
 
 /** 확장이 코어를 import 하지 않고도 쓰도록 코어 타입을 다시 내보낸다(타입만 — 실행 시 코드는 없다) */
@@ -105,6 +105,10 @@ export const Methods = {
   rulesApply: "rules/apply",
   /** 확장 → 코어 요청(4단계 M30): 규칙 후보 버리기 */
   rulesDismiss: "rules/dismiss",
+  /** 확장 → 코어 요청(UI 2단계): 파일 하나만 체크포인트 때로 되돌리기 */
+  checkpointRestoreFile: "checkpoint/restoreFile",
+  /** 확장 → 코어 요청(UI 2단계): 지난 작업 기록(작업 로그) 하나 지우기 */
+  taskDelete: "task/delete",
 } as const;
 
 /** 응답 오류 코드(JSON-RPC 표준 코드 밖의 것은 1000 번대) */
@@ -170,6 +174,8 @@ export interface ModelSummary {
   defaultReasoning?: ReasoningLevel;
   /** 비밀값 이름(값이 아니다) */
   secret?: string;
+  /** 프로필의 작업 컨텍스트 예산(토큰) — 채팅 입력 툴바의 사용량 게이지 */
+  contextBudget?: number;
 }
 
 /** 화면이 그릴 유효 설정 요약(값 전체가 아니다) */
@@ -179,6 +185,8 @@ export interface SettingsSummary {
   defaultMode: Mode;
   /** 고를 수 있는 모드(신뢰·policy.allowAuto 반영, M21). 화면은 이것만 보이고 코어가 다시 확인한다 */
   allowedModes: Mode[];
+  /** 등급 × 모드 → 동작(PRD 15.3 표, 코어의 POLICY_TABLE) — 화면은 읽기 전용으로 보인다 */
+  policy?: Record<Grade, Record<Mode, PolicyAction>>;
   workspace?: {
     file: string;
     present: boolean;
@@ -207,8 +215,21 @@ export interface InitializeResult {
 
 // ── 작업 ───────────────────────────────────────────────────────────────
 
+/** 채팅에서 붙인 맥락(UI 2단계). 코어가 read_file 규칙으로 다시 걸러 읽는다 — 내용은 보내지 않고 위치만 */
+export const AttachmentSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("file"), path: z.string().min(1) }),
+  z.object({ kind: z.literal("selection"), path: z.string().min(1), startLine: z.int().positive(), endLine: z.int().positive() }),
+  z.object({
+    kind: z.literal("diagnostics"),
+    items: z.array(z.object({ path: z.string().min(1), line: z.int().positive(), severity: z.string(), message: z.string() })).max(200),
+  }),
+  z.object({ kind: z.literal("diff"), paths: z.array(z.string().min(1)).optional() }),
+]);
+export type AttachmentParam = z.input<typeof AttachmentSchema>;
+
 export const TaskStartParamsSchema = z.object({
   goal: z.string().trim().min(1),
+  context: z.array(AttachmentSchema).max(30).optional(),
   mode: ModeSchema.optional(),
   model: z.string().min(1).optional(),
   reasoning: ReasoningSchema.optional(),
@@ -318,10 +339,21 @@ export const CheckpointDiffParamsSchema = z.object({
   /** 없으면 지금 작업 폴더와 비교 */
   to: z.string().min(4).optional(),
   stat: z.boolean().optional(),
+  /** 파일마다 더한·뺀 줄 수(files)도 돌려준다(UI 2단계) */
+  numstat: z.boolean().optional(),
 });
 export type CheckpointDiffParams = z.input<typeof CheckpointDiffParamsSchema>;
 export interface CheckpointDiffResult {
   diff: string;
+  files?: Array<{ path: string; added: number; removed: number; binary: boolean }>;
+}
+
+export const CheckpointRestoreFileParamsSchema = z.object({ id: z.string().min(4), path: z.string().min(1) });
+export type CheckpointRestoreFileParams = z.input<typeof CheckpointRestoreFileParamsSchema>;
+export interface CheckpointRestoreFileResult {
+  /** written: 그때 내용으로 씀, deleted: 그때 없던 파일이라 지움, kept: 고정 전 체크포인트라 그대로 둠 */
+  action: "written" | "deleted" | "kept";
+  safety: string;
 }
 
 /** 확인은 화면이 먼저 받는다(확인 창) */
@@ -358,6 +390,11 @@ export interface TaskHistoryResult {
   tasks: TaskSummary[];
 }
 export const TaskLogParamsSchema = z.object({ taskId: z.string().min(1) });
+export const TaskDeleteParamsSchema = z.object({ taskId: z.string().min(1) });
+export type TaskDeleteParams = z.input<typeof TaskDeleteParamsSchema>;
+export interface TaskDeleteResult {
+  deleted: boolean;
+}
 export type TaskLogParams = z.input<typeof TaskLogParamsSchema>;
 export interface TaskLogResult {
   taskId: string;
