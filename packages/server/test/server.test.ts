@@ -951,3 +951,23 @@ describe.runIf(process.platform === "win32")("인라인 편집(UI 채팅 3단계
     expect(model.requests).toHaveLength(0);
   }, 30000);
 });
+
+describe.runIf(process.platform === "win32")("연결 확인·사용량(UI 설정 2단계)", () => {
+  it("model/check 는 짧은 질문 하나로 답을 보고, 호출은 장부에 남아 usage/summary 에 보인다", async () => {
+    model = await startFakeServer(say("ok"));
+    writeSettings(model.url);
+    const client = connect();
+    await initialize(client);
+    const check: { ok: boolean; model: string; reply?: string } = await client.conn.sendRequest(Methods.modelCheck, { id: "local-gemma" });
+    expect(check).toMatchObject({ ok: true, model: "local-gemma", reply: "ok" });
+    expect(model.requests).toHaveLength(1);
+    const missing: { ok: boolean; error?: string } = await client.conn.sendRequest(Methods.modelCheck, { id: "없는-모델" });
+    expect(missing.ok).toBe(false);
+    expect(model.requests).toHaveLength(1);
+    const usage: { month: string; all: { calls: number }; byModel: Record<string, { calls: number }> } = await client.conn.sendRequest(Methods.usageSummary, {});
+    expect(usage.all.calls).toBe(1);
+    expect(usage.byModel["local-gemma"]?.calls).toBe(1);
+    const empty: { all: { calls: number } } = await client.conn.sendRequest(Methods.usageSummary, { month: "2001-01" });
+    expect(empty.all.calls).toBe(0);
+  }, 30000);
+});

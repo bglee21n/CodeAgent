@@ -2,7 +2,83 @@
  * 설정 화면(3단계 계획 M22)의 입력 변환·묶음·웹뷰 메시지 — VS Code 없이 시험한다.
  * 값을 고를 수 있는지·넓히는지는 코어가 판단한다(config/validate). 여기서는 글 ↔ 값 변환만 한다.
  */
-import type { SettingField, SettingScope } from "@codeagent/protocol";
+import type { Grade, Mode, ModelCheckResult, PolicyAction, SettingField, SettingScope, UsageSummaryResult } from "@codeagent/protocol";
+
+/** 설정 화면 탭(UI 설정 2단계) */
+export type SettingsTab = "models" | "approval" | "files" | "rules" | "connection" | "usage" | "advanced";
+export const TABS: ReadonlyArray<{ id: SettingsTab; label: string }> = [
+  { id: "models", label: "모델" },
+  { id: "approval", label: "승인과 도구" },
+  { id: "files", label: "파일과 명령" },
+  { id: "rules", label: "규칙" },
+  { id: "connection", label: "연결" },
+  { id: "usage", label: "사용량" },
+  { id: "advanced", label: "고급" },
+];
+const TAB_OF: Record<string, SettingsTab> = {
+  defaultModel: "models",
+  allowedModels: "models",
+  routing: "models",
+  commercial: "models",
+  policy: "approval",
+  tools: "approval",
+  mcp: "approval",
+  files: "files",
+  shell: "files",
+  checkpoint: "files",
+  vcs: "files",
+  agentsMd: "rules",
+  timeouts: "connection",
+  retry: "connection",
+  lsp: "connection",
+};
+
+/** 키가 놓일 탭(모델 연결 JSON·프로필·언어 등 깊은 객체는 고급) */
+export function tabOf(key: string): SettingsTab {
+  return TAB_OF[key.split(".")[0] ?? key] ?? "advanced";
+}
+
+/** 모델 카드 한 장(사용자 설정의 모델 연결 + 화면 정보) */
+export interface ModelCard {
+  id: string;
+  label?: string;
+  model: string;
+  baseUrl: string;
+  api: string;
+  external: boolean;
+  profile?: string;
+  contextBudget?: number;
+  /** "입력 3 · 출력 15 USD / 1M 토큰" */
+  cost?: string;
+  secret?: string;
+  secretStored?: boolean;
+  isDefault: boolean;
+  isPlan: boolean;
+  /** 상용 허용 정책으로 지금 쓸 수 없다 */
+  blocked: boolean;
+}
+
+/** 모델 연결의 단가 → 한 줄 */
+export function describeCost(cost: unknown): string | undefined {
+  if (typeof cost !== "object" || cost === null) return undefined;
+  const c = cost as { currency?: unknown; inputPer1M?: unknown; outputPer1M?: unknown; cachedInputPer1M?: unknown };
+  if (typeof c.currency !== "string" || typeof c.inputPer1M !== "number" || typeof c.outputPer1M !== "number") return undefined;
+  const cached = typeof c.cachedInputPer1M === "number" ? ` · 캐시 ${c.cachedInputPer1M}` : "";
+  return `입력 ${c.inputPer1M} · 출력 ${c.outputPer1M}${cached} ${c.currency} / 1M 토큰`;
+}
+
+/** 목록 칸의 글 ↔ 집합 — 켜고 끄는 단추(끌 도구·끌 MCP 서버)가 쓴다 */
+export function toggleInList(text: string, item: string, on: boolean): string {
+  const items = text.split("\n").map((l) => l.trim()).filter((l) => l !== "");
+  const next = on ? items.filter((x) => x !== item) : items.includes(item) ? items : [...items, item];
+  return next.join("\n");
+}
+
+/** 등록 도구·MCP 서버 이름(설정 값에서) */
+export function namesOf(value: unknown, prop: "name" | "id"): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((v) => (typeof v === "object" && v !== null ? (v as Record<string, unknown>)[prop] : undefined)).filter((x): x is string => typeof x === "string");
+}
 
 export const GROUP_LABEL: Record<string, string> = {
   defaultModel: "모델",
@@ -136,6 +212,14 @@ export interface ToSettings {
   templates: TemplateRow[];
   /** 넥사크로 패턴 템플릿(M29) */
   patterns: (TemplateRow & { title: string })[];
+  /** UI 설정 2단계: 모델 카드·연결 확인·등급 표·사용량·이 폴더 경로 */
+  models?: ModelCard[];
+  checks?: Record<string, ModelCheckResult | { running: true }>;
+  policy?: Record<Grade, Record<Mode, PolicyAction>>;
+  usage?: UsageSummaryResult;
+  folderPath?: string;
+  /** 모델 추가 칸의 오류 */
+  formError?: string;
   /** 마지막 저장 결과(키 → 문제) */
   issues: Record<string, string[]>;
   /** 방금 저장한 키(웹뷰가 고치던 글을 버린다) */
@@ -159,6 +243,10 @@ export type FromSettings =
   | { type: "saveAll"; items: Array<{ key: string; text: string }> }
   /** 고치는 중 검증(저장하지 않는다) */
   | { type: "validate"; key: string; text: string }
+  | { type: "checkModel"; id: string }
+  | { type: "removeModel"; id: string }
+  | { type: "addModel"; api: "openai" | "anthropic"; baseUrl: string; model: string; id: string; external: boolean; cost: string }
+  | { type: "usage"; month: string }
   | { type: "reset"; key: string }
   | { type: "openFile" }
   | { type: "login"; model: string }

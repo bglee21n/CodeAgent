@@ -4,7 +4,23 @@
  * 1단계: 한국어 이름·설명, 검색, 목록 편집(빼기만 하는 워크스페이스 목록은 체크 상자), 고치는 중 검증, 아래 저장 막대.
  */
 import type { SettingField } from "@codeagent/protocol";
-import { editableIn, formatValue, groupFields, matchesQuery, scopeValue, SOURCE_LABEL, type FromSettings, type SettingsValidation, type ToSettings } from "../model/settings-form.js";
+import {
+  editableIn,
+  formatValue,
+  groupFields,
+  matchesQuery,
+  namesOf,
+  scopeValue,
+  SOURCE_LABEL,
+  TABS,
+  tabOf,
+  toggleInList,
+  type FromSettings,
+  type ModelCard,
+  type SettingsTab,
+  type SettingsValidation,
+  type ToSettings,
+} from "../model/settings-form.js";
 
 interface VsCodeApi {
   postMessage(message: FromSettings): void;
@@ -33,6 +49,7 @@ const drafts = new Map<string, string>();
 /** 고치는 중 검증 결과 */
 const live = new Map<string, string[]>();
 let query = "";
+let tab: SettingsTab = "models";
 let last: ToSettings | undefined;
 let lastScope: ToSettings["scope"] | undefined;
 const timers = new Map<string, number>();
@@ -226,6 +243,289 @@ function applyFilter(): void {
   if (none !== null) none.hidden = document.querySelector("section.group[data-settings]:not([hidden])") !== null;
 }
 
+const GRADE_NAME: Record<string, string> = {
+  read: "읽기",
+  write: "파일 수정",
+  write_protected: "보호 파일 수정",
+  verify: "검증 명령",
+  exec: "그 밖의 명령",
+  network: "네트워크·원격 반영",
+  destructive: "삭제·되돌릴 수 없음",
+};
+const ACTION_NAME: Record<string, string> = { auto: "자동", report: "진행 뒤 알림", ask: "승인" };
+
+function section(title: string, note?: string): HTMLElement {
+  const box = el("section", "group");
+  box.append(el("h2", undefined, title));
+  if (note !== undefined) box.append(el("div", "note", note));
+  return box;
+}
+
+/** 다시 그려도 스크롤을 지킨다 */
+function rerender(): void {
+  const y = window.scrollY;
+  if (last !== undefined) render(last);
+  window.scrollTo(0, y);
+}
+
+function modelCard(m: ModelCard, state: ToSettings): HTMLElement {
+  const card = el("div", `card${m.blocked ? " blocked" : ""}`);
+  const head = el("div", "card-head");
+  head.append(el("span", "card-title", m.label ?? m.id));
+  if (m.label !== undefined) head.append(el("code", "key", m.id));
+  head.append(el("span", `badge${m.external ? " external" : ""}`, m.external ? "외부(상용)" : "사내"));
+  if (m.isDefault) head.append(el("span", "badge role", "기본"));
+  if (m.isPlan) head.append(el("span", "badge role", "계획"));
+  if (m.blocked) head.append(el("span", "badge warn", "허용 안 됨"));
+  card.append(head);
+  card.append(el("div", "note", `${m.model} @ ${m.baseUrl} · ${m.api === "anthropic" ? "Anthropic Messages" : "OpenAI 호환"}`));
+  const facts: string[] = [];
+  if (m.profile !== undefined) facts.push(`프로필 ${m.profile}`);
+  if (m.contextBudget !== undefined) facts.push(`작업 컨텍스트 ${m.contextBudget.toLocaleString()} 토큰`);
+  facts.push(m.cost ?? "단가 없음(토큰 수만 셈)");
+  if (m.secret !== undefined) facts.push(`키 ${m.secret}: ${m.secretStored === true ? "저장됨" : "없음"}`);
+  card.append(el("div", "note", facts.join(" · ")));
+  const check = state.checks?.[m.id];
+  if (check !== undefined) {
+    if ("running" in check) card.append(el("div", "note", "연결 확인 중…"));
+    else if (check.ok) card.append(el("div", "info ok", `✓ 답함 — ${(check.ms / 1000).toFixed(1)}초${check.reply === undefined || check.reply === "" ? "" : ` · "${check.reply}"`}`));
+    else card.append(el("div", "info error", `✗ ${check.error ?? "실패"}`));
+  }
+  const actions = el("div", "actions");
+  const running = check !== undefined && "running" in check;
+  const test = button("연결 확인", () => send({ type: "checkModel", id: m.id }), "btn secondary small");
+  test.disabled = running || m.blocked;
+  test.title = m.blocked ? "허용 정책으로 쓸 수 없는 모델입니다" : "짧은 질문 하나로 답하는지 봅니다(코드는 보내지 않음)";
+  actions.append(test);
+  if (m.secret !== undefined) actions.append(button(m.secretStored === true ? "다시 로그인" : "키 넣기", () => send({ type: "login", model: m.id }), "btn secondary small"));
+  if (state.scope === "user") actions.append(button("지우기", () => send({ type: "removeModel", id: m.id }), "btn secondary small"));
+  card.append(actions);
+  return card;
+}
+
+function addModelForm(state: ToSettings): HTMLElement {
+  const form = el("details", "add-model");
+  const summary = el("summary", undefined, "+ 모델 연결 더하기");
+  form.append(summary);
+  if (state.formError !== undefined) form.open = true;
+  const grid = el("div", "form-grid");
+  const row = (label: string, control: HTMLElement): void => {
+    const l = el("label", "form-label", label);
+    grid.append(l, control);
+  };
+  const api = el("select", "input");
+  for (const [v, t] of [["openai", "OpenAI 호환(Chat Completions) — 사내 vLLM·Ollama·게이트웨이 포함"], ["anthropic", "Anthropic Messages API"]] as const) {
+    const o = el("option", undefined, t);
+    o.value = v;
+    api.append(o);
+  }
+  const url = el("input", "input");
+  url.placeholder = "https://gw.internal:8080/v1";
+  const model = el("input", "input");
+  model.placeholder = "공급자의 모델 이름(요청 본문의 model)";
+  const id = el("input", "input");
+  id.placeholder = "이 연결의 id(소문자·숫자·._-)";
+  let idTouched = false;
+  id.addEventListener("input", () => (idTouched = true));
+  model.addEventListener("input", () => {
+    if (!idTouched) id.value = model.value.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[^a-z0-9]+/, "").replace(/-+$/, "");
+  });
+  const where = el("select", "input");
+  for (const [v, t] of [["internal", "사내 서버"], ["external", "외부(상용) 공급자 — 허용 정책·비밀값 필터·첫 전송 확인을 지남"]] as const) {
+    const o = el("option", undefined, t);
+    o.value = v;
+    where.append(o);
+  }
+  const cost = el("input", "input");
+  cost.placeholder = "선택: 1M 토큰당 입력 출력 [캐시] 통화 — 예: 3 15 USD";
+  row("API 형식", api);
+  row("주소", url);
+  row("모델 이름", model);
+  row("연결 id", id);
+  row("위치", where);
+  row("단가", cost);
+  form.append(grid);
+  if (state.formError !== undefined) form.append(el("div", "info error", state.formError));
+  form.append(el("div", "note", "키는 이 화면에 쓰지 않습니다 — 더한 뒤 VS Code 입력 창(가림)에서 받아 SecretStorage 에만 둡니다."));
+  const add = button("더하기", () => {
+    if (url.value.trim() === "" || model.value.trim() === "" || id.value.trim() === "") return;
+    send({ type: "addModel", api: api.value as "openai" | "anthropic", baseUrl: url.value, model: model.value, id: id.value, external: where.value === "external", cost: cost.value });
+  }, "btn primary small");
+  form.append(add);
+  return form;
+}
+
+function modelsSection(state: ToSettings): HTMLElement {
+  const box = section("모델 연결", "사용자 설정의 모델 연결입니다. 기본 모델·계획 모델은 아래 칸에서 고릅니다(저장 막대로 저장).");
+  const cards = el("div", "cards");
+  for (const m of state.models ?? []) cards.append(modelCard(m, state));
+  if ((state.models ?? []).length === 0) cards.append(el("div", "note", "등록한 모델 연결이 없습니다."));
+  box.append(cards);
+  if (state.scope === "user") box.append(addModelForm(state));
+  else box.append(el("div", "note", "워크스페이스에서는 모델을 더하지 못합니다 — '이 폴더에서 쓸 모델'로 줄이기만 합니다."));
+  const projects = state.fields.find((f) => f.key === "commercial.projects");
+  if (state.scope === "user" && projects !== undefined && state.folderPath !== undefined) {
+    const own = formatValue(projects, scopeValue(projects, "user"));
+    const listed = own.split("\n").some((p) => p.trim().toLowerCase() === state.folderPath?.toLowerCase());
+    if (!listed) {
+      box.append(
+        button("이 폴더를 외부 모델 허용 프로젝트에 넣기", () => {
+          setDraft(projects, [own, state.folderPath ?? ""].filter((x) => x.trim() !== "").join("\n"), own);
+          rerender();
+        }, "btn secondary small"),
+      );
+    }
+  }
+  return box;
+}
+
+function gradesSection(state: ToSettings): HTMLElement {
+  const box = section("도구 등급과 승인", "코어의 정책 표(PRD 15.3)입니다 — 바꿀 수 없습니다. 모드는 채팅 입력 아래나 상태바에서 고릅니다.");
+  const table = el("table", "grades");
+  const head = el("tr");
+  head.append(el("th", undefined, "등급"), el("th", undefined, "승인 모드"), el("th", undefined, "자동 모드"));
+  table.append(head);
+  for (const [grade, row] of Object.entries(state.policy ?? {})) {
+    const tr = el("tr");
+    tr.append(el("td", undefined, GRADE_NAME[grade] ?? grade));
+    for (const mode of ["approve", "auto"] as const) tr.append(el("td", row[mode], ACTION_NAME[row[mode]] ?? row[mode]));
+    table.append(tr);
+  }
+  if (state.policy === undefined) box.append(el("div", "note", "코어가 시작되면 보입니다."));
+  else box.append(table);
+  return box;
+}
+
+/** 등록 도구·MCP 서버 켜고 끄기 — 끌 도구(tools.disabled)·끌 MCP(mcp.disabled) 목록을 고친다 */
+function togglesSection(state: ToSettings): HTMLElement {
+  const box = section("도구 켜고 끄기", state.scope === "workspace" ? "워크스페이스는 끄기만 합니다(사용자 설정에서 끈 것은 켤 수 없음)." : "끄면 모델에 내놓지 않습니다. 저장 막대로 저장합니다.");
+  const groups: Array<{ listKey: string; sourceKey: string; prop: "name" | "id"; title: string }> = [
+    { listKey: "tools.disabled", sourceKey: "tools.registered", prop: "name", title: "등록 도구" },
+    { listKey: "mcp.disabled", sourceKey: "mcp.servers", prop: "id", title: "MCP 서버" },
+  ];
+  let any = false;
+  for (const g of groups) {
+    const listField = state.fields.find((f) => f.key === g.listKey);
+    const source = state.fields.find((f) => f.key === g.sourceKey);
+    const names = namesOf(source?.value, g.prop);
+    if (listField === undefined || names.length === 0) continue;
+    any = true;
+    const editable = editableIn(listField, state.scope, state.trusted);
+    const own = formatValue(listField, scopeValue(listField, state.scope));
+    const current = drafts.get(listField.key) ?? own;
+    const mine = new Set(current.split("\n").filter((x) => x !== ""));
+    const ownSaved = new Set(own.split("\n").filter((x) => x !== ""));
+    const effective = Array.isArray(listField.value) ? (listField.value as string[]) : [];
+    // 다른 범위에서 끈 것(이 범위에서는 켤 수 없다)
+    const locked = new Set(effective.filter((n) => !ownSaved.has(n)));
+    const row = el("div", "toggles");
+    row.append(el("span", "form-label", g.title));
+    for (const name of names) {
+      const label = el("label", "check");
+      const box2 = el("input");
+      box2.type = "checkbox";
+      box2.checked = !mine.has(name) && !locked.has(name);
+      box2.disabled = !editable || locked.has(name);
+      if (locked.has(name)) label.title = state.scope === "user" ? "워크스페이스에서 껐습니다" : "사용자 설정에서 껐습니다";
+      box2.addEventListener("change", () => {
+        setDraft(listField, toggleInList(drafts.get(listField.key) ?? own, name, box2.checked), own);
+        rerender();
+      });
+      label.append(box2, el("span", undefined, name));
+      row.append(label);
+    }
+    box.append(row);
+  }
+  if (!any) box.append(el("div", "note", "등록 도구·MCP 서버가 없습니다(고급 탭의 tools.registered · mcp.servers, 또는 아래 칸)."));
+  return box;
+}
+
+function loginSection(state: ToSettings): HTMLElement {
+  const box = section("게이트웨이 로그인", "토큰은 VS Code SecretStorage 에만 저장됩니다.");
+  for (const l of state.logins) {
+    const row = el("div", "field");
+    row.append(el("div", "head", `${l.label} — 토큰 이름 ${l.secret}: ${l.stored ? "저장됨" : "없음"}`));
+    const actions = el("div", "actions");
+    actions.append(button(l.stored ? "다시 로그인" : "로그인", () => send({ type: "login", model: l.model }), "btn primary small"));
+    if (l.stored) actions.append(button("로그아웃", () => send({ type: "logout", secret: l.secret }), "btn secondary small"));
+    row.append(actions);
+    box.append(row);
+  }
+  return box;
+}
+
+function rulesSections(state: ToSettings): HTMLElement[] {
+  const templates = section("AGENTS.md 템플릿", "사용자 템플릿이 없으면 내장 템플릿을 씁니다. 편집하면 사용자 설정 폴더에 파일을 만들어 엽니다.");
+  for (const t of state.templates) {
+    const row = el("div", "field inline");
+    row.append(el("span", "key", t.name), el("span", "badge", t.overridden ? "사용자 템플릿" : "내장"), button("편집", () => send({ type: "editTemplate", name: t.name }), "btn secondary small"));
+    templates.append(row);
+  }
+  templates.append(button("이 폴더에 AGENTS.md 만들기(파일마다 diff 승인)", () => send({ type: "initAgentsMd" }), "btn primary small"));
+  const out = [templates];
+  if (state.patterns.length > 0) {
+    const patterns = section("넥사크로 패턴 템플릿", "넥사크로 작업에서 nexacro_pattern 도구가 꺼내는 코드 예시입니다. 편집하면 사용자 설정 폴더에 파일을 만들어 엽니다(같은 이름이면 내장을 대신합니다).");
+    for (const p of state.patterns) {
+      const row = el("div", "field inline");
+      row.append(el("span", "key", p.name), el("span", "note", p.title), el("span", "badge", p.overridden ? "사용자 패턴" : "내장"), button("편집", () => send({ type: "editTemplate", name: p.name, kind: "nexacro-pattern" }), "btn secondary small"));
+      patterns.append(row);
+    }
+    out.push(patterns);
+  }
+  return out;
+}
+
+function money(costs: Record<string, number>): string {
+  const parts = Object.entries(costs).map(([c, a]) => `${a >= 1 ? a.toFixed(2) : a.toFixed(4)} ${c}`);
+  return parts.length === 0 ? "—" : parts.join(" + ");
+}
+
+function usageSection(state: ToSettings): HTMLElement {
+  const u = state.usage;
+  const box = section("사용량", "모델 호출마다 사용자 데이터 폴더의 장부에 남긴 호출 수·토큰·비용(단가가 있는 모델만)입니다. CLI·확장·평가가 같은 장부를 씁니다.");
+  if (u === undefined) {
+    box.append(el("div", "note", "장부를 읽지 못했습니다(코어가 시작되면 보입니다)."));
+    return box;
+  }
+  const months = [...new Set([...u.months, u.month])].sort().reverse();
+  const pick = el("select", "input narrow");
+  for (const m of months) {
+    const o = el("option", undefined, m);
+    o.value = m;
+    o.selected = m === u.month;
+    pick.append(o);
+  }
+  pick.setAttribute("aria-label", "달");
+  pick.addEventListener("change", () => send({ type: "usage", month: pick.value }));
+  box.append(pick);
+  if (u.limit !== undefined) {
+    const spent = u.external.costs[u.limit.currency] ?? 0;
+    const ratio = Math.min(1, spent / u.limit.amount);
+    const gauge = el("div", `limit${ratio >= 0.8 ? " warn" : ""}`);
+    const meter = el("span", "meter");
+    const fill = el("span", "fill");
+    fill.style.width = `${Math.round(ratio * 100)}%`;
+    meter.append(fill);
+    gauge.append(el("span", undefined, "외부 모델 월 한도"), meter, el("span", undefined, `${spent.toFixed(2)} / ${u.limit.amount} ${u.limit.currency}`));
+    box.append(gauge);
+  }
+  const table = el("table", "usage");
+  const head = el("tr");
+  for (const h of ["", "호출", "입력 토큰", "(캐시)", "출력 토큰", "비용"]) head.append(el("th", undefined, h));
+  table.append(head);
+  const line = (name: string, t: typeof u.all, cls?: string): void => {
+    const tr = el("tr", cls);
+    tr.append(el("td", undefined, name), el("td", "num", String(t.calls)), el("td", "num", t.promptTokens.toLocaleString()), el("td", "num", t.cachedPromptTokens.toLocaleString()), el("td", "num", t.completionTokens.toLocaleString()), el("td", "num", money(t.costs)));
+    table.append(tr);
+  };
+  line("전체", u.all, "total");
+  line("외부(상용)", u.external);
+  for (const [model, t] of Object.entries(u.byModel).sort((a, b) => b[1].calls - a[1].calls)) line(model, t);
+  if (u.all.calls === 0) box.append(el("div", "note", `${u.month} 에는 기록이 없습니다.`));
+  else box.append(table);
+  return box;
+}
+
 function render(state: ToSettings): void {
   const root = document.getElementById("app");
   if (root === null) return;
@@ -245,7 +545,7 @@ function render(state: ToSettings): void {
   const top = el("div", "top");
   top.append(el("h1", undefined, `CodeAgent 설정 — ${state.folder}`));
   const scopes = el("div", "scopes");
-  const tab = (scope: ToSettings["scope"], label: string): HTMLButtonElement => {
+  const scopeButton = (scope: ToSettings["scope"], label: string): HTMLButtonElement => {
     const b = button(label, () => {
       if (drafts.size > 0 && scope !== state.scope) drafts.clear();
       send({ type: "scope", scope });
@@ -253,7 +553,7 @@ function render(state: ToSettings): void {
     b.setAttribute("aria-pressed", String(state.scope === scope));
     return b;
   };
-  scopes.append(tab("user", "사용자"), tab("workspace", "워크스페이스"), button("파일 열기", () => send({ type: "openFile" }), "btn secondary"));
+  scopes.append(scopeButton("user", "사용자"), scopeButton("workspace", "워크스페이스"), button("파일 열기", () => send({ type: "openFile" }), "btn secondary"));
   top.append(scopes);
   top.append(
     el(
@@ -266,72 +566,80 @@ function render(state: ToSettings): void {
   );
   const search = el("input", "input search");
   search.type = "search";
-  search.placeholder = "설정 찾기(이름·키·설명)";
+  search.placeholder = "설정 찾기(이름·키·설명) — 모든 탭에서";
   search.value = query;
+  search.id = "settings-search";
   search.setAttribute("aria-label", "설정 찾기");
   search.addEventListener("input", () => {
+    const crossed = (query.trim() === "") !== (search.value.trim() === "");
     query = search.value;
-    applyFilter();
+    if (crossed && last !== undefined) {
+      render(last);
+      const again = document.getElementById("settings-search") as HTMLInputElement | null;
+      again?.focus();
+      again?.setSelectionRange(again.value.length, again.value.length);
+    } else applyFilter();
   });
   top.append(search);
+  const searching = query.trim() !== "";
+  const tabs = el("div", "tabs");
+  tabs.setAttribute("role", "tablist");
+  for (const t of TABS) {
+    const b = button(t.label, () => {
+      tab = t.id;
+      query = "";
+      if (last !== undefined) render(last);
+    }, `tab${!searching && tab === t.id ? " on" : ""}`);
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", String(!searching && tab === t.id));
+    tabs.append(b);
+  }
+  top.append(tabs);
   if (state.error !== undefined) top.append(el("div", "info error", state.error));
   root.append(top);
 
-  // 게이트웨이 로그인(비밀값 칸은 없다 — 이름만 설정에, 값은 VS Code SecretStorage)
-  if (state.logins.length > 0) {
-    const box = el("section", "group");
-    box.append(el("h2", undefined, "게이트웨이 로그인"));
-    for (const l of state.logins) {
-      const row = el("div", "field");
-      row.append(el("div", "head", `${l.label} — 토큰 이름 ${l.secret}: ${l.stored ? "저장됨" : "없음"}`));
-      const actions = el("div", "actions");
-      actions.append(button(l.stored ? "다시 로그인" : "로그인", () => send({ type: "login", model: l.model }), "btn primary"));
-      if (l.stored) actions.append(button("로그아웃", () => send({ type: "logout", secret: l.secret }), "btn secondary"));
-      row.append(actions);
-      box.append(row);
+  const fieldsIn = (t: SettingsTab | undefined): ToSettings["fields"] => state.fields.filter((f) => (t === undefined || tabOf(f.key) === t) && !(t === "models" && f.key === "models"));
+  const genericGroups = (t: SettingsTab | undefined): void => {
+    for (const { group, fields } of groupFields(fieldsIn(t))) {
+      const box = el("section", "group");
+      box.dataset["settings"] = "1";
+      box.append(el("h2", undefined, group));
+      for (const f of fields) box.append(fieldRow(f, state));
+      root.append(box);
     }
-    root.append(box);
-  }
+  };
 
-  for (const { group, fields } of groupFields(state.fields)) {
-    const box = el("section", "group");
-    box.dataset["settings"] = "1";
-    box.append(el("h2", undefined, group));
-    for (const f of fields) box.append(fieldRow(f, state));
-    root.append(box);
+  if (searching) genericGroups(undefined);
+  else {
+    switch (tab) {
+      case "models":
+        root.append(modelsSection(state));
+        genericGroups("models");
+        break;
+      case "approval":
+        root.append(gradesSection(state));
+        root.append(togglesSection(state));
+        genericGroups("approval");
+        break;
+      case "rules":
+        genericGroups("rules");
+        root.append(...rulesSections(state));
+        break;
+      case "connection":
+        if (state.logins.length > 0) root.append(loginSection(state));
+        genericGroups("connection");
+        break;
+      case "usage":
+        root.append(usageSection(state));
+        break;
+      default:
+        genericGroups(tab);
+    }
   }
   const none = el("div", "note", "찾는 설정이 없습니다.");
   none.id = "no-match";
   none.hidden = true;
-  root.append(none);
-
-  const templates = el("section", "group");
-  templates.append(el("h2", undefined, "AGENTS.md 템플릿"));
-  templates.append(el("div", "note", "사용자 템플릿이 없으면 내장 템플릿을 씁니다. 편집하면 사용자 설정 폴더에 파일을 만들어 엽니다."));
-  for (const t of state.templates) {
-    const row = el("div", "field inline");
-    row.append(el("span", "key", t.name), el("span", "badge", t.overridden ? "사용자 템플릿" : "내장"), button("편집", () => send({ type: "editTemplate", name: t.name }), "btn secondary"));
-    templates.append(row);
-  }
-  templates.append(button("이 폴더에 AGENTS.md 만들기(파일마다 diff 승인)", () => send({ type: "initAgentsMd" }), "btn primary"));
-  root.append(templates);
-
-  if (state.patterns.length > 0) {
-    const patterns = el("section", "group");
-    patterns.append(el("h2", undefined, "넥사크로 패턴 템플릿"));
-    patterns.append(el("div", "note", "넥사크로 작업에서 nexacro_pattern 도구가 꺼내는 코드 예시입니다. 편집하면 사용자 설정 폴더에 파일을 만들어 엽니다(같은 이름이면 내장을 대신합니다)."));
-    for (const p of state.patterns) {
-      const row = el("div", "field inline");
-      row.append(
-        el("span", "key", p.name),
-        el("span", "note", p.title),
-        el("span", "badge", p.overridden ? "사용자 패턴" : "내장"),
-        button("편집", () => send({ type: "editTemplate", name: p.name, kind: "nexacro-pattern" }), "btn secondary"),
-      );
-      patterns.append(row);
-    }
-    root.append(patterns);
-  }
+  if (searching) root.append(none);
   for (const f of state.fields) showIssues(f.key);
   applyFilter();
   renderBar();

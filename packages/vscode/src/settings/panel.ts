@@ -9,6 +9,11 @@ import { randomBytes } from "node:crypto";
 import {
   Methods,
   type AgentsMdInitResult,
+  type ConfigModelAddResult,
+  type ConfigModelListResult,
+  type ConfigModelRemoveResult,
+  type ModelCheckResult,
+  type UsageSummaryResult,
   type ConfigDescribeResult,
   type ConfigValidateResult,
   type SettingField,
@@ -20,7 +25,8 @@ import * as vscode from "vscode";
 import type { ChatView, FolderView } from "../chat-view.js";
 import type { CoreClient } from "../core/core-client.js";
 import type { Secrets } from "../host/secrets.js";
-import { isFromSettings, parseInput, type FromSettings, type LoginInfo, type SettingsValidation, type ToSettings } from "../model/settings-form.js";
+import { describeCost, isFromSettings, parseInput, type FromSettings, type LoginInfo, type ModelCard, type SettingsValidation, type ToSettings } from "../model/settings-form.js";
+import { parseCost } from "../host/models.js";
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -34,6 +40,11 @@ export class SettingsPanel implements vscode.Disposable {
   private templates: TemplateListResult | undefined;
   private issues: Record<string, string[]> = {};
   private saved: string[] = [];
+  private registered: ConfigModelListResult["models"] = [];
+  private checks: Record<string, ModelCheckResult | { running: true }> = {};
+  private usage: UsageSummaryResult | undefined;
+  private usageMonth: string | undefined;
+  private formError: string | undefined;
   private error: string | undefined;
   private readonly disposables: vscode.Disposable[] = [];
 
@@ -89,6 +100,8 @@ export class SettingsPanel implements vscode.Disposable {
       const core = await this.core();
       this.described = await core.request<ConfigDescribeResult>(Methods.configDescribe, {});
       this.templates = await core.request<TemplateListResult>(Methods.templateList, {});
+      this.registered = (await core.request<ConfigModelListResult>(Methods.configModelList, {})).models;
+      this.usage = await core.request<UsageSummaryResult>(Methods.usageSummary, this.usageMonth === undefined ? {} : { month: this.usageMonth }).catch(() => undefined);
       this.error = undefined;
     } catch (error) {
       this.error = `설정을 읽지 못했습니다: ${message(error)}`;
@@ -106,6 +119,104 @@ export class SettingsPanel implements vscode.Disposable {
     return out;
   }
 
+  /** 모델 카드: 사용자 설정의 연결 + 프로필·단가(사용자 파일 값)·예산·키 보관 여부 */
+  private async cards(): Promise<ModelCard[]> {
+    const raw = this.field("models")?.userValue ?? this.field("models")?.value;
+    const rawList = Array.isArray(raw) ? (raw as Array<Record<string, unknown>>) : [];
+    const summary = this.folder?.settings;
+    const usable = new Set((summary?.models ?? []).map((m) => m.id));
+    const plan = this.field("routing.plan")?.value;
+    const out: ModelCard[] = [];
+    for (const m of this.registered) {
+      const entry = rawList.find((r) => r["id"] === m.id);
+      const live = summary?.models.find((x) => x.id === m.id);
+      const profile = typeof entry?.["profile"] === "string" ? entry["profile"] : live?.profile;
+      const cost = describeCost(entry?.["cost"]);
+      out.push({
+        id: m.id,
+        ...(m.label === undefined ? {} : { label: m.label }),
+        model: m.model,
+        baseUrl: m.baseUrl,
+        api: m.api,
+        external: m.external,
+        ...(profile === undefined ? {} : { profile }),
+        ...(live?.contextBudget === undefined ? {} : { contextBudget: live.contextBudget }),
+        ...(cost === undefined ? {} : { cost }),
+        ...(m.secret === undefined ? {} : { secret: m.secret, secretStored: await this.secrets.has(m.secret) }),
+        isDefault: summary?.defaultModel === m.id,
+        isPlan: plan === m.id,
+        blocked: !usable.has(m.id),
+      });
+    }
+    return out;
+  }
+
+  private async checkModel(id: string): Promise<void> {
+    this.checks = { ...this.checks, [id]: { running: true } };
+    await this.post();
+    try {
+      const core = await this.core();
+      this.checks = { ...this.checks, [id]: await core.request<ModelCheckResult>(Methods.modelCheck, { id }) };
+    } catch (error) {
+      this.checks = { ...this.checks, [id]: { ok: false, model: id, ms: 0, error: message(error) } };
+    }
+    await this.post();
+  }
+
+  private async addModel(m: Extract<FromSettings, { type: "addModel" }>): Promise<void> {
+    const cost = m.cost.trim() === "" ? undefined : parseCost(m.cost);
+    if (m.cost.trim() !== "" && cost === undefined) {
+      this.formError = "단가 형식: 입력 출력 [캐시 입력] 통화 — 예: 3 15 USD";
+      await this.post();
+      return;
+    }
+    let result: ConfigModelAddResult;
+    try {
+      const core = await this.core();
+      result = await core.request<ConfigModelAddResult>(Methods.configModelAdd, {
+        id: m.id.trim(),
+        api: m.api,
+        baseUrl: m.baseUrl.trim(),
+        model: m.model.trim(),
+        external: m.external,
+        ...(cost === undefined ? {} : { cost }),
+      });
+    } catch (error) {
+      this.formError = message(error);
+      await this.post();
+      return;
+    }
+    this.formError = undefined;
+    if (result.secret !== undefined) {
+      // 키는 웹뷰를 거치지 않는다 — VS Code 입력 창(가림)에서 받아 SecretStorage 에만
+      const key = await vscode.window.showInputBox({
+        title: `${result.id} — 인증 키`,
+        prompt: `키(이름 ${result.secret})는 VS Code SecretStorage 에만 저장됩니다. 비우면 나중에 '로그인'으로 넣습니다.`,
+        password: true,
+        ignoreFocusOut: true,
+      });
+      if (key !== undefined && key.trim() !== "") await this.secrets.store(result.secret, key.trim());
+    }
+    void vscode.window.showInformationMessage(`CodeAgent: 모델 ${result.id} 를 더했습니다(프로필 ${result.profile}).${result.external ? " 외부 모델은 아래 '외부(상용) 모델'에서 허용해야 씁니다." : ""}`);
+    await this.refresh();
+  }
+
+  private async removeModel(id: string): Promise<void> {
+    const ok = await vscode.window.showWarningMessage(`모델 연결 ${id} 를 사용자 설정에서 지울까요?`, { modal: true, detail: "보관한 키도(다른 연결이 쓰지 않으면) 지웁니다." }, "지우기");
+    if (ok !== "지우기") return;
+    try {
+      const core = await this.core();
+      const result = await core.request<ConfigModelRemoveResult>(Methods.configModelRemove, { id });
+      if (result.secret !== undefined && !result.secretInUse) await this.secrets.remove(result.secret);
+      const rest = { ...this.checks };
+      delete rest[id];
+      this.checks = rest;
+    } catch (error) {
+      void vscode.window.showErrorMessage(`CodeAgent: 모델을 지우지 못했습니다 — ${message(error)}`);
+    }
+    await this.refresh();
+  }
+
   private async post(): Promise<void> {
     if (this.panel === undefined || this.folder === undefined) return;
     const d = this.described;
@@ -121,6 +232,12 @@ export class SettingsPanel implements vscode.Disposable {
       templates: (this.templates?.templates ?? []).map((t) => ({ name: t.name, overridden: t.overridden })),
       patterns: (this.templates?.patterns ?? []).map((p) => ({ name: p.name, title: p.title, overridden: p.overridden })),
       issues: this.issues,
+      models: await this.cards(),
+      checks: this.checks,
+      ...(this.folder.settings?.policy === undefined ? {} : { policy: this.folder.settings.policy }),
+      ...(this.usage === undefined ? {} : { usage: this.usage }),
+      folderPath: this.folder.folder.uri.fsPath,
+      ...(this.formError === undefined ? {} : { formError: this.formError }),
       ...(this.saved.length === 0 ? {} : { saved: this.saved }),
       ...(this.error === undefined ? {} : { error: this.error }),
     };
@@ -236,6 +353,19 @@ export class SettingsPanel implements vscode.Disposable {
         return;
       case "validate":
         await this.validate(m.key, m.text);
+        return;
+      case "checkModel":
+        await this.checkModel(m.id);
+        return;
+      case "addModel":
+        await this.addModel(m);
+        return;
+      case "removeModel":
+        await this.removeModel(m.id);
+        return;
+      case "usage":
+        this.usageMonth = m.month;
+        await this.refresh();
         return;
       case "openFile": {
         const file = this.scope === "user" ? this.described?.userFile : this.described?.workspaceFile;

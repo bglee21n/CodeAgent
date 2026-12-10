@@ -45,3 +45,35 @@ select.input { background: var(--vscode-dropdown-background); color: var(--vscod
 .mono { font-family: var(--vscode-editor-font-family); }
 .savebar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 8px; align-items: center; justify-content: flex-end; padding: 8px 16px; background: var(--vscode-editorWidget-background, var(--vscode-editor-background)); border-top: 1px solid var(--vscode-focusBorder); box-shadow: 0 -2px 6px var(--vscode-widget-shadow, transparent); }
 .savebar .count { margin-right: auto; }
+
+/* UI 설정 2단계: 탭·모델 카드·표·사용량 */
+.tabs { display: flex; gap: 2px; flex-wrap: wrap; border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-contrastBorder, transparent)); }
+.tab { border: none; background: transparent; color: var(--vscode-descriptionForeground); padding: 5px 10px; cursor: pointer; font-family: inherit; border-bottom: 2px solid transparent; }
+.tab:hover { color: var(--vscode-foreground); }
+.tab.on { color: var(--vscode-foreground); border-bottom-color: var(--vscode-focusBorder); }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; }
+.card { border: 1px solid var(--vscode-panel-border, var(--vscode-contrastBorder, transparent)); border-radius: 4px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.card.blocked { opacity: 0.75; }
+.card-head { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.card-title { font-weight: 600; }
+.badge.external { background: var(--vscode-editorWarning-foreground); color: var(--vscode-editor-background); }
+.badge.role { outline: 1px solid var(--vscode-focusBorder); }
+.badge.warn { background: transparent; color: var(--vscode-editorWarning-foreground); outline: 1px solid var(--vscode-editorWarning-foreground); }
+.add-model { border: 1px dashed var(--vscode-panel-border, var(--vscode-contrastBorder, transparent)); border-radius: 4px; padding: 6px 10px; display: flex; flex-direction: column; gap: 6px; }
+.add-model > summary { cursor: pointer; }
+.add-model[open] { display: flex; }
+.form-grid { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 10px; align-items: center; margin: 6px 0; }
+.form-label { color: var(--vscode-descriptionForeground); font-size: 0.92em; white-space: nowrap; }
+.toggles { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+table.grades, table.usage { border-collapse: collapse; font-size: 0.95em; }
+table.grades th, table.grades td, table.usage th, table.usage td { text-align: left; padding: 2px 14px 2px 0; border-bottom: 1px solid var(--vscode-panel-border, transparent); }
+table.grades td.ask { color: var(--vscode-editorWarning-foreground); }
+table.grades td.auto { color: var(--vscode-charts-green); }
+table.usage td.num, table.usage th:not(:first-child) { text-align: right; padding-right: 0; padding-left: 14px; font-variant-numeric: tabular-nums; }
+table.usage tr.total td { font-weight: 600; }
+.input.narrow { max-width: 160px; }
+.limit { display: flex; gap: 8px; align-items: center; font-size: 0.92em; }
+.limit .meter { display: inline-block; width: 160px; height: 6px; border-radius: 3px; background: var(--vscode-input-background); overflow: hidden; border: 1px solid var(--vscode-panel-border, transparent); }
+.limit .fill { display: block; height: 100%; background: var(--vscode-charts-green); }
+.limit.warn .fill { background: var(--vscode-editorWarning-foreground); }
+.btn:disabled { opacity: 0.5; cursor: default; }

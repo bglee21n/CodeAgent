@@ -400,6 +400,46 @@ export class ProjectSession {
     };
   }
 
+  /**
+   * 연결 확인(UI 설정 2단계): 짧은 질문 하나로 모델 서버가 답하는지 본다. 코드는 보내지 않는다.
+   * 외부 모델은 작업과 같은 관문(허용·첫 전송 확인·월 한도)을 지나고 장부에 남는다.
+   */
+  async checkModel(id: string, signal?: AbortSignal): Promise<{ ok: boolean; model: string; ms: number; reply?: string; error?: string }> {
+    const settings = this.current.settings;
+    const started = Date.now();
+    let model: ResolvedModel;
+    try {
+      model = this.resolve(settings, id);
+      await this.ensureExternal(model, signal);
+    } catch (error) {
+      return { ok: false, model: id, ms: 0, error: error instanceof SettingsError ? error.issues.join("; ") : error instanceof Error ? error.message : String(error) };
+    }
+    const meter = meterOf(model);
+    try {
+      const provider = createProvider(model, settings, process.env, this.options.providerDeps);
+      const response = await provider.chat(
+        { messages: [{ role: "system", content: "연결 확인이다. 한 단어로만 답한다." }, { role: "user", content: "'ok' 라고만 답하세요." }] },
+        signal === undefined ? {} : { signal },
+      );
+      const usage = response.usage;
+      const cost = callCost(usage, meter.cost);
+      this.ledger.record({
+        at: new Date().toISOString(),
+        project: projectId(this.options.projectRoot),
+        taskId: "model-check",
+        model: meter.id,
+        external: meter.external,
+        promptTokens: usage?.promptTokens ?? 0,
+        completionTokens: usage?.completionTokens ?? 0,
+        ...(cost === undefined || meter.cost === undefined ? {} : { cost, currency: meter.cost.currency }),
+      });
+      const reply = (response.content.trim() === "" ? response.reasoning.trim() : response.content.trim()).slice(0, 80);
+      return { ok: true, model: model.connection.id, ms: Date.now() - started, reply };
+    } catch (error) {
+      return { ok: false, model: model.connection.id, ms: Date.now() - started, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
   async attachments(items: readonly Attachment[]): Promise<RenderedAttachments> {
     const settings = this.current.settings;
     const fs = new ProjectFs(this.options.projectRoot, { files: settings.files });

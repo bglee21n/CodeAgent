@@ -113,6 +113,10 @@ export const Methods = {
   editInline: "edit/inline",
   /** 확장 → 코어 요청(UI 3단계): 지금 상태로 체크포인트 하나(인라인 편집 반영 전) */
   checkpointCreate: "checkpoint/create",
+  /** 확장 → 코어 요청(UI 설정 2단계): 모델 연결 확인(짧은 질문 하나, 코드는 보내지 않는다) */
+  modelCheck: "model/check",
+  /** 확장 → 코어 요청(UI 설정 2단계): 달별 호출량·비용(사용량 장부) */
+  usageSummary: "usage/summary",
 } as const;
 
 /** 응답 오류 코드(JSON-RPC 표준 코드 밖의 것은 1000 번대) */
@@ -410,6 +414,37 @@ export interface InlineEditResult {
   model: string;
   promptTokens?: number;
   completionTokens?: number;
+}
+
+export const ModelCheckParamsSchema = z.object({ id: z.string().min(1) });
+export type ModelCheckParams = z.input<typeof ModelCheckParamsSchema>;
+export interface ModelCheckResult {
+  ok: boolean;
+  model: string;
+  /** 걸린 시간(ms) */
+  ms: number;
+  /** 답 앞부분 */
+  reply?: string;
+  error?: string;
+}
+
+export const UsageSummaryParamsSchema = z.object({ month: z.string().regex(/^\d{4}-\d{2}$/).optional() });
+export type UsageSummaryParams = z.input<typeof UsageSummaryParamsSchema>;
+export interface UsageTotalsView {
+  calls: number;
+  promptTokens: number;
+  completionTokens: number;
+  cachedPromptTokens: number;
+  costs: Record<string, number>;
+}
+export interface UsageSummaryResult {
+  month: string;
+  /** 장부가 있는 달(오래된 것부터) */
+  months: string[];
+  all: UsageTotalsView;
+  external: UsageTotalsView;
+  byModel: Record<string, UsageTotalsView>;
+  limit?: { currency: string; amount: number };
 }
 
 export const CheckpointCreateParamsSchema = z.object({ label: z.string().trim().min(1).max(200) });

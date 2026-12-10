@@ -107,6 +107,10 @@ import {
   TaskDeleteParamsSchema,
   InlineEditParamsSchema,
   CheckpointCreateParamsSchema,
+  ModelCheckParamsSchema,
+  UsageSummaryParamsSchema,
+  type ModelCheckResult,
+  type UsageSummaryResult,
   type InlineEditResult,
   type CheckpointCreateResult,
   CheckpointRestoreFileParamsSchema,
@@ -263,6 +267,22 @@ export class CoreServer {
     handle(Methods.checkpointRestoreFile, (p) => this.checkpointRestoreFile(p));
     handle(Methods.taskDelete, (p) => this.taskDelete(p));
     handle(Methods.checkpointCreate, (p) => this.checkpointCreate(p));
+    handle(Methods.usageSummary, (p) => this.usageSummary(p));
+    connection.onRequest(Methods.modelCheck, async (params: unknown, token) => {
+      const controller = new AbortController();
+      const sub = token.onCancellationRequested(() => controller.abort());
+      try {
+        const session = this.requireSession();
+        const parsed = parse(ModelCheckParamsSchema, params);
+        await this.refreshSecrets();
+        const result: ModelCheckResult = await session.checkModel(parsed.id, controller.signal);
+        return result;
+      } catch (error) {
+        throw toResponseError(error);
+      } finally {
+        sub.dispose();
+      }
+    });
     // 인라인 편집은 요청 취소(편집기에서 Esc)를 모델 호출까지 넘긴다
     connection.onRequest(Methods.editInline, async (params: unknown, token) => {
       const controller = new AbortController();
@@ -888,6 +908,15 @@ export class CoreServer {
       },
       signal,
     );
+  }
+
+  private usageSummary(raw: unknown): UsageSummaryResult {
+    const session = this.requireSession();
+    const params = parse(UsageSummaryParamsSchema, raw);
+    const ledger = session.ledger;
+    const s = ledger.summary(params.month);
+    const limit = session.effective.settings.commercial.monthlyLimit;
+    return { month: s.month, months: ledger.months(), all: s.all, external: s.external, byModel: s.byModel, ...(limit === undefined ? {} : { limit }) };
   }
 
   private async checkpointCreate(raw: unknown): Promise<CheckpointCreateResult> {

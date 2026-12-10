@@ -67,6 +67,16 @@ const state = {
   patterns: [{ name: "transaction", title: "서버 트랜잭션 호출과 콜백", overridden: false }, { name: "dataset-loop", title: "Dataset 행 반복", overridden: true }, { name: "grid-bind", title: "그리드 바인딩", overridden: false }],
   logins: [{ model: "server-qwen", label: "사내 Qwen(게이트웨이)", secret: "gw", stored: false }],
   templates: [{ name: "root", overridden: false }, { name: "java-maven", overridden: true }, { name: "react", overridden: false }],
+  models: [
+    { id: "server-qwen", label: "사내 Qwen(게이트웨이)", model: "qwen", baseUrl: "http://gw.internal:8080/v1", api: "openai", external: false, profile: "qwen-large", contextBudget: 96000, secret: "gw", secretStored: false, isDefault: true, isPlan: false, blocked: false },
+    { id: "local-gemma", model: "gemma4:e4b", baseUrl: "http://127.0.0.1:11434/v1", api: "openai", external: false, profile: "gemma-small", contextBudget: 32000, isDefault: false, isPlan: false, blocked: false },
+    { id: "claude", label: "Claude(상용)", model: "claude-opus-5-5", baseUrl: "https://api.anthropic.com/v1", api: "anthropic", external: true, profile: "commercial-anthropic", cost: "입력 5 · 출력 25 USD / 1M 토큰", secret: "claude-key", secretStored: true, isDefault: false, isPlan: true, blocked: true },
+  ],
+  checks: { "server-qwen": { ok: true, model: "server-qwen", ms: 1240, reply: "ok" }, "local-gemma": { ok: false, model: "local-gemma", ms: 3010, error: "연결할 수 없습니다: ECONNREFUSED 127.0.0.1:11434" } },
+  policy: { read: { approve: "auto", auto: "auto" }, write: { approve: "ask", auto: "report" }, write_protected: { approve: "ask", auto: "ask" }, verify: { approve: "auto", auto: "auto" }, exec: { approve: "ask", auto: "ask" }, network: { approve: "ask", auto: "ask" }, destructive: { approve: "ask", auto: "ask" } },
+  usage: { month: "2026-12", months: ["2026-11", "2026-12"], all: { calls: 182, promptTokens: 2314000, completionTokens: 91200, cachedPromptTokens: 1200000, costs: { USD: 3.42 } }, external: { calls: 20, promptTokens: 410000, completionTokens: 12000, cachedPromptTokens: 0, costs: { USD: 3.42 } },
+    byModel: { "server-qwen": { calls: 150, promptTokens: 1800000, completionTokens: 76000, cachedPromptTokens: 1200000, costs: {} }, claude: { calls: 20, promptTokens: 410000, completionTokens: 12000, cachedPromptTokens: 0, costs: { USD: 3.42 } }, "local-gemma": { calls: 12, promptTokens: 104000, completionTokens: 3200, cachedPromptTokens: 0, costs: {} } }, limit: { currency: "USD", amount: 5 } },
+  folderPath: String.raw`D:\work\shop-api`,
   issues: params.get("issues") === "1" ? { "files.maxReadLines": ["files.maxReadLines: 사용자 설정(300)보다 큰 값은 쓸 수 없습니다"] } : {},
 };
 window.postMessage(state, "*");

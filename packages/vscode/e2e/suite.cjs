@@ -266,6 +266,14 @@ exports.run = async function run() {
     await vscode.commands.executeCommand("workbench.action.files.revert");
   });
 
+  await step("연결 확인·사용량(UI 설정 2단계)", async () => {
+    const core = api.chat.sessionsFor(folder).current();
+    const check = await core.request("model/check", { id: "local-gemma" });
+    assert.equal(check.ok, true, JSON.stringify(check));
+    const usage = await core.request("usage/summary", {});
+    assert.ok(usage.all.calls >= 1, JSON.stringify(usage.all));
+  });
+
   await step("SecretStorage 에만 토큰", async () => {
     await api.secrets.store("e2e-token", "tok-e2e-1234567890");
     assert.equal(await api.secrets.has("e2e-token"), true);

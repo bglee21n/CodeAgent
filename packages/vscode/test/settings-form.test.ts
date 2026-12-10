@@ -1,6 +1,6 @@
 import type { SettingField } from "@codeagent/protocol";
 import { describe, expect, it } from "vitest";
-import { editableIn, formatValue, groupFields, groupOf, matchesQuery, parseInput, scopeValue } from "../src/model/settings-form.js";
+import { describeCost, editableIn, formatValue, groupFields, groupOf, matchesQuery, namesOf, parseInput, scopeValue, tabOf, toggleInList } from "../src/model/settings-form.js";
 
 const field = (over: Partial<SettingField>): SettingField => ({
   key: "files.maxReadLines",
@@ -58,5 +58,30 @@ describe("설정 화면 찾기·묶음(UI 설정 1단계)", () => {
 
   it("모든 묶음 이름이 한국어", () => {
     for (const top of ["tools", "mcp", "lsp", "commercial", "routing"]) expect(groupOf(`${top}.x`)).toMatch(/[가-힣]/);
+  });
+});
+
+describe("설정 화면 탭·켜고 끄기(UI 설정 2단계)", () => {
+  it("키를 탭에 나눈다(모델 연결 JSON·프로필·언어는 고급)", () => {
+    expect(tabOf("defaultModel")).toBe("models");
+    expect(tabOf("routing.plan")).toBe("models");
+    expect(tabOf("commercial.monthlyLimit")).toBe("models");
+    expect(tabOf("policy.allowedCommands")).toBe("approval");
+    expect(tabOf("mcp.disabled")).toBe("approval");
+    expect(tabOf("shell.envAllow")).toBe("files");
+    expect(tabOf("agentsMd.ruleTriggers")).toBe("rules");
+    expect(tabOf("timeouts.totalMs")).toBe("connection");
+    expect(tabOf("models")).toBe("advanced");
+    expect(tabOf("profiles.gemma-small")).toBe("advanced");
+  });
+
+  it("끌 목록 켜고 끄기·이름 꺼내기·단가 한 줄", () => {
+    const nl = String.fromCharCode(10);
+    expect(toggleInList("", "a", false)).toBe("a");
+    expect(toggleInList(["a", "b"].join(nl), "a", true)).toBe("b");
+    expect(toggleInList("a", "a", false)).toBe("a");
+    expect(namesOf([{ name: "t1" }, { name: 2 }, null, { name: "t2" }], "name")).toEqual(["t1", "t2"]);
+    expect(describeCost({ currency: "USD", inputPer1M: 3, outputPer1M: 15, cachedInputPer1M: 0.3 })).toBe("입력 3 · 출력 15 · 캐시 0.3 USD / 1M 토큰");
+    expect(describeCost({ currency: "USD" })).toBeUndefined();
   });
 });
