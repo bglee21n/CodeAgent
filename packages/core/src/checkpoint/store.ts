@@ -64,11 +64,34 @@ export function needsCheckpoint(grade: Grade): boolean {
   return grade !== "read";
 }
 
+/**
+ * 그림자 저장소의 색인·ref 를 바꾸는 일은 저장소마다 한 줄로 세운다. 요청마다 저장소를 새로 열고(서버) 작업도 따로 열므로
+ * 인스턴스가 아니라 저장소 경로로 묶는다 — 겹치면 git 이 index.lock 으로 실패한다(작업 끝의 파일별 줄 수 ↔ 되돌리기).
+ */
+const queues = new Map<string, Promise<unknown>>();
+
+function exclusive<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const run = (queues.get(key) ?? Promise.resolve()).then(fn, fn);
+  const tail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  queues.set(key, tail);
+  void tail.then(() => {
+    if (queues.get(key) === tail) queues.delete(key);
+  });
+  return run;
+}
+
 export class CheckpointStore {
   private constructor(
     private readonly git: GitRunner,
     private readonly options: CheckpointStoreOptions,
   ) {}
+
+  private locked<T>(fn: () => Promise<T>): Promise<T> {
+    return exclusive(path.resolve(this.options.gitDir).toLowerCase(), fn);
+  }
 
   static async open(options: CheckpointStoreOptions): Promise<CheckpointStore> {
     const git = new GitRunner({
@@ -161,7 +184,11 @@ export class CheckpointStore {
    * 지금 상태를 커밋한다. pin: 곧 고칠·만들 파일(프로젝트 기준 상대 경로). 검색 제외에 든 파일이면 고정해서
    * 이번 스냅숏부터 늘 넣는다(아직 없는 파일도 고정한다 — 이 체크포인트로 복원하면 그 파일을 지운다).
    */
-  async snapshot(label: string, pin: readonly string[] = []): Promise<SnapshotResult> {
+  snapshot(label: string, pin: readonly string[] = []): Promise<SnapshotResult> {
+    return this.locked(() => this.snapshotNow(label, pin));
+  }
+
+  private async snapshotNow(label: string, pin: readonly string[] = []): Promise<SnapshotResult> {
     const started = Date.now();
     const pinned = this.pinned();
     const walked = new Set([...this.options.fs.walk()].map((e) => e.rel));
@@ -210,14 +237,14 @@ export class CheckpointStore {
 
   /** 두 체크포인트 사이의 diff(from → to). to 를 빼면 현재 상태와 비교한다. */
   async diff(from: string, to?: string, options: { stat?: boolean } = {}): Promise<string> {
-    const target = to ?? (await this.writeTree(this.collect().files));
+    const target = to ?? (await this.currentTree());
     const args = ["diff-tree", "-r", "--no-color", "--no-ext-diff", "--no-textconv", "-M", options.stat === true ? "--stat" : "-p"];
     return this.git.text([...args, from, target]);
   }
 
   /** 파일마다 더한·뺀 줄 수(from → to, to 를 빼면 현재 상태). 이진 파일은 binary */
   async numstat(from: string, to?: string): Promise<Array<{ path: string; added: number; removed: number; binary: boolean }>> {
-    const target = to ?? (await this.writeTree(this.collect().files));
+    const target = to ?? (await this.currentTree());
     const out = await this.git.run(["diff-tree", "-r", "-z", "--no-renames", "--numstat", from, target]);
     const fields = out.stdout.toString("utf8").split("\0").filter((f) => f !== "");
     return fields.map((f) => {
@@ -231,9 +258,18 @@ export class CheckpointStore {
    * 파일 하나만 체크포인트 때로 되돌린다(UI 2단계 "이 파일만 되돌리기"). 그때 없던 파일이면 지운다.
    * 되돌리기 전 상태는 새 체크포인트로 남긴다. 고정 전 체크포인트에 없는 고정 파일은 지우지 않는다(restore 와 같다).
    */
-  async restoreFile(id: string, rel: string): Promise<{ safety: Checkpoint; action: "written" | "deleted" | "kept" }> {
+  /** 지금 상태의 트리(커밋하지 않는다) */
+  private currentTree(): Promise<string> {
+    return this.locked(() => this.writeTree(this.collect().files));
+  }
+
+  restoreFile(id: string, rel: string): Promise<{ safety: Checkpoint; action: "written" | "deleted" | "kept" }> {
+    return this.locked(() => this.restoreFileNow(id, rel));
+  }
+
+  private async restoreFileNow(id: string, rel: string): Promise<{ safety: Checkpoint; action: "written" | "deleted" | "kept" }> {
     const target = await this.get(id);
-    const safety = (await this.snapshot(`복원 전(${rel})`)).checkpoint;
+    const safety = (await this.snapshotNow(`복원 전(${rel})`)).checkpoint;
     const abs = path.join(this.options.fs.root, ...rel.split("/"));
     const bytes = await this.file(target.id, rel);
     if (bytes !== undefined) {
@@ -265,9 +301,13 @@ export class CheckpointStore {
     return result.stdout.length === 0 && result.stderr !== "" ? undefined : result.stdout;
   }
 
-  async restore(id: string): Promise<RestoreResult> {
+  restore(id: string): Promise<RestoreResult> {
+    return this.locked(() => this.restoreNow(id));
+  }
+
+  private async restoreNow(id: string): Promise<RestoreResult> {
     const target = await this.get(id);
-    const safety = (await this.snapshot(`복원 전(${target.label.split("\n")[0] ?? ""})`)).checkpoint;
+    const safety = (await this.snapshotNow(`복원 전(${target.label.split("\n")[0] ?? ""})`)).checkpoint;
     const changes = await this.git.run(["diff-tree", "-r", "-z", "--no-renames", "--name-status", safety.id, target.id]);
     const fields = changes.stdout.toString("utf8").split("\0").filter((p) => p !== "");
     const deleted: string[] = [];

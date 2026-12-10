@@ -95,6 +95,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
         if (owner !== undefined && this.current()?.state.isBusy !== true && owner.uri.toString() !== this.selected) {
           this.selected = owner.uri.toString();
           this.post();
+          this.warmUp();
         }
       }),
     );
@@ -228,6 +229,18 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
       if (p !== undefined) return { folder: v.folder, request: p.request };
     }
     return undefined;
+  }
+
+  /**
+   * 채팅 화면이 보이면 그 폴더의 코어를 미리 띄운다 — 모드·모델 고르기·컨텍스트 게이지가 첫 작업 전에도 보이게.
+   * 꺼진 상태에서만(오류 뒤에는 다시 시도하지 않는다 — 다음 작업·명령이 다시 띄운다). 실패는 상태 줄(코어 오류)에 남는다
+   */
+  warmUp(): void {
+    if (this.view?.visible !== true) return;
+    const v = this.current();
+    if (v === undefined || v.core !== "stopped") return;
+    if (this.sessions.for(v.folder).current() !== undefined) return;
+    this.ensureCore(v).catch((error: unknown) => this.log.warn(`코어 시작 실패: ${error instanceof Error ? error.message : String(error)}`));
   }
 
   // ── 작업 ──────────────────────────────────────────────────────────────
@@ -396,6 +409,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
     switch (m.type) {
       case "ready":
         this.post(true);
+        this.warmUp();
         return;
       case "start":
         await this.startTask(m.goal);
@@ -425,6 +439,7 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
       case "selectFolder":
         this.selected = m.key;
         this.post();
+        this.warmUp();
         return;
       case "showLog":
         this.log.show();
@@ -599,7 +614,10 @@ export class ChatView implements vscode.WebviewViewProvider, vscode.Disposable {
       view.webview.onDidReceiveMessage((m: unknown) => {
         if (isFromWebview(m)) void this.onMessage(m);
       }),
-      view.onDidChangeVisibility(() => this.post(true)),
+      view.onDidChangeVisibility(() => {
+        this.post(true);
+        if (view.visible) this.warmUp();
+      }),
     );
     view.onDidDispose(() => (this.view = undefined));
   }

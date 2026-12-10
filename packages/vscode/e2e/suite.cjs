@@ -107,9 +107,17 @@ exports.run = async function run() {
     assert.ok(api.chat && api.approvals && api.secrets && api.settings);
   });
 
-  await step("코어 시작(Code.exe 를 Node 로)", async () => {
+  await step("코어 시작(Code.exe 를 Node 로) — 채팅 화면을 열면 저절로", async () => {
     const started = Date.now();
-    const core = await api.chat.ensureCore(api.chat.viewFor(folder));
+    const v = api.chat.viewFor(folder);
+    assert.equal(v.core, "stopped");
+    await vscode.commands.executeCommand("codeagent.chat.focus");
+    while (v.core !== "ready") {
+      if (v.core === "error") throw new Error(`코어 오류: ${v.coreError}`);
+      if (Date.now() - started > 30000) throw new Error(`채팅 화면을 열어도 코어가 뜨지 않았습니다(${v.core})`);
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    const core = await api.chat.ensureCore(v);
     assert.equal(core.info.trusted, true);
     assert.equal(core.info.selection.mode ?? core.info.settings.defaultMode, "approve");
     assert.deepEqual(core.info.settings.allowedModes, ["approve", "auto"]);
